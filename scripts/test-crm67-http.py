@@ -74,7 +74,7 @@ receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_MAILINGS="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -929,6 +929,38 @@ with tempfile.TemporaryDirectory() as work:
             if row["status"]=="failed": break
             time.sleep(.1)
         assert row["status"]=="failed" and row["error_text"]=="HTTP 503",row
+        local=time.gmtime(time.time()+3*3600)
+        window=dict(start_time=f"{local.tm_hour:02d}:00",end_time=f"{(local.tm_hour+2)%24:02d}:00")
+        delayed=call("mailings",dict(draft,start_time=f"{(local.tm_hour+3)%24:02d}:00",end_time=f"{(local.tm_hour+4)%24:02d}:00"),status=201)
+        delayed_id=delayed["mailing"]["id"]
+        waiting="mailings/"+str(delayed_id)
+        assert call(waiting+"/start",{})["total"]==1
+        for _ in range(50):
+            if call("mailings")[0]["reason"]=="hours": break
+            time.sleep(.1)
+        assert call(waiting+"/pause",{})["state"]=="paused"
+        call(preference,dict(contact_id=person,blocked=True),"PUT")
+        subprocess.run(["psql","-XAtq","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            f"UPDATE mailings SET next_ms=0,start_time='{window['start_time']}',end_time='{window['end_time']}' WHERE id={delayed_id}"],check=True)
+        assert call(waiting+"/resume",{})["state"]=="running"
+        for _ in range(50):
+            if call(waiting+"/recipients")[0]["status"]=="skipped": break
+            time.sleep(.1)
+        assert call("mailings")[0]["skipped"]==1 and call("mailings")[0]["state"]=="done"
+        call(preference,dict(contact_id=person,blocked=False),"PUT")
+        live=call("mailings",dict(draft,**window),status=201)
+        queue="mailings/"+str(live["mailing"]["id"])
+        assert call(queue+"/start",{})["total"]==1
+        for _ in range(100):
+            sent_rows=[json.loads(raw)["data"] for _,raw in deliveries if json.loads(raw)["data"].get("text")=="Hello Bridge client"]
+            if sent_rows: break
+            time.sleep(.1)
+        assert len(sent_rows)==1,call("mailings")
+        assert call(queue+"/recipients")[0]["status"]=="pending"
+        call(f"v1/messages/{sent_rows[0]['id']}",dict(status="sent"),"PATCH",**hook_auth)
+        assert call(queue+"/recipients")[0]["status"]=="sent"
+        assert call("mailings")[0]["state"]=="done" and call("mailings")[0]["sent"]==1
+        assert call("mailings",draft,status=201)["count"]==0
         call("settings/auto-replies/"+str(rule["id"]),method="DELETE")
         call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")

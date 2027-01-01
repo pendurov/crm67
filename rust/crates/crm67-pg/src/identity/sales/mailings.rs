@@ -306,3 +306,183 @@ impl Accounts {
         Ok(result)
     }
 }
+
+use crm_core::mailing::{jitter, next_window};
+
+enum Step {
+    Pause(&'static str),
+    Wait(Option<&'static str>, i64),
+    Done,
+}
+
+impl Accounts {
+    pub async fn mailing_tick(&self) -> Result<()> {
+        if !enabled() {
+            return Ok(());
+        }
+        let mut tx = self.pool.begin().await?;
+        query("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            .execute(&mut *tx)
+            .await?;
+        let time = now();
+        let Some(raw)=query_scalar::<_,String>("SELECT to_jsonb(m)::text FROM mailings m JOIN crm67_mailing_runs a ON m.id=a.mailing_id
+            WHERE m.state='running' AND m.next_ms<=$1 ORDER BY m.next_ms,m.id LIMIT 1 FOR UPDATE OF m SKIP LOCKED")
+            .bind(time).fetch_optional(&mut *tx).await? else{return Ok(())};
+        let row: Value = serde_json::from_str(&raw)?;
+        let id = row["id"].as_i64().ok_or(BAD)?;
+        let employee=query("SELECT u.id,u.name,u.email,u.role_id,u.group_id,u.access_until,u.lang,u.theme,u.skin,u.ping_days,
+            r.name AS role_name,r.kind,r.rights_json::text AS rights,r.deal_scope,r.pipeline_scope,
+            ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipes
+            FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.disabled_at IS NULL AND r.kind<>'guest'
+            AND (u.access_until IS NULL OR u.access_until>extract(epoch FROM now())) FOR SHARE OF u,r")
+            .bind(row["creator_id"].as_i64()).fetch_optional(&mut *tx).await?;
+        let Some(user) = employee
+            .as_ref()
+            .map(employee_row)
+            .transpose()?
+            .filter(|u| RIGHTS.iter().all(|r| can(u, *r)))
+        else {
+            query("UPDATE mailings SET state='paused',reason='access' WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            tx.commit().await?;
+            return Ok(());
+        };
+        // Internal queue work only, under the current creator's visibility snapshot.
+        let authentication = auth::Authentication {
+            rate: None,
+            outcome: Ok(Principal::Employee {
+                user: Box::new(user),
+                via: None,
+                key_id: None,
+            }),
+        };
+        let mut r = Request { tx, authentication };
+        match r.tick_one(&row, id, time).await? {
+            Step::Pause(reason) => {
+                query("UPDATE mailings SET state='paused',reason=$2 WHERE id=$1")
+                    .bind(id)
+                    .bind(reason)
+                    .execute(&mut *r.tx)
+                    .await?;
+            }
+            Step::Wait(reason, next) => {
+                query("UPDATE mailings SET reason=$2,next_ms=$3 WHERE id=$1 AND state='running'")
+                    .bind(id)
+                    .bind(reason)
+                    .bind(next)
+                    .execute(&mut *r.tx)
+                    .await?;
+            }
+            Step::Done => {
+                query("UPDATE mailings SET state='done',reason=NULL WHERE id=$1")
+                    .bind(id)
+                    .execute(&mut *r.tx)
+                    .await?;
+            }
+        }
+        r.tx.commit().await?;
+        Ok(())
+    }
+}
+impl Request {
+    async fn tick_one(&mut self, row: &Value, id: i64, time: i64) -> Result<Step> {
+        let Some(link) = row["integration_id"].as_i64() else {
+            return Ok(Step::Pause("offline"));
+        };
+        let channel = row["channel"].as_str().ok_or(BAD)?;
+        let user = self.user().ok_or("Нет прав")?;
+        let actor = user.id;
+        let manager = json!({"id":actor,"name":user.name,"email":user.email});
+        let status:Option<String>=query_scalar("SELECT CASE WHEN c->>'status'='reauth' THEN 'reauth'
+            WHEN c->>'status'='offline' OR (c->>'status'='online' AND crm67_due(c->>'status_at')<=now()-interval '10 minutes') THEN 'offline' ELSE 'ok' END
+            FROM integration_links l JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id CROSS JOIN LATERAL jsonb_array_elements(l.channels_json) c
+            WHERE l.id=$1 AND l.active=1 AND w.active=1 AND (c->>'code'=$2 OR c=to_jsonb($2::text)) LIMIT 1")
+            .bind(link).bind(channel).fetch_optional(&mut *self.tx).await?;
+        match status.as_deref() {
+            Some("ok") => (),
+            Some("reauth") => return Ok(Step::Pause("reauth")),
+            _ => return Ok(Step::Pause("offline")),
+        }
+        let hook = match self.sender_link(Some(link), channel, actor, false).await {
+            Ok((_, hook)) => hook,
+            Err(e) if e.to_string() == "Отправка через подключение недоступна" =>
+            {
+                return Ok(Step::Pause("access"));
+            }
+            Err(e) => return Err(e),
+        };
+        let Some(raw)=query_scalar::<_,String>("SELECT to_jsonb(r)::text FROM mailing_recipients r WHERE mailing_id=$1 AND status IN ('pending','waiting')
+            ORDER BY status,seq LIMIT 1 FOR UPDATE").bind(id).fetch_optional(&mut *self.tx).await? else{return Ok(Step::Done)};
+        let rec: Value = serde_json::from_str(&raw)?;
+        let seq = rec["seq"].as_i64().ok_or(BAD)?;
+        if rec["status"] == "pending" {
+            if rec["message_id"].is_null() {
+                query(
+                    "UPDATE mailing_recipients SET status='failed' WHERE mailing_id=$1 AND seq=$2",
+                )
+                .bind(id)
+                .bind(seq)
+                .execute(&mut *self.tx)
+                .await?;
+                return Ok(Step::Wait(None, time));
+            }
+            if time.saturating_sub(rec["sent_ms"].as_i64().unwrap_or(0)) >= 1800000 {
+                return Ok(Step::Pause("timeout"));
+            }
+            return Ok(Step::Wait(Some("pending"), time + 5000));
+        }
+        let window = next_window(row, time);
+        if window != time {
+            return Ok(Step::Wait(Some("hours"), window));
+        }
+        let deal = rec["deal_id"].as_i64();
+        let thread = rec["conv_key"].as_str().ok_or(BAD)?;
+        let cid = rec["contact_id"].as_i64();
+        let target:Option<(String,String)>=query_as("SELECT peer,deal_name FROM crm67_mailing_dialogs WHERE deal_id=$1 AND conv_key=$2 AND integration_id=$3 AND channel=$4 AND contact_id IS NOT DISTINCT FROM $5")
+            .bind(deal).bind(thread).bind(link).bind(channel).bind(cid).fetch_optional(&mut *self.tx).await?;
+        if let Some((peer, name)) = target {
+            let detail = self
+                .describe_recipients(std::slice::from_ref(&rec))
+                .await?
+                .remove(0);
+            let body = crm_core::peers::fill(
+                row["text"].as_str().unwrap_or_default(),
+                [
+                    detail["contact_name"].as_str().unwrap_or_default(),
+                    manager["name"].as_str().unwrap_or_default(),
+                    &name,
+                ],
+            );
+            if !detail["deal_id"].is_null()
+                && !body.is_empty()
+                && body.encode_utf16().count() <= 4096
+            {
+                if let Err(e) = self.reserve_message(link).await {
+                    if e.to_string() != "Слишком много отправок" {
+                        return Err(e);
+                    }
+                    let midnight = time + 86400000 - (time + 10800000).rem_euclid(86400000);
+                    return Ok(Step::Wait(Some("limit"), next_window(row, midnight)));
+                }
+                let mid:i64=query_scalar("INSERT INTO deal_communications(deal_id,user_id,kind,direction,subject,body,source,integration_id,channel,peer,conv_key,contact_id,status,seen_at)
+                   VALUES($1,$2,'message','outgoing','mailing',$3,'integration',$4,$5,$6,$7,$8,'pending',$9) RETURNING id")
+                  .bind(deal).bind(actor).bind(&body).bind(link).bind(channel).bind(&peer).bind(thread).bind(cid).bind(crm_core::sales_values::now_iso()).fetch_one(&mut *self.tx).await?;
+                let event=self.enqueue(hook,"message.send",json!({"id":mid,"channel":channel,"to":peer,"text":body,"manager":manager,"deal_id":deal,"reply_to":null,"attachments":[]})).await?;
+                query("UPDATE mailing_recipients SET status='pending',message_id=$3,event_id=$4,sent_ms=$5 WHERE mailing_id=$1 AND seq=$2")
+                    .bind(id).bind(seq).bind(mid).bind(event).bind(time).execute(&mut *self.tx).await?;
+                return Ok(Step::Wait(
+                    None,
+                    time + row["pause_sec"].as_i64().ok_or(BAD)?.clamp(20, 86400) * 1000 + jitter(),
+                ));
+            }
+        }
+        query("UPDATE mailing_recipients SET status='skipped' WHERE mailing_id=$1 AND seq=$2")
+            .bind(id)
+            .bind(seq)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(Step::Wait(None, time))
+    }
+}

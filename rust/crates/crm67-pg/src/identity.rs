@@ -188,7 +188,7 @@ impl Accounts {
             },
             |cred, ms| {
                 let Some(r) = row else { return Ok(None) };
-                let id = r.try_get("id")?;
+                let id: i64 = r.try_get("id")?;
                 let until: Option<i64> = r.try_get("access_until")?;
                 if until.is_some_and(|t| t <= ms / 1000) {
                     return Ok(None);
@@ -204,45 +204,7 @@ impl Accounts {
                 if !matches {
                     return Ok(None);
                 }
-                let role = Role::from_row(
-                    r.try_get("role_id")?,
-                    r.try_get("kind")?,
-                    r.try_get("rights")?,
-                    r.try_get("deal_scope")?,
-                    r.try_get("pipeline_scope")?,
-                );
-                Ok(Some(User {
-                    id,
-                    name: r.try_get("name")?,
-                    email: r.try_get("email")?,
-                    rights: role.rights().iter().map(|r| r.code().to_owned()).collect(),
-                    role_id: role.id,
-                    role_name: r.try_get("role_name")?,
-                    role_kind: role.kind,
-                    deal_scope: match role.deals {
-                        Scope::All => "all",
-                        Scope::Own => "own",
-                        Scope::Group => "group",
-                    }
-                    .into(),
-                    pipeline_scope: if role.all_pipelines {
-                        "all"
-                    } else {
-                        "assigned"
-                    }
-                    .into(),
-                    pipeline_ids: if role.all_pipelines {
-                        None
-                    } else {
-                        Some(r.try_get("pipes")?)
-                    },
-                    group_id: r.try_get("group_id")?,
-                    access_until: until,
-                    lang: r.try_get("lang")?,
-                    theme: r.try_get("theme")?,
-                    skin: r.try_get("skin")?,
-                    ping_days: r.try_get("ping_days")?,
-                }))
+                Ok(Some(employee_row(&r)?))
             },
         )?;
         let allowed = match &authentication.outcome {
@@ -350,4 +312,48 @@ impl Accounts {
         listen.listen("crm67_communications").await?;
         Ok(listen)
     }
+}
+
+fn employee_row(r: &sqlx_postgres::PgRow) -> std::result::Result<User, sqlx_core::error::Error> {
+    let id = r.try_get("id")?;
+    let until = r.try_get("access_until")?;
+    let role = Role::from_row(
+        r.try_get("role_id")?,
+        r.try_get("kind")?,
+        r.try_get("rights")?,
+        r.try_get("deal_scope")?,
+        r.try_get("pipeline_scope")?,
+    );
+    Ok(User {
+        id,
+        name: r.try_get("name")?,
+        email: r.try_get("email")?,
+        rights: role.rights().iter().map(|r| r.code().to_owned()).collect(),
+        role_id: role.id,
+        role_name: r.try_get("role_name")?,
+        role_kind: role.kind,
+        deal_scope: match role.deals {
+            Scope::All => "all",
+            Scope::Own => "own",
+            Scope::Group => "group",
+        }
+        .into(),
+        pipeline_scope: if role.all_pipelines {
+            "all"
+        } else {
+            "assigned"
+        }
+        .into(),
+        pipeline_ids: if role.all_pipelines {
+            None
+        } else {
+            Some(r.try_get("pipes")?)
+        },
+        group_id: r.try_get("group_id")?,
+        access_until: until,
+        lang: r.try_get("lang")?,
+        theme: r.try_get("theme")?,
+        skin: r.try_get("skin")?,
+        ping_days: r.try_get("ping_days")?,
+    })
 }

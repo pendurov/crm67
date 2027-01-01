@@ -50,6 +50,18 @@ pub fn router(db: Accounts) -> Router {
     }
     if std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1") {
         tokio::spawn(webhooks::run(Arc::downgrade(&app)));
+        if std::env::var("CRM67_MAILINGS").as_deref() == Ok("1") {
+            let worker = Arc::downgrade(&app);
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    let Some(app) = worker.upgrade() else { break };
+                    if app.db.mailing_tick().await.is_err() {
+                        eprintln!("CRM 67: ошибка очереди рассылок")
+                    }
+                }
+            });
+        }
     }
     Router::new().fallback(answer).with_state(app)
 }

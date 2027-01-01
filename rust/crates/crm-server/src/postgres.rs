@@ -303,6 +303,14 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::GET, ["duplicates"] | ["duplicates", "similar"] | ["merges"]) => {
+            return Ok(ok(req.duplicates(resource, q).await?));
+        }
+        (&Method::POST, ["duplicates", "dismiss"]) => {
+            drop(req);
+            db.dismiss_duplicates(h, b).await?;
+            return Ok(ok(json!({"ok":true})));
+        }
         (&Method::POST, ["me", area @ ("reports" | "deal-filters")])
         | (&Method::PATCH | &Method::DELETE, ["me", area @ ("reports" | "deal-filters"), _]) => {
             drop(req);

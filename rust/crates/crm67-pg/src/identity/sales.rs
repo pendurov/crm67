@@ -518,3 +518,5 @@ mod rules;
 mod settings;
 
 mod views;
+
+mod duplicates;

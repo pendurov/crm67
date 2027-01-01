@@ -174,6 +174,12 @@ with tempfile.TemporaryDirectory() as work:
         call("deals/quick", dict(stage_id=1, company_name="Rollback",
                                 contact_email="ivan@example.test"), status=409)
         assert not call("companies?q=Rollback")
+        assert call("duplicates/similar?kind=contact&email=ivan%40example.test")[0]["name"] == "Ivan"
+        twin = call("companies", dict(name="Test"))["id"]
+        pair = [company, twin]
+        assert any(g["ids"] == pair for g in call("duplicates?kind=company"))
+        call("duplicates/dismiss", dict(kind="company", ids=pair))
+        assert all(g["ids"] != pair for g in call("duplicates?kind=company"))
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

@@ -100,24 +100,31 @@ impl Request {
         })
     }
 
-    pub async fn board(&mut self, pipeline: Option<i64>, per: u16) -> Result<Value> {
+    pub async fn board(
+        &mut self,
+        pipeline: Option<i64>,
+        per: u16,
+        q: &filters::Params,
+    ) -> Result<Value> {
         let people = self.people().await?;
         let u = self.user().ok_or("Нужен вход")?;
         let pipes = u.pipeline_ids.clone();
         let details = can(u, SEE_CONTACT_DETAILS);
-        let raw:Vec<String>=query_scalar(
-            "SELECT jsonb_build_object('id',s.id,'pipeline_id',s.pipeline_id,'count',cards.n,
+        let (cond, doc) = filters::compile(q, u)?;
+        let cond = cond.replace("FILTER_DOC", "($5::text::jsonb)");
+        let raw:Vec<String>=query_scalar(&format!(
+            "SELECT jsonb_build_object('id',st.id,'pipeline_id',st.pipeline_id,'count',cards.n,
              'amount',cards.amount,'items',cards.items)::text
-             FROM stages s CROSS JOIN LATERAL (
+             FROM stages st JOIN pipelines p ON p.id=st.pipeline_id CROSS JOIN LATERAL (
                  SELECT count(*) n,coalesce(sum(x.price),0) amount,
                  coalesce(jsonb_agg(to_jsonb(x)-'rn' ORDER BY rn) FILTER(WHERE rn<=$4),'[]') items
-                 FROM (SELECT id,name,price,owner_id,stage_id,s.pipeline_id,s.color AS stage_color,
-                    board_position,contact_id,company_id,source,tags,loss_reason,updated_at,created_at,
-                    row_number() OVER(ORDER BY coalesce(board_position,-id),updated_at DESC,id DESC) rn
-                    FROM deals WHERE stage_id=s.id AND deleted_at IS NULL AND ($1::bigint[] IS NULL OR owner_id=ANY($1))) x
-             ) cards WHERE ($2::bigint[] IS NULL OR s.pipeline_id=ANY($2)) AND ($3::bigint IS NULL OR s.pipeline_id=$3)
-             ORDER BY s.pipeline_id,s.sort_order,s.id")
-            .bind(people).bind(pipes).bind(pipeline).bind(i64::from(per.min(200))).fetch_all(&mut *self.tx).await?;
+                 FROM (SELECT e.id,e.name,e.price,e.owner_id,e.stage_id,st.pipeline_id,st.color AS stage_color,
+                    e.board_position,e.contact_id,e.company_id,e.source,e.tags,e.loss_reason,e.updated_at,e.created_at,
+                    row_number() OVER(ORDER BY coalesce(e.board_position,-e.id),e.updated_at DESC,e.id DESC) rn
+                    FROM deals e LEFT JOIN contacts c ON c.id=e.contact_id AND c.deleted_at IS NULL LEFT JOIN companies co ON co.id=e.company_id AND co.deleted_at IS NULL WHERE stage_id=st.id AND e.deleted_at IS NULL AND ($1::bigint[] IS NULL OR e.owner_id=ANY($1)) {cond}) x
+             ) cards WHERE ($2::bigint[] IS NULL OR st.pipeline_id=ANY($2)) AND ($3::bigint IS NULL OR st.pipeline_id=$3)
+             ORDER BY st.pipeline_id,st.sort_order,st.id"))
+            .bind(people).bind(pipes).bind(pipeline).bind(i64::from(per.min(200))).bind(doc).fetch_all(&mut *self.tx).await?;
         let mut stages = Vec::new();
         let mut pipelines = std::collections::BTreeSet::new();
         let (mut count, mut amount) = (0i64, 0i64);

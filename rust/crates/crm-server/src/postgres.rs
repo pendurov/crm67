@@ -645,7 +645,11 @@ async fn dispatch(
             "me" => return Ok(ok(req.profile()?)),
             "deals/board" => {
                 return Ok(ok(req
-                    .board(pipeline, number("per").unwrap_or(50).clamp(0, 200) as u16)
+                    .board(
+                        pipeline,
+                        number("per").unwrap_or(50).clamp(0, 200) as u16,
+                        q,
+                    )
                     .await?));
             }
             "tasks/counts" => return Ok(ok(req.task_counts(q).await?)),

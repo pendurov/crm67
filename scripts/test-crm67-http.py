@@ -106,6 +106,10 @@ with tempfile.TemporaryDirectory() as work:
         deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact, owner_id=1))["id"]
         call(f"deals/{deal}", dict(price=450), "PATCH")
         assert call("deals/board?pipeline_id=1")["amount"] == 450
+        for criteria, expected in [({"priceTo":449},0),({"preset":"won"},0),({"owners":[1],"stageIds":[1],"preset":"mine","tasks":"none","priceFrom":"450","name":"Sale","fields":{"888":[""]}},1),({"ids":[]},0)]:
+            qs=urlencode(dict(filter=json.dumps(criteria),q="Sale",pipeline_id="all",sort="funnel",range="2020-01-01T00:00:00Z~"))
+            assert call("deals/board?"+qs)["count"] == expected
+            assert len(call("deals?"+qs)) == expected
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
         assert not call("me/donate-reminder")["due"]
         call("me/share-reminder/seen", {})

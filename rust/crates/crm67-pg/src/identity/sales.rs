@@ -35,6 +35,7 @@ struct Selection<'a> {
     search: &'a str,
     deleted: bool,
     count: bool,
+    params: Option<&'a filters::Params>,
     board: bool,
 }
 
@@ -83,6 +84,7 @@ impl Request {
                 search: params.get("q").map_or("", String::as_str).trim(),
                 deleted,
                 count: true,
+                params: Some(params),
                 board: params.get("order").is_some_and(|s| s == "board"),
                 ..Default::default()
             },
@@ -126,6 +128,7 @@ impl Request {
             search,
             deleted,
             count,
+            params,
             board,
         } = selection;
         let people = self.people().await?;
@@ -211,13 +214,21 @@ impl Request {
         };
         let mut constraints = String::new();
         let mut extra = "";
+        let mut doc = String::new();
+        let mut sorted = None;
         if count && kind == Kind::Deal {
-            extra = "JOIN stages st ON st.id=e.stage_id JOIN pipelines p ON p.id=st.pipeline_id LEFT JOIN users u ON u.id=e.owner_id";
+            extra = "JOIN stages st ON st.id=e.stage_id JOIN pipelines p ON p.id=st.pipeline_id LEFT JOIN users u ON u.id=e.owner_id LEFT JOIN contacts c ON c.id=e.contact_id AND c.deleted_at IS NULL LEFT JOIN companies co ON co.id=e.company_id AND co.deleted_at IS NULL";
+            if let Some(q) = params {
+                let (cond, data) = filters::compile(q, user)?;
+                constraints.push_str(&cond.replace("FILTER_DOC", "($10::text::jsonb)"));
+                doc = data;
+                sorted = filters::order(q, details);
+            }
             constraints.push_str(
                 " AND ($7 IS NULL OR st.pipeline_id=$7) AND ($8 IS NULL OR e.stage_id=$8)",
             );
         }
-        if !search.is_empty() {
+        if !search.is_empty() && !(kind == Kind::Deal && params.is_some()) {
             // Hidden phones and email addresses must not become searchable through result counts.
             if !details {
                 return Ok((vec![], 0));
@@ -233,7 +244,9 @@ impl Request {
             };
             constraints.push_str(&format!(" AND strpos(lower({expression}),lower($9))>0"));
         }
-        let order = if kind == Kind::Deal && board {
+        let order = if let Some(ref sort) = sorted {
+            sort.as_str()
+        } else if kind == Kind::Deal && board {
             "coalesce(e.board_position,-e.id),e.updated_at DESC,e.id DESC"
         } else {
             "e.id"
@@ -245,7 +258,7 @@ impl Request {
         };
         let sql = format!(
             "WITH visible AS {materialize} (SELECT {projection} FROM deals d {join} WHERE d.deleted_at {deals_live} {owners}),
-            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text)
+            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text,$10::text)
             SELECT {fields},{total} FROM {source} e {extra} WHERE {range} AND e.deleted_at {live} AND {predicate} {constraints}
             ORDER BY {order} LIMIT $5 OFFSET $6"
         );
@@ -259,6 +272,7 @@ impl Request {
             .bind(pipeline)
             .bind(stage)
             .bind(search)
+            .bind(doc)
             .fetch_all(&mut *self.tx)
             .await?;
         let n = raw.first().map_or(0, |r| r.1);
@@ -422,6 +436,7 @@ impl Accounts {
     }
 }
 
+mod filters;
 mod inbox;
 mod tasks;
 mod timeline;

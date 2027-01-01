@@ -858,6 +858,19 @@ with tempfile.TemporaryDirectory() as work:
             assert call(preference,dict(contact_id=person,blocked=blocked),"PUT")["blocked"]==blocked
             assert call(preference)["blocked"]==blocked
         assert next(m for m in call(f"deals/{moving}")["communications"] if m["id"]==attached["id"])["contact_id"]==person
+        assert any(a["integration_id"]==service["id"] for a in call("mailings/accounts"))
+        draft=dict(name="News",text="Hello {имя}",channel="helpdesk",integration_id=service["id"],filters={"owner_id":1})
+        call("mailings",dict(draft,pause_sec=1),status=400)
+        preview=call("mailings",draft,status=201)
+        assert preview["count"]==1 and preview["items"][0]["deal_id"]==moving,preview
+        mailing="mailings/"+str(preview["mailing"]["id"])
+        assert call("mailings?offset=0&limit=20")[0]["state"]=="draft"
+        call(preference,dict(contact_id=person,blocked=True),"PUT")
+        assert call(mailing+"/preview",{})["count"]==0
+        call(preference,dict(contact_id=person,blocked=False),"PUT")
+        assert call(mailing,dict(draft,name="Updated"),"PUT")["mailing"]["name"]=="Updated"
+        assert call(mailing+"/stop",{})["state"]=="stopped"
+        call(mailing+"/start",{},status=409)
         thread=call("chats?q=Sender&channel=helpdesk")[0]["thread"]
         answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Thanks"),status=201)
         assert answer["inbox_lead_id"]==got["inbox_lead_id"]

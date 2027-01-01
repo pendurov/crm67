@@ -140,7 +140,7 @@ impl Request {
 }
 
 impl Request {
-    async fn sender_link(
+    pub(super) async fn sender_link(
         &mut self,
         link: Option<i64>,
         channel: &str,

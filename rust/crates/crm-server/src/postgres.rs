@@ -306,11 +306,15 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 }
                 "Шаг пинга — от 1 до 30 рабочих дней" => error(400, &msg),
                 "Слишком много отправок" => error(429, &msg),
-                "Сообщение не найдено" | "Переписка не найдена" | "Форма не найдена" => {
-                    error(404, &msg)
-                }
+                "Рассылка не найдена"
+                | "Сообщение не найдено"
+                | "Переписка не найдена"
+                | "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
                 "Повторить можно только неотправленное сообщение"
+                | "Нет получателей"
+                | "Проверьте состояние рассылки"
+                | "Аккаунт недоступен"
                 | "Контакт переписки изменился"
                 | "Список воронок изменился"
                 | "Список сделок изменился"
@@ -451,6 +455,35 @@ async fn dispatch(
         return Ok(reply(status, data));
     }
     match (m, parts.as_slice()) {
+        (&Method::GET, ["mailings", "accounts"]) => return Ok(ok(req.mailing_accounts().await?)),
+        (&Method::GET, ["mailings"] | ["mailings", _, "recipients"]) => {
+            let id = parts
+                .get(1)
+                .map(|s| s.parse::<i64>().map_err(|_| "Проверьте рассылку"))
+                .transpose()?;
+            let num = |k: &str| q.get(k).and_then(|v| v.parse::<i64>().ok());
+            let offset = num("offset").unwrap_or(0).max(0);
+            let (items, total) = req
+                .mailing_list(id, offset, num("limit").unwrap_or(20).clamp(1, 100))
+                .await?;
+            return page(items, total, Some(offset));
+        }
+        (&Method::POST, ["mailings"])
+        | (&Method::PUT, ["mailings", _])
+        | (&Method::POST, ["mailings", _, _]) => {
+            drop(req);
+            let id = parts
+                .get(1)
+                .map(|s| s.parse::<i64>().map_err(|_| "Проверьте рассылку"))
+                .transpose()?;
+            if parts.get(2) == Some(&"save") {
+                return Err("Проверьте состояние рассылки".into());
+            }
+            let data = db
+                .change_mailing(h, id, parts.get(2).copied().unwrap_or("save"), b)
+                .await?;
+            return Ok(reply(if id.is_some() { 200 } else { 201 }, data));
+        }
         (
             &Method::POST,
             [

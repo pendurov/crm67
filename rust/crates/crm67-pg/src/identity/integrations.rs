@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
+mod links;
 use crm_core::access::{catalog::SETTINGS_INTEGRATIONS, route::Declaration};
 use serde_json::{Value, json};
 const MISSING: &str = "Запись не найдена";
@@ -36,9 +37,10 @@ impl Accounts {
         let db = &mut *r.tx;
         let mut status = 200;
         let result = match (m, path) {
-            (&Method::GET, ["links"]) => {
-                let raw:String=query_scalar("SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id),'[]')::text FROM (SELECT id,name,kind,channels_json channels,pipeline_id,missed_task,active,created_at,mailbox,mail_owner_id,mail_personal,mail_inbox,daily_limit FROM integration_links) t").fetch_one(&mut *db).await?;
-                serde_json::from_str(&raw)?
+            (_, ["links", parts @ ..]) => {
+                let result = links::handle(db, m, parts, b).await?;
+                r.tx.commit().await?;
+                return Ok(result);
             }
             (&Method::GET, ["keys"]) | (&Method::GET, ["webhooks"]) => {
                 let sql = if path[0] == "keys" {

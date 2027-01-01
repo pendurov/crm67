@@ -723,6 +723,21 @@ with tempfile.TemporaryDirectory() as work:
         clones=invoke("copy_leads",**bulk_args)
         assert clones["copied"]==1 and invoke("copy_leads",**bulk_args)==clones
         call("me/keys/"+str(retry["id"]),method="DELETE")
+        links="integrations/links"
+        config=dict(name="Inbox",kind="messaging",url=settings_hook["url"],pipeline_id=1,
+                    channels=[dict(code="helpdesk",title="Help desk")],sender_ids=[1],daily_limit=10)
+        call(links,dict(config,url="http://192.168.1.1/private"),status=400)
+        service=call(links,config,status=201)
+        bridge=links+"/"+str(service["id"])
+        assert service["token"] and service["secret"]
+        info=next(v for v in call(links) if v["id"]==service["id"])
+        assert info["sender_ids"]==[1] and "secret" not in info and "token" not in info
+        call(bridge,dict(active=False),"PATCH")
+        call(bridge,dict(active=True),"PATCH")
+        rotated=call(bridge+"/rotate-key",{})
+        assert rotated["token"]!=service["token"]
+        call(bridge,method="DELETE")
+        assert not any(v["id"]==service["id"] for v in call(links))
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

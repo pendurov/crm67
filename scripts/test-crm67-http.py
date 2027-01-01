@@ -1005,6 +1005,23 @@ with tempfile.TemporaryDirectory() as work:
         event=dict(channel="telegram",peer="ht:42",text="Request",direction="incoming",external_id="ht-1")
         got=call("v1/messages",event,status=201,**ht_auth)
         assert got["inbox_lead_id"] and got==call("v1/messages",event,**ht_auth)
+        leads={got["inbox_lead_id"]}
+        for channel in ht["channels"]:
+            incoming=dict(event,channel=channel,external_id="ht-"+channel,peer="ht:client123456789",peer_name="Customer")
+            leads.add(call("v1/messages",incoming,status=201,**ht_auth)["inbox_lead_id"])
+        assert len(leads)==9
+        call(f"deals/{moving}/messages",dict(channel="telegram",to="ht:42",text="unrelated"),status=400)
+        thread=next(v["thread"] for v in call("chats?channel=telegram") if v["last_id"]==got["id"])
+        answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Hello via Helpteo"),status=201)
+        for _ in range(100):
+            sent_ht=[(h,raw) for h,raw in deliveries if json.loads(raw)["data"].get("text")=="Hello via Helpteo"]
+            if sent_ht: break
+            time.sleep(.1)
+        headers,raw=sent_ht[0]
+        assert json.loads(raw)["data"]["to"]=="ht:42"
+        signed=headers["x-today-crm-timestamp"].encode()+b"."+raw
+        assert headers["x-today-crm-signature"]=="sha256="+hmac.new(ht["secret"].encode(),signed,hashlib.sha256).hexdigest()
+        assert call(f"v1/messages/{answer['id']}",dict(status="delivered"),"PATCH",**ht_auth)["status"]=="delivered"
         with_file=dict(event,external_id="ht-file",attachments=[dict(file,id="att-1",url="https://expired.invalid/test")])
         got=call("v1/messages",with_file,status=201,**ht_auth)
         media_path=f"communications/{got['id']}/files/0"

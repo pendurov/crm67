@@ -112,6 +112,14 @@ impl Request {
             },
             255,
         )?;
+        if !link["hosted"].is_null()
+            && (!peer.starts_with("ht:")
+                || peer.len() <= 3
+                || !b["deal_id"].is_null()
+                || !b["contact_id"].is_null())
+        {
+            return Err(BAD.into());
+        }
         let body = text(b, if call { "comment" } else { "text" }, 10000)?;
         let files = attachments(b, call, !link["hosted"].is_null())?;
         let recording = match text(b, "recording_url", 4096)? {

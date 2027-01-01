@@ -110,6 +110,20 @@ impl Accounts {
                     (!s.is_empty() || ids != json!([])) && s.encode_utf16().count() <= 10000
                 })
                 .ok_or("Проверьте текст")?;
+            if query_scalar::<_, bool>(
+                "SELECT hosted_id IS NOT NULL FROM integration_links WHERE id=$1",
+            )
+            .bind(link)
+            .fetch_one(&mut *r.tx)
+            .await?
+            {
+                if text.len() > 16384 || (channel == "avito" && ids != json!([])) {
+                    return Err("Проверьте размер сообщения и вложения канала".into());
+                }
+                if let Some(d)=deal && !query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM deal_communications WHERE deal_id=$1 AND integration_id=$2 AND channel=$3 AND peer=$4 AND external_id IS NOT NULL)").bind(d).bind(link).bind(&channel).bind(&peer).fetch_one(&mut *r.tx).await?{
+                  return Err("Проверьте диалог клиента в Helpteo".into())
+               }
+            }
             r.reserve_message(link).await?;
             let thread = r.conversation_key(link, &channel, &peer).await?;
             let raw:String=query_scalar("INSERT INTO deal_communications AS c (deal_id,inbox_lead_id,chat_id,user_id,kind,direction,body,source,integration_id,channel,peer,conv_key,contact_id,status,reply_to_id,seen_at,attachments_json)

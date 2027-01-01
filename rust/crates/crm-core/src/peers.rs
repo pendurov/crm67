@@ -9,7 +9,10 @@ use std::sync::LazyLock;
 pub fn peer_phones(channel: Option<&str>, peer: &str) -> Vec<String> {
     static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@[A-Za-z0-9_.-]+$").unwrap());
     let text = peer.trim_matches(space);
-    if text.is_empty() || (matches!(channel, Some("telegram" | "email")) && !text.starts_with('+'))
+    // Цифры в идентификаторе диалога Helpteo не являются номером клиента.
+    if text.starts_with("ht:")
+        || text.is_empty()
+        || (matches!(channel, Some("telegram" | "email")) && !text.starts_with('+'))
     {
         return Vec::new();
     }

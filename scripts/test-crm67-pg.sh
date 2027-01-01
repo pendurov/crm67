@@ -21,7 +21,7 @@ export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 3 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 4 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql
@@ -71,4 +71,31 @@ createdb sales_cli
 export PGDATABASE=sales_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/sales_cli?host=$tmp"
 "$bin" import-sales "$tmp/sales.db"
 [[ $(sql "SELECT count(*),sum(price) FROM deals") == '4|620' ]]
+createdb full_cli
+export PGDATABASE=full_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/full_cli?host=$tmp"
+sqlite3 -bail "$tmp/sales.db" <<'SQL'
+INSERT INTO message_templates(id,name,text) VALUES(88,'Test','Text');
+DELETE FROM message_templates;
+INSERT INTO tasks(id,title,deal_id,owner_id,due_at) VALUES(70,'Call',1,2,'2027-01-02 10:00:00');
+INSERT INTO task_checklist_items(id,task_id,text,sort_order) VALUES(99,70,'Check',1);
+INSERT INTO inbox_leads(id,pipeline_id,title) VALUES(50,1,'Lead');
+INSERT INTO deal_communications(id,deal_id,kind,direction,body) VALUES(51,1,'call','incoming','Message');
+WITH RECURSIVE seq(i) AS (VALUES(52) UNION ALL SELECT i+1 FROM seq WHERE i<310)
+INSERT INTO deal_communications(id,deal_id,kind,direction,body) SELECT i,1,'call','incoming','Batch' FROM seq;
+UPDATE deal_communications SET reply_to_id=310 WHERE id=51;
+INSERT INTO report_prefs(user_id,state_json) VALUES(2,'{"test":1}');
+SQL
+sqlite3 "$tmp/sales.db" 'UPDATE task_checklist_items SET task_id=1000'
+if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
+grep -q '23503' "$tmp/error"
+[[ $(sql 'SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM tasks)') == 0 ]]
+sqlite3 "$tmp/sales.db" 'UPDATE task_checklist_items SET task_id=70'
+"$bin" import-all "$tmp/sales.db"
+[[ $(sql "SELECT t.title,c.text FROM tasks t JOIN task_checklist_items c ON t.id=c.task_id") == 'Call|Check' ]]
+[[ $(sql "INSERT INTO tasks(title) VALUES('Next') RETURNING id") == 71 ]]
+[[ $(sql "SELECT state_json->>'test' FROM report_prefs") == 1 ]]
+[[ $(sql "SELECT body FROM deal_communications WHERE id=51 AND reply_to_id=310") == Message ]]
+[[ $(sql "INSERT INTO message_templates(name,text) VALUES('Test','Text') RETURNING id") == 89 ]]
+[[ $(sql "SELECT title FROM inbox_leads") == Lead ]]
+if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
 echo 'CRM 67 PostgreSQL OK'

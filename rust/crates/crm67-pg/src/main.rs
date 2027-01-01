@@ -49,13 +49,16 @@ async fn run() -> Result<()> {
         [cmd, _] if cmd == "check-login" => (cmd, None),
         [cmd] if cmd == "init" || cmd == "migrate" => (cmd, None),
         [cmd, file]
-            if cmd == "import-pipelines" || cmd == "import-access" || cmd == "import-sales" =>
+            if cmd == "import-pipelines"
+                || cmd == "import-access"
+                || cmd == "import-sales"
+                || cmd == "import-all" =>
         {
             (cmd, Some(file.as_str()))
         }
         _ => {
             return Err(
-                "crm67-pg migrate | init | import-pipelines <SQLite> | import-access <SQLite> | import-sales <SQLite> | setup-owner <name> <email> | check-login <email>"
+                "crm67-pg migrate | init | import-pipelines <SQLite> | import-access <SQLite> | import-sales <SQLite> | import-all <SQLite> | setup-owner <name> <email> | check-login <email>"
                     .into(),
             );
         }
@@ -66,6 +69,7 @@ async fn run() -> Result<()> {
         .await?;
     migrate(&pool).await?;
     match action {
+        (cmd, Some(file)) if cmd == "import-all" => transfer::import_all(&pool, file).await?,
         (cmd, Some(file)) if cmd == "import-sales" => {
             transfer::import_sales(&pool, file).await?;
             let counts: (i64, i64, i64) = query_as(

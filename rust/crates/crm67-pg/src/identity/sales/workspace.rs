@@ -14,7 +14,9 @@ impl Request {
                 LEFT JOIN messenger_daily d ON d.integration_id=l.id AND d.day=to_char(now() AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')
                 WHERE w.active=1 AND l.active=1 AND (NOT EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id)
                     OR EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id AND user_id=$1)))
-                SELECT jsonb_build_object('call',EXISTS(SELECT FROM links WHERE kind='telephony'),'mail','[]'::jsonb,
+                SELECT jsonb_build_object('call',EXISTS(SELECT FROM links WHERE kind='telephony'),'mail',coalesce((SELECT jsonb_agg(jsonb_build_object('id',id,'name',name,'mailbox',mailbox) ORDER BY id)
+                    FROM links WHERE kind='mail' AND mailbox IS NOT NULL AND (mail_personal=0 OR mail_owner_id=$1) AND $2
+                    AND EXISTS(SELECT FROM webhook_endpoints w WHERE w.id=links.webhook_endpoint_id AND w.events_json?'message.send')),'[]'::jsonb),
                   'channels',coalesce((SELECT jsonb_agg((CASE WHEN jsonb_typeof(item)='string' THEN jsonb_build_object('code',item,'title',item) ELSE item END)
                   ||jsonb_build_object('daily_limit',daily_limit,'remaining',remaining) ORDER BY id)
                   FROM links CROSS JOIN LATERAL jsonb_array_elements(channels_json) item WHERE kind='messaging' AND $2),'[]'))::text")

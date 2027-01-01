@@ -777,6 +777,19 @@ with tempfile.TemporaryDirectory() as work:
         config=dict(name="Inbox",kind="messaging",url=settings_hook["url"],pipeline_id=1,
                     channels=[dict(code="helpdesk",title="Help desk")],sender_ids=[1],daily_limit=10)
         call(links,dict(config,url="http://192.168.1.1/private"),status=400)
+        box=dict(name="Support",kind="mail",url=settings_hook["url"],pipeline_id=1,mailbox="Desk@Example.test")
+        call(links,dict(box,mailbox="broken"),status=400)
+        call(links,dict(box,personal=True),status=400)
+        mailbox=call(links,dict(box,personal=True,owner_id=1),status=201)
+        box_path=links+"/"+str(mailbox["id"])
+        call(box_path,dict(name="Team"),"PATCH")
+        info=next(v for v in call(links) if v["id"]==mailbox["id"])
+        assert info["personal"] and info["owner_id"]==1 and not info["inbox_unknown"]
+        assert call("me")["comms"]["mail"]==[dict(id=mailbox["id"],name="Team",mailbox="desk@example.test")]
+        call(box_path,dict(active=False),"PATCH")
+        assert call("me")["comms"]["mail"]==[]
+        call(box_path,dict(active=True),"PATCH")
+        call(box_path,method="DELETE")
         service=call(links,config,status=201)
         bridge=links+"/"+str(service["id"])
         assert service["token"] and service["secret"]

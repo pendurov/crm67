@@ -66,6 +66,9 @@ pub(super) async fn handle(
             return Err(MISSING.into());
         }
         let mut config = old.clone();
+        config["personal"] = json!(old["mail_personal"] == 1);
+        config["owner_id"] = old["mail_owner_id"].clone();
+        config["inbox_unknown"] = json!(old["mail_inbox"] == 1);
         config
             .as_object_mut()
             .ok_or(BAD)?
@@ -84,7 +87,7 @@ pub(super) async fn handle(
         .ok_or(BAD)?;
     let kind = data["kind"].as_str().ok_or(BAD)?;
     let events = match kind {
-        "messaging" => json!(["message.send"]),
+        "messaging" | "mail" => json!(["message.send"]),
         "telephony" => json!(["call.requested"]),
         _ => return Err(BAD.into()),
     };
@@ -147,11 +150,36 @@ pub(super) async fn handle(
         query_scalar("INSERT INTO integration_links(name,kind,channels_json,pipeline_id,missed_task,active,webhook_endpoint_id,api_key_id,daily_limit) VALUES($1,$2,$3::jsonb,$4,$5,$6,$7,$8,$9) RETURNING id")
            .bind(name).bind(kind).bind(channels.to_string()).bind(pipe).bind(missed).bind(active).bind(hook).bind(key).bind(daily).fetch_one(&mut *db).await?
     };
+    if kind == "mail" {
+        let address = data["mailbox"].as_str().ok_or(BAD)?.trim().to_lowercase();
+        if !crm_core::letters::is_address(&address) || address.chars().any(char::is_control) {
+            return Err("Проверьте адрес ящика".into());
+        }
+        let flag = |name: &str, default: bool| {
+            data.get(name)
+                .map_or(Some(default), Value::as_bool)
+                .ok_or(BAD)
+        };
+        let personal = flag("personal", false)?;
+        let inbox = flag("inbox_unknown", true)? && !personal;
+        let owner = if personal {
+            let user = data["owner_id"].as_i64().ok_or(BAD)?;
+            if !query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.disabled_at IS NULL AND r.kind<>'guest' AND (u.access_until IS NULL OR u.access_until>extract(epoch FROM now())))")
+                .bind(user).fetch_one(&mut *db).await?{return Err(BAD.into())}
+            Some(user)
+        } else {
+            None
+        };
+        query("UPDATE integration_links SET mailbox=$2,mail_personal=$3,mail_owner_id=$4,mail_inbox=$5 WHERE id=$1")
+            .bind(id).bind(address).bind(i64::from(personal)).bind(owner).bind(i64::from(inbox)).execute(&mut *db).await?;
+    }
     query("DELETE FROM messenger_senders WHERE integration_id=$1")
         .bind(id)
         .execute(&mut *db)
         .await?;
-    if let Some(list) = data.get("sender_ids") {
+    if kind == "messaging"
+        && let Some(list) = data.get("sender_ids")
+    {
         for value in list.as_array().ok_or(BAD)? {
             query("INSERT INTO messenger_senders(integration_id,user_id) SELECT $1,u.id FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$2 AND r.kind<>'guest' ON CONFLICT DO NOTHING RETURNING user_id")
             .bind(id).bind(value.as_i64().ok_or(BAD)?).fetch_optional(&mut *db).await?.ok_or(BAD)?;

@@ -123,7 +123,6 @@ fn tag(s: &str) -> String {
     s.trim_matches(space).to_lowercase()
 }
 
-#[cfg(feature = "legacy")]
 pub(crate) fn match_key(raw: &str) -> String {
     static PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(https?://)?(www\.)?(t\.me/|telegram\.me/)?@?").unwrap());

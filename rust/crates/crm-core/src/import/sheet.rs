@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Функции таблицы без базы. Сравнение строк везде
 //! через lower (строчные ru-RU, «ё» = «е»), как ru_lower в SQL потока загрузки.
 use super::{Row, SheetError};
@@ -7,22 +8,22 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 // Пробелы JavaScript (\s): у Rust \s нет U+FEFF, зато есть U+0085.
-pub(crate) const JS_WS: &str = r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
+pub const JS_WS: &str = r"[\t\n\x0B\x0C\r \u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}]";
 
 const EMPTY: [&str; 8] = ["", "-", "—", "–", "нет", "не нашла", "не нашли", "n/a"];
 
-pub(crate) fn lower(s: &str) -> String {
+pub fn lower(s: &str) -> String {
     crate::sql::fold(s)
 }
 
 // String(value ?? '') для значений из JSON: строки строк плана всегда строки,
 // но golden и настройки присылают числа.
-pub(crate) fn string(v: &Value) -> String {
+pub fn string(v: &Value) -> String {
     crate::records::values::js(v)
 }
 
 // Схлопнуть пробелы JavaScript в один и обрезать края, как .replace(/\s+/g,' ').trim().
-pub(crate) fn squash(s: &str) -> String {
+pub fn squash(s: &str) -> String {
     s.split(space)
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
@@ -31,7 +32,7 @@ pub(crate) fn squash(s: &str) -> String {
 
 // Невидимые символы уходят: из-за них одинаковые на вид названия не находили
 // друг друга. Апостроф перед номером или ником — метка «текст» выгрузки ОМА.
-pub(crate) fn clean(s: &str) -> String {
+pub fn clean(s: &str) -> String {
     let s = s.replace(
         [
             '\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}', '\u{ad}',
@@ -47,13 +48,13 @@ pub(crate) fn clean(s: &str) -> String {
     }
 }
 
-pub(crate) fn is_empty(value: &str, extra: &[String]) -> bool {
+pub fn is_empty(value: &str, extra: &[String]) -> bool {
     let v = lower(&clean(value));
     EMPTY.contains(&v.as_str()) || extra.iter().any(|x| lower(x) == v)
 }
 
 // Значение колонки; колонки нет в плане — ошибка плана с перечнем колонок.
-pub(crate) fn cell(row: &Row, column: &str, columns: &[String]) -> Result<String, SheetError> {
+pub fn cell(row: &Row, column: &str, columns: &[String]) -> Result<String, SheetError> {
     if !columns.iter().any(|c| c == column) {
         return Err(SheetError::new(format!(
             "В таблице нет колонки «{column}». Есть: {}",
@@ -64,7 +65,7 @@ pub(crate) fn cell(row: &Row, column: &str, columns: &[String]) -> Result<String
 }
 
 // «{Компания} — {Имя}» → значения колонок; тире по краям убираются.
-pub(crate) fn render(template: &str, row: &Row, columns: &[String]) -> Result<String, SheetError> {
+pub fn render(template: &str, row: &Row, columns: &[String]) -> Result<String, SheetError> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{([^}]+)\}").unwrap());
     static EDGE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(r"^{JS_WS}*[—–-]{JS_WS}*|{JS_WS}*[—–-]{JS_WS}*$")).unwrap()
@@ -81,11 +82,11 @@ pub(crate) fn render(template: &str, row: &Row, columns: &[String]) -> Result<St
     Ok(clean(&EDGE.replace_all(&out, "")))
 }
 
-pub(crate) fn match_key(s: &str) -> String {
+pub fn match_key(s: &str) -> String {
     crate::sql::match_key(s)
 }
 
-pub(crate) fn merge_tag_list(old: &str, extra: &[String]) -> Vec<String> {
+pub fn merge_tag_list(old: &str, extra: &[String]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     for raw in old
         .split(',')
@@ -100,7 +101,7 @@ pub(crate) fn merge_tag_list(old: &str, extra: &[String]) -> Vec<String> {
     out
 }
 
-pub(crate) fn merge_tags_strict(old: &str, extra: &[String]) -> Result<String, SheetError> {
+pub fn merge_tags_strict(old: &str, extra: &[String]) -> Result<String, SheetError> {
     let text = merge_tag_list(old, extra).join(", ");
     if utf16(&text) > 1000 {
         return Err(SheetError::new(
@@ -111,25 +112,25 @@ pub(crate) fn merge_tags_strict(old: &str, extra: &[String]) -> Result<String, S
 }
 
 // Не длиннее n кодовых точек: эмодзи не режется пополам.
-pub(crate) fn cut(s: &str, n: usize) -> String {
+pub fn cut(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-pub(crate) fn chars(s: &str) -> usize {
+pub fn chars(s: &str) -> usize {
     s.chars().count()
 }
 
-pub(crate) fn utf16(s: &str) -> usize {
+pub fn utf16(s: &str) -> usize {
     s.encode_utf16().count()
 }
 
 // .slice(0, n) JavaScript: по единицам UTF-16, разрезанная пара — U+FFFD, как
 // её запишет better-sqlite3.
-pub(crate) fn slice(s: &str, n: usize) -> String {
+pub fn slice(s: &str, n: usize) -> String {
     crate::query::truncate(s, n)
 }
 
-pub(crate) fn clean_email(value: &str) -> String {
+pub fn clean_email(value: &str) -> String {
     static MAIL: LazyLock<Regex> = LazyLock::new(|| {
         let part = format!(r"[^@{}]", &JS_WS[1..JS_WS.len() - 1]);
         Regex::new(&format!(r"^{part}+@{part}+\.{part}+$")).unwrap()
@@ -139,7 +140,7 @@ pub(crate) fn clean_email(value: &str) -> String {
 }
 
 // Значение своего поля: дата ДД.ММ.ГГГГ → ГГГГ-ММ-ДД, ссылка на Telegram без пробелов.
-pub(crate) fn normalize(value: &str, field_type: &str, name: &str) -> String {
+pub fn normalize(value: &str, field_type: &str, name: &str) -> String {
     static RU_DATE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})$").unwrap());
     static ISO: LazyLock<Regex> =
@@ -164,12 +165,12 @@ pub(crate) fn normalize(value: &str, field_type: &str, name: &str) -> String {
     value.to_owned()
 }
 
-pub(crate) fn format_phone(raw: &str) -> String {
+pub fn format_phone(raw: &str) -> String {
     crate::records::values::format_phone(raw)
 }
 
 // Номер по маске: городской — в «Рабочий», прочее — в «Мобильный». → (phone, work_phone)
-pub(crate) fn place_phone(raw: &str) -> (String, String) {
+pub fn place_phone(raw: &str) -> (String, String) {
     let phone = format_phone(raw);
     if masked(&phone) && phone.chars().nth(4) != Some('9') {
         (String::new(), phone)
@@ -178,7 +179,7 @@ pub(crate) fn place_phone(raw: &str) -> (String, String) {
     }
 }
 
-pub(crate) fn masked(s: &str) -> bool {
+pub fn masked(s: &str) -> bool {
     static MASK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^\+7 \([0-9]{3}\) [0-9]{3}-[0-9]{2}-[0-9]{2}( доб\. [0-9]{1,6})?$").unwrap()
     });

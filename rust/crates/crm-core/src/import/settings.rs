@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Настройки загрузки таблицы. Неизвестный ключ —
 //! ошибка: опечатка не должна молча менять смысл. Порядок ключей результата тот же,
 //! что у объекта out в Node: настройки уходят в import_plans.settings_json.
@@ -49,16 +50,16 @@ const FILL_PLAIN: [&str; 6] = [
     "email3",
     "position",
 ];
-pub(crate) const FIND_PLAIN: [&str; 4] = ["deal_id", "deal_name", "contact_phone", "contact_email"];
+pub const FIND_PLAIN: [&str; 4] = ["deal_id", "deal_name", "contact_phone", "contact_email"];
 
-pub(crate) struct Parsed {
+pub struct Parsed {
     pub settings: Option<Value>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
 }
 
 // /^field:.+/ и /^contact_field:.+/: после приставки хотя бы один знак не конца строки.
-pub(crate) fn prefixed(key: &str, prefix: &str) -> bool {
+pub fn prefixed(key: &str, prefix: &str) -> bool {
     key.strip_prefix(prefix).is_some_and(|rest| {
         rest.chars()
             .any(|c| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
@@ -158,7 +159,7 @@ fn list(v: Vec<String>) -> Value {
     json!(v)
 }
 
-pub(crate) fn parse(kind: &Value, raw: &Value) -> Parsed {
+pub fn parse(kind: &Value, raw: &Value) -> Parsed {
     let mut warnings = vec![];
     let kind = kind.as_str().unwrap_or_default();
     if kind != "new_deals" && kind != "update_deals" {
@@ -589,7 +590,7 @@ mod tests {
     // Справка — то, по чему агент пишет настройки: пример, который не проходит, сломал бы каждую загрузку.
     #[test]
     fn help_examples_pass() {
-        let examples: Vec<Value> = crate::entities::transfer::HELP
+        let examples: Vec<Value> = crate::import_input::HELP
             .lines()
             .filter(|l| l.starts_with('{'))
             .map(|l| serde_json::from_str(l).unwrap())

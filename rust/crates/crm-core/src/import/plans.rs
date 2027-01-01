@@ -1,39 +1,21 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Планы загрузки таблиц. Строки лежат в базе, а не в
 //! памяти сервера. Чужой, просроченный и несуществующий план — одно и то же (None).
 //! Строки — персональные данные: после применения уходят сразу, неприменённый план —
 //! через сутки (purge_expired).
-use super::{
-    Row, Rows, js_order,
-    sheet::{slice, squash},
-};
+use super::{Row,Rows};
+#[cfg(test)]
+use serde_json::Map;
 use crate::response::stringify;
 use rusqlite::{Connection, Error, OptionalExtension, Result, params};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-pub(crate) const PLAN_ROWS: usize = 10_000;
-pub(crate) const CHUNK_ROWS: usize = 500;
-const ROW_COLUMNS: usize = 40;
-const ALL_COLUMNS: usize = 200;
-const CELL_CHARS: usize = 2000;
-const COLUMN_CHARS: usize = 200;
-const PLAN_BYTES: i64 = 30 * 1024 * 1024;
-const LIVE_PLANS: i64 = 3;
-pub(crate) const TTL_MS: i64 = 24 * 3600 * 1000;
-const SUMMARY_TTL_MS: i64 = 7 * 24 * 3600 * 1000;
-
+pub(crate) use crate::import_input::{normalize_rows,PLAN_ROWS,TTL_MS};
+use crate::import_input::{ALL_COLUMNS,PLAN_BYTES,LIVE_PLANS,SUMMARY_TTL_MS,bad};
 // Живые планы держат слот из трёх; упавший (failed) строк не держит.
 const LIVE: &str = "'collecting','computing','ready','blocked','applying'";
 
-#[derive(Debug)]
-pub struct PlanError {
-    pub status: u16,
-    pub text: String,
-}
-
-fn bad(text: String) -> PlanError {
-    PlanError { status: 400, text }
-}
-
+pub use crate::import_input::PlanError;
 #[derive(Clone, Debug)]
 pub struct Plan {
     pub id: i64,
@@ -48,96 +30,6 @@ pub struct Plan {
     pub result_json: Option<String>,
     pub expires_at: i64,
     pub applied_at: Option<i64>,
-}
-
-// Строки агента → объекты «колонка → значение»; columns — если строки присланы списками.
-pub(crate) fn normalize_rows(rows: &Value, columns: &Value) -> Result<Vec<Row>, PlanError> {
-    let Some(rows) = rows.as_array() else {
-        return Err(bad("rows: нужен список строк".into()));
-    };
-    if rows.len() > CHUNK_ROWS {
-        return Err(bad(format!(
-            "За один вызов можно прислать не больше {CHUNK_ROWS} строк, прислано {}: пришлите меньше строк (разумно 100–200) следующим куском",
-            rows.len()
-        )));
-    }
-    let mut names: Option<Vec<String>> = None;
-    if !columns.is_null() {
-        let list = columns.as_array().filter(|a| {
-            !a.is_empty()
-                && a.iter()
-                    .all(|c| c.as_str().is_some_and(|s| !squash(s).is_empty()))
-        });
-        let Some(list) = list else {
-            return Err(bad("columns: нужен список названий колонок".into()));
-        };
-        let list: Vec<String> = list
-            .iter()
-            .map(|c| slice(&squash(c.as_str().unwrap()), COLUMN_CHARS))
-            .collect();
-        let unique: std::collections::HashSet<_> = list.iter().collect();
-        if unique.len() != list.len() {
-            return Err(bad("columns: названия колонок повторяются".into()));
-        }
-        names = Some(list);
-    }
-    let mut out = Vec::with_capacity(rows.len());
-    for (i, raw) in rows.iter().enumerate() {
-        let n = i + 1;
-        let mut row = Map::new();
-        match raw {
-            Value::Array(values) => {
-                let Some(names) = &names else {
-                    return Err(bad(format!(
-                        "Строка {n}: строки списком значений требуют columns"
-                    )));
-                };
-                if values.len() > names.len() {
-                    return Err(bad(format!(
-                        "Строка {n}: значений больше, чем колонок в columns"
-                    )));
-                }
-                for (j, v) in values.iter().enumerate() {
-                    put(&mut row, &names[j], v)?;
-                }
-            }
-            Value::Object(map) => {
-                for (k, v) in map {
-                    put(&mut row, &slice(&squash(k), COLUMN_CHARS), v)?;
-                }
-            }
-            _ => {
-                return Err(bad(format!("Строка {n}: нужен объект «колонка: значение»")));
-            }
-        }
-        // Объект JS: числовые названия колонок идут первыми.
-        let Value::Object(row) = js_order(Value::Object(row)) else {
-            unreachable!()
-        };
-        if row.len() > ROW_COLUMNS {
-            return Err(bad(format!("Строка {n}: колонок больше {ROW_COLUMNS}")));
-        }
-        out.push(row);
-    }
-    Ok(out)
-}
-
-fn put(out: &mut Row, key: &str, v: &Value) -> Result<(), PlanError> {
-    if key.is_empty() {
-        return Ok(());
-    }
-    if v.is_object() || v.is_array() {
-        return Err(bad(format!(
-            "Колонка «{key}»: значение должно быть строкой или числом"
-        )));
-    }
-    let text = if v.is_null() {
-        String::new()
-    } else {
-        slice(&crate::records::values::js(v), CELL_CHARS)
-    };
-    out.insert(key.to_owned(), Value::String(text));
-    Ok(())
 }
 
 fn plan_row(db: &Connection, id: i64) -> Result<Option<Plan>> {

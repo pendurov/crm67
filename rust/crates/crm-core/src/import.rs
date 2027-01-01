@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Загрузка таблиц через агента. Агент присылает строки
 //! кусками, «план» считает в снимке базы и ничего не пишет, «применить» пишет одной
 //! транзакцией. План и применение гоняют один и тот же код (ops.rs, слой памяти у
@@ -14,8 +15,7 @@ mod ops;
 pub mod plans;
 pub mod routes;
 mod run;
-pub(crate) mod settings;
-pub(crate) mod sheet;
+pub(crate) use crate::import_input::{settings,sheet};
 mod update_deals;
 
 pub use run::{Job, compute, open};
@@ -37,19 +37,7 @@ impl Rows {
     }
 }
 
-// Ошибка плана: остановка, как SystemExit Python-загрузчика. row — номер строки таблицы.
-#[derive(Debug)]
-pub struct SheetError {
-    pub text: String,
-    pub row: Option<i64>,
-}
-
-impl SheetError {
-    pub(crate) fn new(text: String) -> Self {
-        Self { text, row: None }
-    }
-}
-
+pub use crate::import_input::SheetError;
 pub(crate) enum Fail {
     Sheet(SheetError),
     // Строка отклонена: проблема уже записана, к следующей строке.
@@ -173,38 +161,7 @@ pub(crate) fn query<T>(
 // Объект JS: ключи-индексы массива (0 … 2³²−2 без ведущих нулей) идут первыми по
 // возрастанию, остальные — в порядке появления. От порядка зависят JSON.stringify
 // строк плана, настроек и сводок, а значит и сверка с Node.
-pub(crate) fn js_order(v: Value) -> Value {
-    match v {
-        Value::Object(map) => {
-            let index = |k: &str| {
-                (k == "0" || (!k.starts_with('0') && k.bytes().all(|b| b.is_ascii_digit())))
-                    .then(|| k.parse::<u64>().ok())
-                    .flatten()
-                    .filter(|n| *n < u32::MAX as u64)
-            };
-            let mut nums: Vec<(u64, String, Value)> = vec![];
-            let mut rest = Map::new();
-            for (k, v) in map {
-                match index(&k) {
-                    Some(n) => nums.push((n, k, js_order(v))),
-                    None => {
-                        rest.insert(k, js_order(v));
-                    }
-                }
-            }
-            nums.sort_by_key(|x| x.0);
-            let mut out = Map::new();
-            for (_, k, v) in nums {
-                out.insert(k, v);
-            }
-            out.extend(rest);
-            Value::Object(out)
-        }
-        Value::Array(a) => Value::Array(a.into_iter().map(js_order).collect()),
-        v => v,
-    }
-}
-
+pub(crate) use crate::import_input::js_order;
 pub(crate) const MAX_PROBLEMS: usize = 50;
 pub(crate) const MAX_SAMPLES: usize = 20;
 

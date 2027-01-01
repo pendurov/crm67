@@ -27,7 +27,7 @@ impl Request {
                 "SELECT r.id,r.name,r.kind,r.builtin,r.rights_json AS rights,r.deal_scope,r.pipeline_scope,(SELECT count(*) FROM users WHERE role_id=r.id) AS users FROM roles r ORDER BY id"
             }
             "users" if u.role_kind == "owner" => {
-                "SELECT u.id,u.name,u.group_id,u.email,u.disabled_at,u.access_until,u.role_id,r.name AS role_name,r.kind AS role_kind,ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipeline_ids FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id"
+                "SELECT u.id,u.name,u.group_id,(SELECT name FROM user_groups WHERE id=u.group_id) AS group_name,u.email,u.disabled_at,u.access_until,u.role_id,r.name AS role_name,r.kind AS role_kind,ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipeline_ids FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id"
             }
             "pipelines" => {
                 "SELECT * FROM pipelines WHERE $2 IS NULL OR id=ANY($2) ORDER BY sort_order,id"

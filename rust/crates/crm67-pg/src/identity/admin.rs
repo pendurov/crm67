@@ -281,6 +281,94 @@ impl Accounts {
         .await
     }
 
+    pub async fn save_group(&self, h: &HeaderMap, id: Option<i64>, name: &str) -> Result<i64> {
+        let name = name.trim_matches(crm_core::space);
+        if !(1..=120).contains(&name.encode_utf16().count()) {
+            return Err("Проверьте название отдела".into());
+        }
+        let mut edit = self.owner(h).await?;
+        if query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM user_groups WHERE name=$1 AND id IS DISTINCT FROM $2)",
+        )
+        .bind(name)
+        .bind(id)
+        .fetch_one(&mut *edit.tx)
+        .await?
+        {
+            return Err("Название отдела занято".into());
+        }
+        let saved = if let Some(id) = id {
+            query_scalar("UPDATE user_groups SET name=$1 WHERE id=$2 RETURNING id")
+                .bind(name)
+                .bind(id)
+                .fetch_optional(&mut *edit.tx)
+                .await?
+                .ok_or("Запись не найдена")?
+        } else {
+            query_scalar("INSERT INTO user_groups(name) VALUES($1) RETURNING id")
+                .bind(name)
+                .fetch_one(&mut *edit.tx)
+                .await?
+        };
+        edit.tx.commit().await?;
+        Ok(saved)
+    }
+
+    pub async fn reset_password(&self, h: &HeaderMap, id: i64, password: String) -> Result<()> {
+        if !(10..=1024).contains(&password.encode_utf16().count()) {
+            return Err("Проверьте длину пароля".into());
+        }
+        let token = auth::session_digest(h).ok_or("Нужен вход")?;
+        drop(self.owner(h).await?);
+        let _slot = self.passwords.acquire().await?;
+        let hash = tokio::task::spawn_blocking(move || auth::encode_password(&password)).await??;
+        let mut edit = self.owner(h).await?;
+        let name: String =
+            query_scalar("UPDATE users SET password_hash=$1 WHERE id=$2 RETURNING name")
+                .bind(hash)
+                .bind(id)
+                .fetch_optional(&mut *edit.tx)
+                .await?
+                .ok_or("Запись не найдена")?;
+        query("DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2")
+            .bind(id)
+            .bind(token)
+            .execute(&mut *edit.tx)
+            .await?;
+        edit.finish(
+            "user",
+            id,
+            &name,
+            "пароль задан администратором, другие входы завершены",
+        )
+        .await
+    }
+
+    pub async fn revoke_keys(&self, h: &HeaderMap, id: i64) -> Result<u64> {
+        let mut edit = self.owner(h).await?;
+        let name: String = query_scalar("SELECT name FROM users WHERE id=$1")
+            .bind(id)
+            .fetch_optional(&mut *edit.tx)
+            .await?
+            .ok_or("Запись не найдена")?;
+        let count =
+            query("UPDATE api_keys SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL")
+                .bind(id)
+                .execute(&mut *edit.tx)
+                .await?
+                .rows_affected();
+        if count > 0 {
+            edit.finish(
+                "user",
+                id,
+                &name,
+                &format!("отозвано личных ключей {count}"),
+            )
+            .await?
+        }
+        Ok(count)
+    }
+
     pub async fn set_enabled(&self, h: &HeaderMap, id: i64, enabled: bool) -> Result<()> {
         let mut edit = self.owner(h).await?;
         if !enabled {

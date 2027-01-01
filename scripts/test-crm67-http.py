@@ -183,10 +183,13 @@ with tempfile.TemporaryDirectory() as work:
         assert any(r["code"] == "tasks.edit" for r in call("rights"))
         role = call("roles", dict(kind="staff", name="Team", deal_scope="own",
                                   pipeline_scope="assigned", rights=["tasks.create"]))["id"]
+        group = call("user-groups", dict(name="Support"))["id"]
+        call(f"user-groups/{group}", dict(name="Service"), "PATCH")
         employee = dict(name="Employee", email="staff@example.test", password="Example-pass-12345",
-                        pipeline_ids=[1], role_id=role)
+                        pipeline_ids=[1], group_id=group, role_id=role)
         uid = call("users", employee)["id"]
         assert call(f"access-history?type=user&id={uid}")
+        assert next(row for row in call("users") if row["id"] == uid)["group_name"] == "Service"
         owner = cookie
         call("login", employee)
         assert call("me")["role_id"] == role
@@ -211,6 +214,18 @@ with tempfile.TemporaryDirectory() as work:
         assert len(call(f"access-history?type=role&id={role}")) >= 3
         cookie = staff
         assert call("me")["role_id"] == replacement
+        cookie = owner
+        call(f"users/{uid}/password", dict(password="short"), status=400)
+        call(f"users/{uid}/password", dict(password="New-pass-12345"))
+        subprocess.run(["psql", "-X", "-d", "http_test", "-v", "ON_ERROR_STOP=1", "-c",
+                        f"INSERT INTO api_keys(name,token_hash,prefix,scopes_json,user_id,kind) VALUES ('key','fake','test','[]',{int(uid)},'personal')"], check=True)
+        assert call(f"users/{uid}/revoke-keys", {})["revoked"] == 1
+        assert call(f"users/{uid}/revoke-keys", {})["revoked"] == 0
+        cookie = staff
+        call("me", status=401)
+        call("login", employee, status=401)
+        call("login", employee | {"password":"New-pass-12345"})
+        staff = cookie
         cookie = owner
         call(f"users/{uid}/disable", {})
         cookie = staff

@@ -165,6 +165,7 @@ fn respond(result: Result<Response>) -> Response {
                     error(404, "Запись не найдена")
                 }
                 "Нельзя удалить эту роль"
+                | "Название отдела занято"
                 | "Название роли занято"
                 | "У роли есть сотрудники"
                 | "Есть действующие приглашения"
@@ -270,7 +271,7 @@ async fn dispatch(
     if matches!(
         parts.first(),
         Some(&"roles" | &"rights" | &"access-history")
-    ) || (parts.first() == Some(&"users") && m != Method::GET)
+    ) || (matches!(parts.first(), Some(&"users" | &"user-groups")) && m != Method::GET)
     {
         if req.user().is_none_or(|u| u.role_kind != "owner") {
             return Ok(error(403, "Нужны права владельца"));
@@ -558,6 +559,20 @@ async fn admin(
     let number = |raw: &str| raw.parse::<i64>().map_err(|_| "Проверьте номер");
     let name = field("name");
     match (m, parts) {
+        (&Method::POST, ["user-groups"]) | (&Method::PATCH, ["user-groups", _]) => {
+            let id = parts.get(1).map(|v| number(v)).transpose()?;
+            let saved = db.save_group(h, id, name).await?;
+            Ok(ok(json!({"id":saved,"name":name.trim()})))
+        }
+        (&Method::POST, ["users", id, "password"]) => {
+            db.reset_password(h, number(id)?, field("password").to_owned())
+                .await?;
+            Ok(ok(json!({"ok":true})))
+        }
+        (&Method::POST, ["users", id, "revoke-keys"]) => {
+            let revoked = db.revoke_keys(h, number(id)?).await?;
+            Ok(ok(json!({"revoked":revoked})))
+        }
         (&Method::POST, ["users", id, mode @ ("disable" | "enable")]) => {
             db.set_enabled(h, number(id)?, *mode == "enable").await?;
             Ok(ok(json!({"ok":true})))

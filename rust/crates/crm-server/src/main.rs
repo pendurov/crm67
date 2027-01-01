@@ -4,6 +4,8 @@ mod backup;
 mod files;
 #[path = "cli/health.rs"]
 mod health;
+#[path = "mcp/pg.rs"]
+mod mcp;
 #[cfg(test)]
 mod node_answers;
 pub mod picture;

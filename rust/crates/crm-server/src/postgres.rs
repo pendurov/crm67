@@ -134,6 +134,9 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     };
     let (parts, body) = req.into_parts();
     let h = parts.headers;
+    if parts.uri.path().trim_end_matches('/') == "/api/mcp" {
+        return crate::mcp::handle(&app.db, parts.method, h, body).await;
+    }
     if h.contains_key(header::AUTHORIZATION)
         && !parts.uri.path().starts_with("/api/v1/")
         && !parts.uri.path().starts_with("/api/v4/")
@@ -240,7 +243,7 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     }
     respond(result)
 }
-fn respond(result: Result<Response>) -> Response {
+pub(crate) fn respond(result: Result<Response>) -> Response {
     match result {
         Ok(res) => res,
         Err(e) => {
@@ -361,10 +364,10 @@ async fn dispatch(
         }
         if m == Method::POST {
             drop(req);
-            if field("kind") != "personal" {
-                return Ok(error(501, "Пока доступны только личные ключи API"));
-            }
-            return Ok(reply(201, db.change_key(h, None, field("name")).await?));
+            return Ok(reply(
+                201,
+                db.change_key(h, None, field("name"), field("kind")).await?,
+            ));
         }
     }
     if m == Method::DELETE
@@ -372,7 +375,7 @@ async fn dispatch(
     {
         drop(req);
         return Ok(ok(db
-            .change_key(h, Some(n.parse().map_err(|_| "Проверьте номер")?), "")
+            .change_key(h, Some(n.parse().map_err(|_| "Проверьте номер")?), "", "")
             .await?));
     }
     if (m == Method::POST && resource == "me/presence")

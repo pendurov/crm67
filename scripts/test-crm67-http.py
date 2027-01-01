@@ -530,6 +530,22 @@ with tempfile.TemporaryDirectory() as work:
         cookie = owner
         info = call("me/keys")[0]
         assert info["last_used_at"] and "token_hash" not in info and "token" not in info
+        mcp=call("me/keys",dict(kind="mcp",name="Assistant"),status=201)
+        agent={"Authorization":"Bearer "+mcp["token"]}
+        def rpc(method,**params):
+            return dict(jsonrpc="2.0",id=1,method=method,params=params)
+        cookie=""
+        call("mcp",rpc("ping"),status=401)
+        call("mcp",rpc("ping"),status=403,**bearer)
+        assert call("mcp",rpc("initialize",protocolVersion="2025-06-18"),**agent)["result"]["protocolVersion"]=="2025-06-18"
+        names={t["name"] for t in call("mcp",rpc("tools/list"),**agent)["result"]["tools"]}
+        assert "get_lead" in names and "list_communications" in names
+        result=call("mcp",rpc("tools/call",name="get_lead",arguments=dict(lead_id=deal)),**agent)["result"]
+        assert not result["isError"] and json.loads(result["content"][0]["text"])["id"]==deal,result
+        assert call("mcp",rpc("tools/call",name="unknown"),**agent)["error"]["code"]==-32602
+        cookie=owner
+        call("me/keys/"+str(mcp["id"]),method="DELETE")
+        call("mcp",rpc("ping"),status=401,**agent)
         call("me/keys/" + str(key["id"]), method="DELETE")
         call("me", status=401, **bearer)
         guest_role = next(r["id"] for r in call("roles") if r["kind"] == "guest")

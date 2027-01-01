@@ -16,14 +16,10 @@ path = "src/main.rs"
 [features]
 parity = [
     "crm-core/legacy",
-    "dep:base64",
-    "dep:chrono",
     "dep:icu_collator",
     "dep:icu_locale_core",
     "dep:indexmap",
     "dep:rusqlite",
-    "dep:regex",
-    "dep:ryu-js",
     "dep:sha1",
 ]
 
@@ -34,8 +30,8 @@ required-features = ["parity"]
 
 [dependencies]
 axum.workspace = true
-base64 = { workspace = true, optional = true }
-chrono = { workspace = true, optional = true }
+base64.workspace = true
+chrono.workspace = true
 crm-core.workspace = true
 crm67-pg = { path = "../crm67-pg" }
 futures-util.workspace = true
@@ -51,8 +47,8 @@ libc.workspace = true
 percent-encoding.workspace = true
 rusqlite = { workspace = true, optional = true }
 rustix.workspace = true
-regex = { workspace = true, optional = true }
-ryu-js = { workspace = true, optional = true }
+regex.workspace = true
+ryu-js.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
 sha1 = { workspace = true, optional = true }

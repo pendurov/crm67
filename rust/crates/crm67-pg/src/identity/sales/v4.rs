@@ -60,12 +60,46 @@ impl Accounts {
             _ => return Err("Нет прав".into()),
         };
         let label:String=query_scalar("SELECT name FROM api_keys WHERE id=$1 AND kind='integration' AND revoked_at IS NULL AND NOT EXISTS(SELECT FROM integration_links WHERE api_key_id=$1)").bind(key).fetch_optional(&mut *r.tx).await?.ok_or("Нет прав")?;
+        self.v4_dispatch(r, key, path, q, write.then_some((b, label)))
+            .await
+    }
+
+    pub async fn mcp_read(
+        &self,
+        h: &HeaderMap,
+        path: &str,
+        q: &[(String, String)],
+    ) -> Result<Reply> {
+        let route = Declaration::api_key("crm:read", &[API_MCP]).with_handler(());
+        let r = self
+            .request(h, &Method::GET, "/api/mcp", "local", &route)
+            .await?;
+        let key = match &r.authentication.outcome {
+            Ok(Principal::Employee {
+                user,
+                via: Some(Via::Mcp),
+                key_id: Some(id),
+            }) if user.role_kind == "owner" && user.pipeline_ids.is_none() => *id,
+            _ => return Err("Нет прав".into()),
+        };
+        self.v4_dispatch(r, key, path, q, None).await
+    }
+
+    async fn v4_dispatch(
+        &self,
+        mut r: Request,
+        key: i64,
+        path: &str,
+        q: &[(String, String)],
+        patch: Option<(&Value, String)>,
+    ) -> Result<Reply> {
+        let write = patch.is_some();
         let parts = path
             .trim_start_matches("/api/v4/")
             .split('/')
             .collect::<Vec<_>>();
         let mut next = None;
-        let out = if write {
+        let out = if let Some((b, label)) = patch {
             let (area, id) = match parts.as_slice() {
                 [area] => (*area, None),
                 [area, n] => (*area, Some(number(n)?)),

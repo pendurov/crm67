@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Инструкция агенту (поле instructions в initialize и server/discover): что умеет CRM, порядок вызовов,
 //! сценарии, предел ответа, что значат ошибки, от чьего имени агент работает и что ему видно.
 //! Права здесь не решаются: охват и воронки берутся из политики, набор инструментов — из каталога.
@@ -184,4 +185,38 @@ pub(super) fn text(
     }
     parts.push(ERRORS.to_owned());
     Ok(truncate(parts.join("\n\n"), MAX_LENGTH))
+}
+
+use super::{
+    catalog::{Catalog, Tool, View},
+    instructions,
+};
+use crm_core::auth::Principal;
+impl Catalog {
+    pub(crate) fn view(
+        &self,
+        db: &rusqlite::Connection,
+        actor: &Principal,
+        user: &User,
+        instructions: bool,
+    ) -> rusqlite::Result<View> {
+        let policy = Policy::load(db, actor)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        let allowed = self
+            .tools
+            .iter()
+            .map(|t| policy.mcp_tool_allowed(&t.rights, t.write))
+            .collect::<Vec<_>>();
+        let instructions = if instructions {
+            let names = self.tools.iter().map(Tool::name);
+            let tools = names.zip(allowed.iter().copied()).collect::<Vec<_>>();
+            instructions::text(db, &policy, user, &tools)?
+        } else {
+            String::new()
+        };
+        Ok(View {
+            user: user.id,
+            allowed,
+            instructions,
+        })
+    }
 }

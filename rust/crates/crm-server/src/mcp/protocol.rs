@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use base64::{
     Engine as _, alphabet,
@@ -213,7 +214,13 @@ pub(super) async fn handle(ctx: &Context<'_>, body: Input) -> JsonResponse {
                 _ => return bad(200, -32602, "arguments: нужен объект"),
             };
             let out = if let Some(_slot) = ctx.calls.enter(ctx.view.user) {
-                let Some(tool) = ctx.catalog.tools.iter().find(|t| t.name() == name) else {
+                let Some((tool, true)) = ctx
+                    .catalog
+                    .tools
+                    .iter()
+                    .zip(ctx.view.allowed.iter().copied())
+                    .find(|(t, _)| t.name() == name)
+                else {
                     return bad(200, -32602, &format!("Нет инструмента {name}"));
                 };
                 tools::run(&io::Io::new(ctx, tool), args).await

@@ -216,7 +216,8 @@ fn respond(result: Result<Response>) -> Response {
                 "Слишком много отправок" => error(429, &msg),
                 "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
-                "Такая причина уже есть"
+                "Список сделок изменился"
+                | "Такая причина уже есть"
                 | "Причина уже стоит в сделках"
                 | "Контакт уже связан со сделкой"
                 | "Email уже используется" => error(409, &msg),
@@ -393,6 +394,31 @@ async fn dispatch(
                 db.edit_rule(h, m, id.parse().map_err(|_| "Проверьте номер")?, op, b)
                     .await?,
             ));
+        }
+        (
+            &Method::POST,
+            ["deals", "bulk" | "bulk-copy"]
+            | [
+                "entities",
+                "bulk" | "bulk-field" | "bulk-delete" | "bulk-task",
+            ]
+            | ["tasks", "bulk"],
+        ) => {
+            drop(req);
+            let params = if parts[0] == "deals" && b.get("query").is_some() {
+                let raw = b["query"].as_str().ok_or("Проверьте фильтр")?;
+                Some(
+                    url::form_urlencoded::parse(raw.trim_start_matches('?').as_bytes())
+                        .into_owned()
+                        .collect(),
+                )
+            } else {
+                None
+            };
+            return Ok(ok(db.bulk(h, parts[0], parts[1], b, params).await?));
+        }
+        (&Method::GET, ["tasks", raw]) if raw.parse::<i64>().is_ok() => {
+            return Ok(ok(req.task_detail(raw.parse()?).await?));
         }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req

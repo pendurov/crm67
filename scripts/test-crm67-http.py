@@ -477,6 +477,22 @@ with tempfile.TemporaryDirectory() as work:
         call(guest_path, guest_edit, "PATCH")
         assert next(u for u in call("users") if u["id"] == profile["id"])["access_until"] > time.time() + 29 * 86400
         assert {r["status"] for r in call("invites")} == {"accepted","revoked"}
+        bulk=dict(action="tags",tags="batch",mode="add")
+        original=call(f"deals/{deal}")["tags"]
+        call("deals/bulk",dict(**bulk,ids=[deal,987654321]),status=404)
+        assert call(f"deals/{deal}")["tags"]==original
+        call("deals/bulk",dict(**bulk,query="ids="+str(deal),expected=2),status=409)
+        call("deals/bulk",dict(**bulk,query="ids="+str(deal),expected=1))
+        assert "batch" in call(f"deals/{deal}")["tags"]
+        call("entities/bulk",dict(**bulk,kind="contact",ids=[contact]))
+        assert "batch" in call(f"contacts/{contact}")["tags"]
+        call("tasks/bulk",dict(action="type",ids=[task],task_type="Meeting"))
+        assert call(f"tasks/{task}")["task_type"]=="Meeting"
+        copied=call("deals/bulk-copy",dict(ids=[deal],stage_id=1))["ids"]
+        assert len(copied)==1 and call(f"deals/{copied[0]}")["contact_id"]==contact
+        assert call(f"deals/{deal}")["open_twin"]["id"]==copied[0]
+        call("deals/bulk",dict(ids=copied,action="delete",loss_reason="Batch"))
+        call(f"deals/{copied[0]}",status=404)
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

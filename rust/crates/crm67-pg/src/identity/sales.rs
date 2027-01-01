@@ -440,6 +440,7 @@ impl Accounts {
     }
 }
 
+mod bulk;
 mod filters;
 mod inbox;
 mod links;
@@ -467,7 +468,7 @@ impl Accounts {
             (_, false) => CONTACTS_DELETE,
         };
         let route = Declaration::need(&[right]).with_handler(());
-        let (table, label) = kind.names();
+        let (table, _) = kind.names();
         let method = if restore {
             Method::POST
         } else {
@@ -476,6 +477,15 @@ impl Accounts {
         let mut r = self
             .request(h, &method, &format!("/api/{table}"), "local", &route)
             .await?;
+        r.trash_record(kind, id, restore).await?;
+        r.tx.commit().await?;
+        Ok(())
+    }
+}
+impl Request {
+    async fn trash_record(&mut self, kind: Kind, id: i64, restore: bool) -> Result<()> {
+        let r = self;
+        let (table, label) = kind.names();
         let me = r.user().ok_or("Нет прав")?.id;
         if r.select_sales(
             kind,
@@ -528,7 +538,7 @@ impl Accounts {
             }
             query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) VALUES($1,$2,$3,$4)").bind(label).bind(id).bind(me).bind(event).execute(&mut *r.tx).await?;
         }
-        r.tx.commit().await?;
+
         Ok(())
     }
 }

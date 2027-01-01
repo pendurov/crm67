@@ -138,6 +138,14 @@ impl Request {
         }
         Ok((out, total))
     }
+    pub async fn task_detail(&mut self, id: i64) -> Result<Value> {
+        Ok(self
+            .task_rows(Some(id), 0, 1, false, &Params::new())
+            .await?
+            .0
+            .pop()
+            .ok_or("Задача не найдена")?)
+    }
     pub async fn task_page(
         &mut self,
         after: i64,
@@ -179,6 +187,26 @@ impl Accounts {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нужен вход через браузер".into());
         }
+        let delete = b["deleted"] == true;
+        let right = if delete {
+            TASKS_DELETE
+        } else if id.is_none() {
+            TASKS_CREATE
+        } else {
+            TASKS_EDIT
+        };
+        let route = Declaration::need(&[right]).with_handler(());
+        let mut req = self
+            .request(h, &Method::POST, "/api/tasks", "local", &route)
+            .await?;
+        let saved = req.task_write(id, b).await?;
+        req.tx.commit().await?;
+        Ok(saved)
+    }
+}
+impl Request {
+    pub(super) async fn task_write(&mut self, id: Option<i64>, b: &Value) -> Result<i64> {
+        let req = self;
         let input = b.as_object().ok_or("Проверьте задачу")?;
         if input.is_empty()
             || input.keys().any(|k| {
@@ -208,17 +236,6 @@ impl Accounts {
         if input.contains_key("deleted") && (!delete || id.is_none() || input.len() != 1) {
             return Err("Проверьте удаление".into());
         }
-        let right = if delete {
-            TASKS_DELETE
-        } else if id.is_none() {
-            TASKS_CREATE
-        } else {
-            TASKS_EDIT
-        };
-        let route = Declaration::need(&[right]).with_handler(());
-        let mut req = self
-            .request(h, &Method::POST, "/api/tasks", "local", &route)
-            .await?;
         let u = req.user().ok_or("Нет прав")?;
         let me = u.id;
         let items =
@@ -240,7 +257,7 @@ impl Accounts {
             let raw:String=query_scalar("SELECT to_jsonb(t)::text FROM tasks t WHERE id=$1 AND deleted_at IS NULL FOR UPDATE").bind(n).fetch_one(&mut *req.tx).await?;
             if delete {
                 query("UPDATE tasks SET deleted_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),deleted_by=$1 WHERE id=$2").bind(me).bind(n).execute(&mut *req.tx).await?;
-                req.tx.commit().await?;
+
                 return Ok(n);
             }
             serde_json::from_str(&raw)?
@@ -363,7 +380,6 @@ impl Accounts {
             query("INSERT INTO task_checklist_items(task_id,text,sort_order,created_by) SELECT $1,label,n,$2 FROM unnest($3::text[]) WITH ORDINALITY AS entry(label,n)")
                 .bind(saved).bind(me).bind(items).execute(&mut *req.tx).await?;
         }
-        req.tx.commit().await?;
         Ok(saved)
     }
 }

@@ -588,7 +588,7 @@ with tempfile.TemporaryDirectory() as work:
         tools=call("mcp",rpc("tools/list"),**agent)["result"]["tools"]
         fixture=json.loads((Path(__file__).resolve().parents[1]/"tests/mcp-tools.json").read_text())
         assert tools[:28]==fixture["tools"]
-        assert [t["name"] for t in tools[28:]]==["copy_pipeline","copy_leads","list_communications"]
+        assert [t["name"] for t in tools[28:]]==["import_preview","import_apply","import_help","copy_pipeline","copy_leads","list_communications"]
         result=call("mcp",rpc("tools/call",name="get_lead",arguments=dict(lead_id=deal)),**agent)["result"]
         assert not result["isError"] and json.loads(result["content"][0]["text"])["id"]==deal,result
         assert call("mcp",rpc("tools/call",name="unknown"),**agent)["error"]["code"]==-32602
@@ -782,6 +782,41 @@ with tempfile.TemporaryDirectory() as work:
         bulk_args=dict(lead_ids=[moving],status_id=1,request_id="leads")
         clones=invoke("copy_leads",**bulk_args)
         assert clones["copied"]==1 and invoke("copy_leads",**bulk_args)==clones
+        pipeline=next(p["name"] for p in call("pipelines") if p["id"]==1)
+        assert invoke("import_help")["limits"]["chunkRows"]==500
+        config=dict(pipeline=pipeline,deal_name="{Sale}",price="Amount",tags=["Sheet"],contact={"name":"Client","email":"Email"})
+        columns=["Sale","Amount","Client","Email"]
+        preview=invoke("import_preview",kind="new_deals",settings=config,columns=columns,
+                       rows=[["SheetOne","123","Alex","alex@sheet.test"]])
+        pid=preview["plan_id"]
+        ready=invoke("import_preview",plan_id=pid,columns=columns,rows=[["SheetTwo","45","Bob","bob@sheet.test"]],done=True)
+        assert ready["status"]=="ready" and ready["rows"]==2,ready
+        assert not call("deals?q=SheetOne")
+        result=invoke("import_apply",plan_id=pid)
+        assert result["status"]=="applied" and invoke("import_apply",plan_id=pid)==result,result
+        imported,=call("deals?q=SheetOne")
+        assert imported["price"]==123 and "Sheet" in imported["tags"],imported
+        update=dict(kind="update_deals",settings={"find":{"deal_id":"Number","pipelines":[pipeline]},"add_tags":["Reviewed"]},
+                    rows=[{"Number":imported["id"]}],done=True)
+        pending=invoke("import_preview",**update)
+        assert pending["status"]=="ready",pending
+        invoke("import_apply",plan_id=pending["plan_id"])
+        assert "Reviewed" in call("deals?q=SheetOne")[0]["tags"]
+        update["settings"]["add_tags"]=["Stale"]
+        pending=invoke("import_preview",**update)
+        path="import/plans/"+str(pending["plan_id"])
+        assert call(path)["status"]=="ready"
+        call("deals/"+str(imported["id"]),dict(price=333),"PATCH")
+        call(path+"/apply",{},status=409)
+        assert "Stale" not in call("deals?q=SheetOne")[0]["tags"]
+        subprocess.run(["psql","-XAtq","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+                        f"UPDATE import_plans SET summary_json=summary_json-'audience' WHERE id={pending['plan_id']}"],check=True)
+        call(path,status=409)
+        call(path,method="DELETE")
+        call(path,status=404)
+        blocked=invoke("import_preview",kind="new_deals",settings=config,columns=columns,rows=[["Bad","oops","C","c@sheet.test"]],done=True)
+        assert blocked["status"]=="blocked",blocked
+        assert invoke("import_preview",plan_id=blocked["plan_id"],cancel=True)["deleted"]
         call("me/keys/"+str(retry["id"]),method="DELETE")
         links="integrations/links"
         config=dict(name="Inbox",kind="messaging",url=settings_hook["url"],pipeline_id=1,

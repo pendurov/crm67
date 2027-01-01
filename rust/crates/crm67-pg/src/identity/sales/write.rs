@@ -189,6 +189,15 @@ impl Request {
     }
 
     pub(super) async fn save(&mut self, kind: Kind, id: Option<i64>, body: &Value) -> Result<i64> {
+        self.save_card(kind, id, body, true).await
+    }
+    pub(super) async fn save_card(
+        &mut self,
+        kind: Kind,
+        id: Option<i64>,
+        body: &Value,
+        run_rules: bool,
+    ) -> Result<i64> {
         let actor = self.user().ok_or("Недостаточно прав")?.id;
         let (table, label) = kind.names();
         let columns = match kind {
@@ -272,7 +281,7 @@ impl Request {
             "Карточка создана"
         };
         if kind == Kind::Deal {
-            if old["stage_id"] != row["stage_id"] {
+            if run_rules && old["stage_id"] != row["stage_id"] {
                 let stage = positive(&row["stage_id"])?;
                 super::rules::enter(&mut self.tx, saved, stage, Some(actor)).await?;
             }

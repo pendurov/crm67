@@ -329,6 +329,8 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 "Повторить можно только неотправленное сообщение"
                 | "Нет получателей"
                 | "Проверьте состояние рассылки"
+                | "Состояние плана изменилось"
+                | "База изменилась после плана"
                 | "Аккаунт недоступен"
                 | "Ящик недоступен"
                 | "Отправка сообщений отключена на сервере"
@@ -467,6 +469,10 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
+    if let ["import", "plans" | "help", ..] = parts.as_slice() {
+        drop(req);
+        return Ok(ok(db.import_plan(h, m, path, b).await?));
+    }
     if let ["integrations", "keys" | "webhooks" | "links" | "hosted", ..] = parts.as_slice() {
         drop(req);
         let (status, data) = db.integration(h, m, &parts[1..], b).await?;

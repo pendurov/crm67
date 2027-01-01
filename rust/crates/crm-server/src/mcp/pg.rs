@@ -20,6 +20,26 @@ pub(crate) struct Front<'a>(&'a Accounts);
 
 impl Front<'_> {
     async fn internal(&self, req: Request, _reserved: bool, _paid: usize) -> Response {
+        if req.uri().path().starts_with("/api/import/") {
+            let (parts, body) = req.into_parts();
+            let b = if parts.method == Method::GET {
+                Value::Null
+            } else {
+                let Ok(raw) = to_bytes(body, 1024 * 1024).await else {
+                    return denied(413);
+                };
+                let Ok(data) = serde_json::from_slice::<Value>(&raw) else {
+                    return denied(400);
+                };
+                data
+            };
+            return crate::postgres::respond(
+                self.0
+                    .import_plan(&parts.headers, &parts.method, parts.uri.path(), &b)
+                    .await
+                    .map(crate::postgres::ok),
+            );
+        }
         if let Some(name) = req.uri().path().strip_prefix("/api/pipelines/") {
             let Some((raw, action)) = name.split_once('/') else {
                 return denied(403);
@@ -124,7 +144,10 @@ pub(crate) async fn handle(db: &Accounts, method: Method, h: HeaderMap, body: Bo
         .tools
         .iter()
         .map(|t| {
-            let supported = if matches!(t.name(), "copy_pipeline" | "copy_leads") {
+            let supported = if matches!(t.name(), "import_preview" | "import_apply" | "import_help")
+            {
+                u.role_kind != "guest"
+            } else if matches!(t.name(), "copy_pipeline" | "copy_leads") {
                 u.role_kind == "owner" && u.pipeline_ids.is_none()
             } else if t.write {
                 matches!(

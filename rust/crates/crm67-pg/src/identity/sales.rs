@@ -442,6 +442,7 @@ impl Accounts {
 
 mod bulk;
 mod filters;
+mod history;
 mod inbox;
 mod links;
 mod options;

@@ -420,6 +420,50 @@ async fn dispatch(
         (&Method::GET, ["tasks", raw]) if raw.parse::<i64>().is_ok() => {
             return Ok(ok(req.task_detail(raw.parse()?).await?));
         }
+        (&Method::GET, ["deals", id, "conversations"]) => {
+            return Ok(ok(req
+                .conversations(id.parse().map_err(|_| "Проверьте номер")?)
+                .await?));
+        }
+        (
+            &Method::GET,
+            ["deals", id, "communications"] | ["deals" | "contacts" | "companies", id, "activity"],
+        ) => {
+            let n = |s: &str| {
+                s.parse::<i64>()
+                    .ok()
+                    .filter(|v| *v > 0)
+                    .ok_or("Проверьте номер")
+            };
+            let id = n(id)?;
+            let before = q
+                .get("before")
+                .map(|s| n(s))
+                .transpose()?
+                .unwrap_or(i64::MAX);
+            let limit = q.get("limit").map(|s| n(s)).transpose()?.unwrap_or(50);
+            let (items, total, next) = if parts[2] == "communications" {
+                let (items, next) = req
+                    .communication_page(id, before, limit, q.get("thread").map(String::as_str))
+                    .await?;
+                (items, None, next)
+            } else {
+                let kind = match parts[0] {
+                    "deals" => Kind::Deal,
+                    "contacts" => Kind::Contact,
+                    _ => Kind::Company,
+                };
+                let (items, total) = req.activity_page(kind, id, before, limit).await?;
+                (items, Some(total), None)
+            };
+            let mut res = ok(json!(items));
+            for (key, value) in [("x-total-count", total), ("x-next-before", next)] {
+                if let Some(v) = value {
+                    res.headers_mut().insert(key, v.to_string().parse()?);
+                }
+            }
+            return Ok(res);
+        }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req
                 .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))

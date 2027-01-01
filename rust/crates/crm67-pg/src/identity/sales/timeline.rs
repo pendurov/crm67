@@ -181,7 +181,9 @@ impl Request {
         }
         item["custom_fields"] = Value::Array(fields);
         item["attachments"] = self.files(kind, id).await?;
-        item["activity"] = json!([]);
+        let (events, n) = self.history_entries(kind, id, i64::MAX, 100).await?;
+        item["activity"] = json!(events);
+        item["activity_total"] = json!(n);
         item["tasks"] = json!([]);
         if kind != Kind::Deal {
             let mut entries = Vec::new();
@@ -216,43 +218,26 @@ impl Request {
         item["contacts"] = json!(contacts);
         let args = std::collections::HashMap::from([("deal_id".to_string(), id.to_string())]);
         item["tasks"] = json!(self.task_page(0, 200, &args).await?.0);
-        for (key, sql) in [
-            (
-                "notes",
-                "SELECT n.id,n.attachments_json,n.body,n.pinned,n.created_at,n.user_id,u.name AS author FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.deal_id=$1 ORDER BY n.pinned DESC,n.id DESC LIMIT 200",
-            ),
-            (
-                "communications",
-                "SELECT c.id,c.attachments_json,c.body,c.kind,c.direction,c.subject,c.source,c.important,c.created_at,c.user_id,c.status,c.duration_sec,u.name AS author FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id WHERE c.deal_id=$1 AND c.source='manual' ORDER BY c.id DESC LIMIT 200",
-            ),
-            (
-                "activity",
-                "SELECT a.id,a.event,a.created_at,a.user_id,u.name AS author FROM activity a LEFT JOIN users u ON u.id=a.user_id WHERE a.deal_id=$1 ORDER BY a.id DESC LIMIT 200",
-            ),
-        ] {
-            let mut rows = Vec::new();
-            if notes {
-                let raw: Vec<String> =
-                    query_scalar(&format!("SELECT to_jsonb(e)::text FROM ({sql}) e"))
-                        .bind(id)
-                        .fetch_all(&mut *self.tx)
-                        .await?;
-                for r in raw {
-                    let mut row: Value = serde_json::from_str(&r)?;
-                    if !details {
-                        for k in ["body", "subject", "event"] {
-                            if let Some(s) = row[k].as_str() {
-                                row[k] = json!(crm_core::sql::mask(s));
-                            }
-                        }
-                    }
-                    files::expand(&mut row, &item["attachments"]);
-                    rows.push(row)
+        let (messages, before) = self
+            .message_rows(id, i64::MAX, 50, None, &item["attachments"])
+            .await?;
+        item["communications"] = json!(messages);
+        item["communications_before"] = json!(before);
+        let mut entries = Vec::new();
+        if notes {
+            let raw:Vec<String>=query_scalar("SELECT to_jsonb(x)::text FROM (SELECT n.id,n.attachments_json,n.body,n.pinned,n.created_at,n.user_id,u.name AS author FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.deal_id=$1 ORDER BY n.pinned DESC,n.id DESC LIMIT 200) x ORDER BY x.pinned DESC,x.id DESC").bind(id).fetch_all(&mut *self.tx).await?;
+            for s in raw {
+                let mut row: Value = serde_json::from_str(&s)?;
+                if !details {
+                    row["body"] = json!(crm_core::sql::mask(
+                        row["body"].as_str().unwrap_or_default()
+                    ))
                 }
+                files::expand(&mut row, &item["attachments"]);
+                entries.push(row);
             }
-            item[key] = Value::Array(rows);
         }
-        item["activity_total"] = json!(item["activity"].as_array().map_or(0, Vec::len));
+        item["notes"] = json!(entries);
         Ok(Some(item))
     }
 }

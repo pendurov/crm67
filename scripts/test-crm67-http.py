@@ -160,6 +160,14 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["notes"][0]["pinned"] == 1
         assert card["notes"][0]["body"] == "Hello"
         assert card["communications"][0]["body"] == "Text"
+        assert call(f"deals/{deal}/communications?limit=1")[0]["body"]=="Text"
+        assert not call(f"deals/{deal}/communications?before=1")
+        call(f"deals/{deal}/communications?before=0",status=400)
+        assert call(f"deals/{deal}/conversations")["contacts"][0]["id"]==contact
+        for area,record in (("deals",deal),("contacts",contact),("companies",company)):
+            assert call(f"{area}/{record}")["activity_total"]>0
+            assert len(call(f"{area}/{record}/activity?limit=1"))==1
+            assert not call(f"{area}/{record}/activity?before=1")
         task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True, attachment_ids=[fid], checklist=["First"]))["id"]
         assert call("tasks")[0]["attachments"][0]["id"] == fid
         assert call("tasks")[0]["id"] == task

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type {
   AccountSettings,
   CurrentUser,
@@ -56,7 +57,7 @@ import { CUSTOM_SKIN_ANCHOR, scrollToSettingsAnchor } from './settings-anchor.ts
 import { setPingDays, usePingDays } from './ping-days.ts';
 import { PING_DAYS } from './quick-tasks.ts';
 import { HIDDEN_SECTIONS, settingsMenu, settingsSections, type SettingsSection } from './settings-sections.ts';
-import { can, canAny, canConfigureTelegram, guestAccessText, isGuestAuth, isOwnerAuth } from './access.ts';
+import { can, canAny, guestAccessText, isGuestAuth, isOwnerAuth } from './access.ts';
 import DonateSettings from './Donate.tsx';
 import { DONATE } from './donate.ts';
 import UpdatesSettings from './UpdatesSettings.tsx';
@@ -65,7 +66,6 @@ import { ICONS, ICON_SIZES } from './icons.tsx';
 import './settings.css';
 
 const MessageTemplateSettings = lazy(() => import('./MessageTemplateSettings.tsx'));
-const TelegramSettings = lazy(() => import('./TelegramSettings.tsx'));
 const AutoReplySettings = lazy(() => import('./AutoReplySettings.tsx'));
 
 const ENTITY_TITLES = new Map([
@@ -114,7 +114,6 @@ export default function SettingsPage({
     const hash = typeof location === 'undefined' ? '' : location.hash.slice(1);
     // якорь блока внутри раздела: /settings#custom-skin — «Общие настройки», блок «Свой скин» (гостю его нет)
     if (hash === CUSTOM_SKIN_ANCHOR && !isGuestAuth(auth)) return 'general';
-    if (hash === 'telegram' && canConfigureTelegram(auth)) return hash;
     // раздел из подменю «Настройки», открытый в новой вкладке (/settings#trash)
     if (settingsSections(auth).some(([key]) => key === hash)) return hash;
     return HIDDEN_SECTIONS(auth).includes(hash) ? hash : null;
@@ -215,12 +214,8 @@ export default function SettingsPage({
   // якорь блока (#custom-skin) остаётся
   useEffect(() => {
     const hash = location.hash.slice(1);
-    if (shown === 'telegram' || (hash && hash !== shown && hash !== CUSTOM_SKIN_ANCHOR)) {
-      window.history.replaceState(
-        window.history.state,
-        '',
-        location.pathname + location.search + (shown === 'telegram' ? '#telegram' : ''),
-      );
+    if (hash && hash !== shown && hash !== CUSTOM_SKIN_ANCHOR) {
+      window.history.replaceState(window.history.state, '', location.pathname + location.search);
     }
   }, [shown]);
   const menu = settingsMenu(sections);
@@ -246,7 +241,7 @@ export default function SettingsPage({
         ? t('Значки')
         : sections.find(([key]) => key === shown)?.[1];
   return (
-    <div className={'settings-layout' + (shown === 'telegram' ? ' telegram-layout' : '')}>
+    <div className={'settings-layout'}>
       <aside className="settings-nav">
         <h1>{t('НАСТРОЙКИ')}</h1>
         {menu.map(({ folder, label, items }) => {
@@ -497,24 +492,8 @@ export default function SettingsPage({
             <AutoReplySettings api={api} onError={onError} />
           </Suspense>
         )}
-        {shown === 'telegram' && canConfigureTelegram(auth) && (
-          <Suspense fallback={<p>{t('Загрузка…')}</p>}>
-            <TelegramSettings />
-          </Suspense>
-        )}
         {shown === 'integrations' && can(auth, 'settings.integrations') && (
-          <IntegrationSettings
-            api={api}
-            onError={onError}
-            onTelegram={
-              canConfigureTelegram(auth)
-                ? () => {
-                    setPicked(true);
-                    setSection('telegram');
-                  }
-                : undefined
-            }
-          />
+          <IntegrationSettings api={api} onError={onError} />
         )}
         {shown === 'migration' && isOwnerAuth(auth) && (
           <MigrationSettings api={api} users={users} onError={onError} onRefresh={onRefresh} />

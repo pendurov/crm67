@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { CurrentUser, Channel, DealConversations, ChatContact, Communication, DialogRow } from './types/api.ts';
 import type { OpenChat } from './chat-store.ts';
 type PendingFile = { id: number; file: File; pasted: boolean; preview: string | null; uploaded?: number };
@@ -19,7 +20,7 @@ type Props = {
   onError?: (error: unknown) => void;
 };
 import { DialogIdentity } from './DialogAccounts.tsx';
-import { followTelegramLink } from './telegram.ts';
+import { followTelegramLink as followIntegrationsLink } from './telegram.ts';
 // today CRM: окно чата (описание — «Окно чата»). Справа, как быстрое окно сделки, поверх страницы без затемнения:
 // карточка под окном работает. Шапка (сделка, этап, ответственный; «↗», «—», «×»), вкладки — разговоры сделки
 // со счётчиком новых, «+» — переписка с контактом сделки в канале. История страницами (последние 50, раньше —
@@ -899,7 +900,7 @@ export default function ChatWindow({
                 <>
                   {' '}
                   ·{' '}
-                  <a href="/settings#telegram" onClick={followTelegramLink}>
+                  <a href="/settings#integrations" onClick={followIntegrationsLink}>
                     {t('Владельцу нужно подключить аккаунт заново')}
                   </a>
                 </>

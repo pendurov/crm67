@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { DealDetails, DialogRow, Stage, StaffMember, CurrentUser } from './types/api.ts';
 import type { Api } from './api.ts';
 import type { Accounts } from './ChatWindow.tsx';
@@ -12,7 +13,7 @@ type Props = {
   onError: (error: unknown) => void;
 };
 type Patch = Partial<Pick<DealDetails, 'stage_id' | 'price' | 'tags' | 'owner_id'>>;
-import { followTelegramLink } from './telegram.ts';
+import { followTelegramLink as followIntegrationsLink } from './telegram.ts';
 // today CRM: раздел «Диалоги» — переписка в мессенджерах по всем сделкам и заявкам «Входящих» на одном экране.
 // Слева список разговоров от свежих к старым (сервер отдаёт страницами: GET /api/chats, rust/crates/crm-core/src/entities/chat_search.rs):
 // вкладки «Все», «Мои», «Без ответа» и отбор по аккаунту мессенджера. В середине — тот же чат, что открывается
@@ -24,7 +25,7 @@ import { t } from './i18n.ts';
 import {
   can,
   canOpenChat,
-  canConfigureTelegram,
+  canConfigureChannels,
   canManageMailings,
   ownerChoices,
   accountFilter,
@@ -427,11 +428,11 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
           {channels.length > 0 && (
             <DialogAccounts colors={colors} channels={channels} channel={channel} onSelect={setChannel} />
           )}
-          {(canConfigureTelegram(auth) || canManageMailings(auth)) && (
+          {(canConfigureChannels(auth) || canManageMailings(auth)) && (
             <div className="dialogs-actions">
-              {canConfigureTelegram(auth) && (
-                <a className="btn btn-sm" href="/settings#telegram" onClick={followTelegramLink}>
-                  {t('Настроить Telegram')}
+              {canConfigureChannels(auth) && (
+                <a className="btn btn-sm" href="/settings#integrations" onClick={followIntegrationsLink}>
+                  {t('Настроить каналы')}
                 </a>
               )}
               {canManageMailings(auth) && (
@@ -484,7 +485,7 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
         )}
         {ready && !items.length && q.length !== 1 && (
           <p className="dialogs-note">
-            {tab === 'all' && !q && canConfigureTelegram(auth)
+            {tab === 'all' && !q && canConfigureChannels(auth)
               ? t('Здесь появятся новые сообщения и загруженная история.')
               : tab === 'all' && !channel && !q
                 ? t('Переписки пока нет')

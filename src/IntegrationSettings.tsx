@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { IntegrationKey, Webhook, WebhookDelivery } from './types/api.ts';
 import type { Api } from './api.ts';
 import type { Secret } from './CommsLinks.tsx';
@@ -6,7 +7,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import AllCheckbox from './AllCheckbox.tsx';
 import { GENERAL_EVENTS } from './webhook-events.ts';
 import CommsLinks from './CommsLinks.tsx';
-import { Copy, Add, Refresh, Send, Delete, Telegram } from './icons.tsx';
+import { Copy, Add, Refresh, Send, Delete } from './icons.tsx';
 import './integrations.css';
 
 const scopeLabels: Record<string, string> = {
@@ -29,15 +30,7 @@ const eventLabels: Record<string, string> = {
 // в форме общего вебхука — только общие события (src/webhook-events.ts); события мостика видны в списке у вебхука
 // подключения
 
-export default function IntegrationSettings({
-  onError,
-  api,
-  onTelegram,
-}: {
-  api: Api;
-  onError: (error: unknown) => void;
-  onTelegram?: () => void;
-}) {
+export default function IntegrationSettings({ onError, api }: { api: Api; onError: (error: unknown) => void }) {
   const [keys, setKeys] = useState<IntegrationKey[]>([]),
     [hooks, setHooks] = useState<Webhook[]>([]),
     [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
@@ -148,11 +141,6 @@ export default function IntegrationSettings({
           <h2>{t('Интеграции')}</h2>
           <p>{t('Подключайте сайт, автоматизации и внешние сервисы через API и webhooks.')}</p>
         </div>
-        {onTelegram && (
-          <button type="button" className="btn btn-primary" onClick={onTelegram}>
-            <Telegram size="sm" /> {t('Настроить Telegram')}
-          </button>
-        )}
       </div>
       <div className="integrations-note">
         {t(

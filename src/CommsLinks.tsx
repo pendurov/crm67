@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { Pipeline, StaffMember, Channel, BridgeLink } from './types/api.ts';
 import type { Api } from './api.ts';
 export type Secret = { label: string; value: string };
@@ -30,7 +31,6 @@ import { Add, Call, Delete, Email, Refresh, Send } from './icons.tsx';
 // готовые каналы переписки; свой канал добавляется кодом и подписью
 const PRESET_CHANNELS = [
   { code: 'whatsapp', title: 'WhatsApp' },
-  { code: 'telegram', title: 'Telegram' },
   { code: 'sms', title: 'SMS' },
 ];
 const CODE = /^[a-z0-9_-]{1,32}$/;
@@ -141,6 +141,7 @@ export default function CommsLinks({
   onReveal: (values: Secret[]) => void;
   onChanged?: () => void;
 }) {
+  const [hosted, setHosted] = useState<Hosted[]>([]);
   const [links, setLinks] = useState<BridgeLink[]>([]),
     [pipelines, setPipelines] = useState<Pipeline[]>([]),
     [users, setUsers] = useState<StaffMember[]>([]),
@@ -150,12 +151,14 @@ export default function CommsLinks({
     [ownChannels, setOwnChannels] = useState<Channel[]>([]),
     [busy, setBusy] = useState(false);
   const load = async () => {
-    const [newLinks, newPipelines, newUsers] = await Promise.all([
+    const [newLinks, newPipelines, newUsers, services] = await Promise.all([
       api<BridgeLink[]>('/integrations/links'),
       api<Pipeline[]>('/pipelines'),
       api<StaffMember[]>('/users'),
+      api<Hosted[]>('/integrations/hosted'),
     ]);
     setLinks(newLinks);
+    setHosted(services);
     // владелец личного ящика — сотрудник, гостю ящик не дают
     setUsers(assignable(newUsers));
     // все видимые воронки: архивная нужна, чтобы показать её у подключения; выбрать можно только рабочую
@@ -295,301 +298,415 @@ export default function CommsLinks({
       });
   };
   return (
-    <section className="settings-card integrations-card">
-      <div className="settings-card-title">
-        <div>
-          <h2>{t('Звонки и переписка')}</h2>
-          <p>
-            {t(
-              'Сервис подключается мостиком: CRM выдаёт ему ключ, мостик присылает звонки и сообщения и получает «Позвонить» и «Написать» на свой адрес.',
-            )}
-          </p>
-        </div>
-        {!form && (
-          <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => open(null)}>
-            <Add size="sm" /> {t('Подключить сервис')}
-          </button>
-        )}
-      </div>
-      {form && (
-        <form onSubmit={save} className="integrations-form">
-          <label>
-            {t('Название')}
-            <input
-              className="field required-hint"
-              value={form.name}
-              onChange={event => patch({ name: event.target.value })}
-              maxLength={120}
-              placeholder={t('Например, телефония отдела продаж')}
-              required
-            />
-          </label>
-          <label>
-            {t('Вид')}
-            <Select
-              className="field"
-              aria-label={t('Вид')}
-              value={form.kind}
-              disabled={!!form.id}
-              onChange={event => patch({ kind: event.target.value as LinkForm['kind'] })}
-            >
-              <option value="telephony">{KIND_TITLES.telephony}</option>
-              <option value="messaging">{KIND_TITLES.messaging}</option>
-              <option value="mail">{KIND_TITLES.mail}</option>
-            </Select>
-          </label>
-          {form.kind === 'mail' && (
-            <>
-              <label>
-                {t('Адрес ящика')}
-                <input
-                  className="field required-hint"
-                  type="email"
-                  value={form.mailbox}
-                  onChange={event => patch({ mailbox: event.target.value })}
-                  maxLength={255}
-                  placeholder="sales@example.com"
-                  required
-                />
-                <small>{t('Пароль ящика вводится только в настройках мостика, CRM его не хранит.')}</small>
-              </label>
-              <fieldset>
-                <legend>{t('Чей ящик')}</legend>
-                <label>
-                  <input
-                    type="radio"
-                    className="check"
-                    name="mail-owner"
-                    checked={!form.personal}
-                    onChange={() => patch({ personal: false })}
-                  />
-                  {t('Общий: письма видят все, кому видна сделка')}
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    className="check"
-                    name="mail-owner"
-                    checked={form.personal}
-                    onChange={() => patch({ personal: true })}
-                  />
-                  {t('Личный: в CRM попадают только письма людей из CRM, писать может только владелец')}
-                </label>
-              </fieldset>
-              {form.personal ? (
-                <label>
-                  {t('Владелец ящика')}
-                  <Select
-                    className="field"
-                    aria-label={t('Владелец ящика')}
-                    value={form.owner_id}
-                    required
-                    onChange={event => patch({ owner_id: event.target.value })}
-                  >
-                    <option value="">{t('Выберите сотрудника')}</option>
-                    {users.map(user => (
-                      <option key={user.id} value={String(user.id)}>
-                        {user.name}
-                      </option>
-                    ))}
-                  </Select>
-                </label>
-              ) : (
-                <label>
-                  <input
-                    type="checkbox"
-                    className="check"
-                    checked={form.inbox_unknown}
-                    onChange={event => patch({ inbox_unknown: event.target.checked })}
-                  />
-                  {t('Письма от новых людей — заявкой во «Входящие»')}
-                </label>
+    <>
+      {hosted.map(service => (
+        <HostedForm
+          key={service.id + JSON.stringify(service.state)}
+          service={service}
+          users={users}
+          pipelines={pipelines.filter(p => !p.archived_at)}
+          busy={busy}
+          save={body => action(() => api('/integrations/hosted/' + service.id, { method: 'POST', body }))}
+        />
+      ))}
+      <section className="settings-card integrations-card">
+        <div className="settings-card-title">
+          <div>
+            <h2>{t('Другие сервисы')}</h2>
+            <p>
+              {t(
+                'Сервис подключается мостиком: CRM выдаёт ему ключ, мостик присылает звонки и сообщения и получает «Позвонить» и «Написать» на свой адрес.',
               )}
-            </>
+            </p>
+          </div>
+          {!form && (
+            <button type="button" className="btn btn-ghost" disabled={busy} onClick={() => open(null)}>
+              <Add size="sm" /> {t('Подключить сервис')}
+            </button>
           )}
-          {form.kind === 'messaging' && (
-            <fieldset>
-              <legend>{t('Каналы')}</legend>
-              {channelChoices.map(channel => (
-                <label key={channel.code}>
+        </div>
+        {form && (
+          <form onSubmit={save} className="integrations-form">
+            <label>
+              {t('Название')}
+              <input
+                className="field required-hint"
+                value={form.name}
+                onChange={event => patch({ name: event.target.value })}
+                maxLength={120}
+                placeholder={t('Например, телефония отдела продаж')}
+                required
+              />
+            </label>
+            <label>
+              {t('Вид')}
+              <Select
+                className="field"
+                aria-label={t('Вид')}
+                value={form.kind}
+                disabled={!!form.id}
+                onChange={event => patch({ kind: event.target.value as LinkForm['kind'] })}
+              >
+                <option value="telephony">{KIND_TITLES.telephony}</option>
+                <option value="messaging">{KIND_TITLES.messaging}</option>
+                <option value="mail">{KIND_TITLES.mail}</option>
+              </Select>
+            </label>
+            {form.kind === 'mail' && (
+              <>
+                <label>
+                  {t('Адрес ящика')}
                   <input
-                    type="checkbox"
-                    className="check"
-                    checked={form.channels.some(item => item.code === channel.code)}
-                    onChange={() => toggleChannel(channel)}
+                    className="field required-hint"
+                    type="email"
+                    value={form.mailbox}
+                    onChange={event => patch({ mailbox: event.target.value })}
+                    maxLength={255}
+                    placeholder="sales@example.com"
+                    required
                   />
-                  {channel.title}
+                  <small>{t('Пароль ящика вводится только в настройках мостика, CRM его не хранит.')}</small>
                 </label>
-              ))}
-              <input
-                className="field"
-                aria-label={t('Код канала')}
-                placeholder={t('код, например max')}
-                value={custom.code}
-                maxLength={32}
-                onChange={event => setCustom(old => ({ ...old, code: event.target.value }))}
-              />
-              <input
-                className="field"
-                aria-label={t('Подпись канала')}
-                placeholder={t('подпись, например MAX')}
-                value={custom.title}
-                maxLength={40}
-                onChange={event => setCustom(old => ({ ...old, title: event.target.value }))}
-              />
-              <button type="button" className="btn" disabled={!customOk} onClick={addCustom}>
-                <Add size="sm" /> {t('Добавить канал')}
-              </button>
-            </fieldset>
-          )}
-          {form.kind === 'messaging' && (
-            <>
-              <label>
-                {t('Исходящих сообщений в сутки')}
-                <input
-                  className="field"
-                  type="number"
-                  min="1"
-                  step="1"
-                  value={form.daily_limit}
-                  placeholder={t('Без лимита')}
-                  onChange={event => patch({ daily_limit: event.target.value })}
-                />
-                {editing?.daily_limit && (
-                  <small>
-                    {t('До 00:00 по Москве осталось сообщений: {0} из {1}', {
-                      0: editing.remaining,
-                      1: editing.daily_limit,
-                    })}
-                  </small>
-                )}
-              </label>
-              <fieldset>
-                <legend>{t('Кто может писать с аккаунта')}</legend>
-                <small>
-                  {t('Если никого не выбрать, писать смогут все с правом отправки. Доступ к истории не изменится.')}
-                </small>
-                {[
-                  ...users,
-                  ...form.sender_ids
-                    .filter(id => !users.some(user => user.id === id))
-                    .map(id => ({ id, name: t('Недоступный сотрудник №{0}', { 0: id }) })),
-                ].map(user => (
-                  <label key={user.id}>
+                <fieldset>
+                  <legend>{t('Чей ящик')}</legend>
+                  <label>
+                    <input
+                      type="radio"
+                      className="check"
+                      name="mail-owner"
+                      checked={!form.personal}
+                      onChange={() => patch({ personal: false })}
+                    />
+                    {t('Общий: письма видят все, кому видна сделка')}
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      className="check"
+                      name="mail-owner"
+                      checked={form.personal}
+                      onChange={() => patch({ personal: true })}
+                    />
+                    {t('Личный: в CRM попадают только письма людей из CRM, писать может только владелец')}
+                  </label>
+                </fieldset>
+                {form.personal ? (
+                  <label>
+                    {t('Владелец ящика')}
+                    <Select
+                      className="field"
+                      aria-label={t('Владелец ящика')}
+                      value={form.owner_id}
+                      required
+                      onChange={event => patch({ owner_id: event.target.value })}
+                    >
+                      <option value="">{t('Выберите сотрудника')}</option>
+                      {users.map(user => (
+                        <option key={user.id} value={String(user.id)}>
+                          {user.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                ) : (
+                  <label>
                     <input
                       type="checkbox"
                       className="check"
-                      checked={form.sender_ids.includes(user.id)}
-                      onChange={event =>
-                        patch({
-                          sender_ids: event.target.checked
-                            ? [...form.sender_ids, user.id]
-                            : form.sender_ids.filter(id => id !== user.id),
-                        })
-                      }
+                      checked={form.inbox_unknown}
+                      onChange={event => patch({ inbox_unknown: event.target.checked })}
                     />
-                    {user.name}
+                    {t('Письма от новых людей — заявкой во «Входящие»')}
                   </label>
-                ))}
-              </fieldset>
-            </>
-          )}
-          <label>
-            {t('Адрес мостика')}
-            <input
-              className="field required-hint"
-              type="url"
-              value={form.url}
-              onChange={event => patch({ url: event.target.value })}
-              placeholder="https://bridge.example.com/crm"
-              required
-            />
-          </label>
-          <label>
-            {t('Воронка')}
-            <Select
-              className="field"
-              aria-label={t('Воронка')}
-              value={form.pipeline_id}
-              required
-              onChange={event => patch({ pipeline_id: event.target.value })}
-            >
-              {pipelines.map(pipeline => (
-                // архивная воронка не выбирается, но видна, если стоит у подключения (Select показывает текущую)
-                <option key={pipeline.id} value={String(pipeline.id)} disabled={!!pipeline.archived_at}>
-                  {pipelineTitle(pipeline)}
-                </option>
-              ))}
-            </Select>
-            {!pipelineLive && form.pipeline_id !== '' && (
-              <small className="integrations-error">{t('Воронка в архиве: выберите другую.')}</small>
-            )}
-          </label>
-          {(form.kind === 'telephony' || form.id) && (
-            <fieldset>
-              {form.kind === 'telephony' && (
-                <label>
-                  <input
-                    type="checkbox"
-                    className="check"
-                    checked={form.missed_task}
-                    onChange={event => patch({ missed_task: event.target.checked })}
-                  />
-                  {t('Задача «Перезвонить» на пропущенный звонок')}
-                </label>
-              )}
-              {form.id && (
-                <label>
-                  <input
-                    type="checkbox"
-                    className="check"
-                    checked={form.active}
-                    onChange={event => patch({ active: event.target.checked })}
-                  />
-                  {t('Включено')}
-                </label>
-              )}
-            </fieldset>
-          )}
-          <div className="integrations-actions">
-            <button
-              className="btn btn-primary"
-              disabled={
-                busy ||
-                !pipelineLive ||
-                (form.kind === 'messaging' && !form.channels.length) ||
-                (form.kind === 'mail' && form.personal && !form.owner_id)
-              }
-            >
-              {form.id ? t('Сохранить') : t('Подключить')}
-            </button>
-            <button type="button" className="btn" disabled={busy} onClick={() => setForm(null)}>
-              {t('Отмена')}
-            </button>
-            {form.id && (
-              <>
-                <button type="button" className="btn" disabled={busy} onClick={rotateKey}>
-                  <Refresh size="sm" /> {t('Выпустить ключ заново')}
-                </button>
-                {editing?.webhook_endpoint_id && (
-                  <button type="button" className="btn" disabled={busy} onClick={rotateSecret}>
-                    {t('Сменить секрет')}
-                  </button>
                 )}
-                <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>
-                  <Delete size="sm" /> {t('Удалить')}
-                </button>
               </>
             )}
-          </div>
-        </form>
-      )}
-      <div className="integrations-list">
-        {links.map(link => (
-          <LinkRow key={link.id} link={link} pipelines={pipelines} busy={busy} onEdit={open} />
-        ))}
-        {!links.length && <p className="integrations-empty">{t('Подключений пока нет.')}</p>}
+            {form.kind === 'messaging' && (
+              <fieldset>
+                <legend>{t('Каналы')}</legend>
+                {channelChoices.map(channel => (
+                  <label key={channel.code}>
+                    <input
+                      type="checkbox"
+                      className="check"
+                      checked={form.channels.some(item => item.code === channel.code)}
+                      onChange={() => toggleChannel(channel)}
+                    />
+                    {channel.title}
+                  </label>
+                ))}
+                <input
+                  className="field"
+                  aria-label={t('Код канала')}
+                  placeholder={t('код, например max')}
+                  value={custom.code}
+                  maxLength={32}
+                  onChange={event => setCustom(old => ({ ...old, code: event.target.value }))}
+                />
+                <input
+                  className="field"
+                  aria-label={t('Подпись канала')}
+                  placeholder={t('подпись, например MAX')}
+                  value={custom.title}
+                  maxLength={40}
+                  onChange={event => setCustom(old => ({ ...old, title: event.target.value }))}
+                />
+                <button type="button" className="btn" disabled={!customOk} onClick={addCustom}>
+                  <Add size="sm" /> {t('Добавить канал')}
+                </button>
+              </fieldset>
+            )}
+            {form.kind === 'messaging' && (
+              <>
+                <label>
+                  {t('Исходящих сообщений в сутки')}
+                  <input
+                    className="field"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={form.daily_limit}
+                    placeholder={t('Без лимита')}
+                    onChange={event => patch({ daily_limit: event.target.value })}
+                  />
+                  {editing?.daily_limit && (
+                    <small>
+                      {t('До 00:00 по Москве осталось сообщений: {0} из {1}', {
+                        0: editing.remaining,
+                        1: editing.daily_limit,
+                      })}
+                    </small>
+                  )}
+                </label>
+                <fieldset>
+                  <legend>{t('Кто может писать с аккаунта')}</legend>
+                  <small>
+                    {t('Если никого не выбрать, писать смогут все с правом отправки. Доступ к истории не изменится.')}
+                  </small>
+                  {[
+                    ...users,
+                    ...form.sender_ids
+                      .filter(id => !users.some(user => user.id === id))
+                      .map(id => ({ id, name: t('Недоступный сотрудник №{0}', { 0: id }) })),
+                  ].map(user => (
+                    <label key={user.id}>
+                      <input
+                        type="checkbox"
+                        className="check"
+                        checked={form.sender_ids.includes(user.id)}
+                        onChange={event =>
+                          patch({
+                            sender_ids: event.target.checked
+                              ? [...form.sender_ids, user.id]
+                              : form.sender_ids.filter(id => id !== user.id),
+                          })
+                        }
+                      />
+                      {user.name}
+                    </label>
+                  ))}
+                </fieldset>
+              </>
+            )}
+            <label>
+              {t('Адрес мостика')}
+              <input
+                className="field required-hint"
+                type="url"
+                value={form.url}
+                onChange={event => patch({ url: event.target.value })}
+                placeholder="https://bridge.example.com/crm"
+                required
+              />
+            </label>
+            <label>
+              {t('Воронка')}
+              <Select
+                className="field"
+                aria-label={t('Воронка')}
+                value={form.pipeline_id}
+                required
+                onChange={event => patch({ pipeline_id: event.target.value })}
+              >
+                {pipelines.map(pipeline => (
+                  // архивная воронка не выбирается, но видна, если стоит у подключения (Select показывает текущую)
+                  <option key={pipeline.id} value={String(pipeline.id)} disabled={!!pipeline.archived_at}>
+                    {pipelineTitle(pipeline)}
+                  </option>
+                ))}
+              </Select>
+              {!pipelineLive && form.pipeline_id !== '' && (
+                <small className="integrations-error">{t('Воронка в архиве: выберите другую.')}</small>
+              )}
+            </label>
+            {(form.kind === 'telephony' || form.id) && (
+              <fieldset>
+                {form.kind === 'telephony' && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className="check"
+                      checked={form.missed_task}
+                      onChange={event => patch({ missed_task: event.target.checked })}
+                    />
+                    {t('Задача «Перезвонить» на пропущенный звонок')}
+                  </label>
+                )}
+                {form.id && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      className="check"
+                      checked={form.active}
+                      onChange={event => patch({ active: event.target.checked })}
+                    />
+                    {t('Включено')}
+                  </label>
+                )}
+              </fieldset>
+            )}
+            <div className="integrations-actions">
+              <button
+                className="btn btn-primary"
+                disabled={
+                  busy ||
+                  !pipelineLive ||
+                  (form.kind === 'messaging' && !form.channels.length) ||
+                  (form.kind === 'mail' && form.personal && !form.owner_id)
+                }
+              >
+                {form.id ? t('Сохранить') : t('Подключить')}
+              </button>
+              <button type="button" className="btn" disabled={busy} onClick={() => setForm(null)}>
+                {t('Отмена')}
+              </button>
+              {form.id && (
+                <>
+                  <button type="button" className="btn" disabled={busy} onClick={rotateKey}>
+                    <Refresh size="sm" /> {t('Выпустить ключ заново')}
+                  </button>
+                  {editing?.webhook_endpoint_id && (
+                    <button type="button" className="btn" disabled={busy} onClick={rotateSecret}>
+                      {t('Сменить секрет')}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn-danger" disabled={busy} onClick={remove}>
+                    <Delete size="sm" /> {t('Удалить')}
+                  </button>
+                </>
+              )}
+            </div>
+          </form>
+        )}
+        <div className="integrations-list">
+          {links.map(link => (
+            <LinkRow key={link.id} link={link} pipelines={pipelines} busy={busy} onEdit={open} />
+          ))}
+          {!links.length && <p className="integrations-empty">{t('Подключений пока нет.')}</p>}
+        </div>
+      </section>
+    </>
+  );
+}
+
+type Hosted = {
+  id: string;
+  provider: 'mail67' | 'helpteo';
+  name: string;
+  channels: Channel[];
+  state: null | {
+    active: boolean;
+    pipeline_id: number;
+    personal: boolean;
+    owner_id: number | null;
+    inbox_unknown: boolean;
+  };
+};
+function HostedForm({
+  service,
+  users,
+  pipelines,
+  busy,
+  save,
+}: {
+  service: Hosted;
+  users: StaffMember[];
+  pipelines: Pipeline[];
+  busy: boolean;
+  save: (body: Record<string, unknown>) => void;
+}) {
+  const { state, name, channels } = service;
+  const mail = service.provider === 'mail67';
+  const [pipeline, setPipeline] = useState(String(state?.pipeline_id ?? pipelines[0]?.id ?? ''));
+  const [owner, setOwner] = useState(String(state?.owner_id ?? ''));
+  const [inbox, setInbox] = useState(state?.inbox_unknown ?? true);
+  return (
+    <section className="settings-card integrations-card">
+      <div className="settings-card-title">
+        <div>
+          <h2>{mail ? t('Почта 67') : 'Helpteo'}</h2>
+          <p>{mail ? name : channels.map(c => c.title).join(' · ')}</p>
+          <p>{state?.active ? t('Подключено') : t('Не подключено')}</p>
+        </div>
       </div>
+      <form
+        className="integrations-form"
+        onSubmit={e => {
+          e.preventDefault();
+          save({
+            active: true,
+            pipeline_id: Number(pipeline),
+            personal: !!owner,
+            owner_id: owner ? Number(owner) : null,
+            inbox_unknown: inbox && !owner,
+          });
+        }}
+      >
+        <label>
+          {t('Воронка для обращений')}
+          <Select className="field" required value={pipeline} onChange={e => setPipeline(e.target.value)}>
+            <option value="">{t('Выберите воронку')}</option>
+            {pipelines.map(p => (
+              <option key={p.id} value={String(p.id)}>
+                {p.name}
+              </option>
+            ))}
+          </Select>
+        </label>
+        {mail && (
+          <>
+            <label>
+              {t('Кто может отправлять письма')}
+              <Select className="field" value={owner} onChange={e => setOwner(e.target.value)}>
+                <option value="">{t('Все, кто может писать клиентам')}</option>
+                {users.map(u => (
+                  <option key={u.id} value={String(u.id)}>
+                    {u.name}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            {owner ? (
+              <p>{t('В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.')}</p>
+            ) : (
+              <label>
+                <input className="check" type="checkbox" checked={inbox} onChange={e => setInbox(e.target.checked)} />
+                {t('Создавать заявки из писем новых клиентов')}
+              </label>
+            )}
+          </>
+        )}
+        <div>
+          <button className="btn btn-primary" type="submit" disabled={busy || (!mail && !channels.length)}>
+            {state?.active ? t('Сохранить') : t('Подключить')}
+          </button>
+          {state?.active && (
+            <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => save({ active: false })}>
+              {t('Отключить')}
+            </button>
+          )}
+        </div>
+      </form>
     </section>
   );
 }

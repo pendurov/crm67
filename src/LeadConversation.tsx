@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { DialogRow, Communication, Channel, CurrentUser, DialogTarget } from './types/api.ts';
 type Props = {
   item: DialogTarget & Pick<DialogRow, 'channel'> & Partial<DialogRow>;
@@ -24,7 +25,7 @@ import { channelTitle } from './comms-view.ts';
 import { ChannelIcon } from './CommsParts.tsx';
 import ConversationWindow from './CommsThread.tsx';
 import './dialogs.css';
-import { followTelegramLink } from './telegram.ts';
+import { followTelegramLink as followIntegrationsLink } from './telegram.ts';
 
 const size = 100;
 
@@ -131,7 +132,7 @@ export default function LeadConversation({
             {account?.status && ' · ' + accountStatus(account)}
           </span>
           {account?.status === 'reauth' && (
-            <a href="/settings#telegram" onClick={followTelegramLink}>
+            <a href="/settings#integrations" onClick={followIntegrationsLink}>
               {t('Владельцу нужно подключить аккаунт заново')}
             </a>
           )}

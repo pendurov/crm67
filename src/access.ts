@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Channel, CurrentUser, Pipeline, Role, StaffMember, Task } from './types/api.ts';
 import type { Api } from './api.ts';
@@ -376,10 +377,9 @@ export const accountStatus = (channel: Pick<Channel, 'status'> | null | undefine
 // ящики почты, с которых сотрудник пишет из CRM (/api/me → comms.mail): общие и свой личный
 export const mailboxes = (auth: Auth) => (Array.isArray(auth?.comms?.mail) ? auth.comms.mail : []);
 export const canOpenChat = (auth: Auth) => !!auth && !isGuestAuth(auth) && can(auth, 'see.notes');
-export const canConfigureTelegram = (auth: Auth) =>
-  auth?.telegram_portal === true && isOwnerAuth(auth) && can(auth, 'settings.integrations');
+export const canConfigureChannels = (auth: Auth) => !!auth && can(auth, 'settings.integrations');
 // Владелец облачной CRM может перейти к подключению и из пустого списка диалогов.
-export const seesChats = (auth: Auth) => canOpenChat(auth) && (!!auth?.chats || canConfigureTelegram(auth));
+export const seesChats = (auth: Auth) => canOpenChat(auth) && (!!auth?.chats || canConfigureChannels(auth));
 export const canManageMailings = (auth: Auth) =>
   canOpenChat(auth) && can(auth, 'deals.edit') && can(auth, 'settings.integrations');
 export const canAttachChatFiles = (auth: Auth) => can(auth, 'files.upload') && can(auth, 'see.files');

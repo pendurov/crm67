@@ -1,6 +1,7 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { CurrentUser } from './types/api.ts';
 import { t } from './i18n.ts';
-import { can, canAny, canConfigureTelegram, isGuestAuth, isOwnerAuth } from './access.ts';
+import { can, canAny, isGuestAuth, isOwnerAuth } from './access.ts';
 // today CRM: разделы «Настроек» — одни и те же слева на экране настроек и в подменю по наведению.
 // Разделы по правам: «Уведомления», «Обслуживание», «Обновления» — settings.maintenance; «Причины отказа» —
 // settings.pipelines; «Интеграции» — settings.integrations; «Переезд из другой CRM» — только владелец (isOwnerAuth, как на
@@ -41,7 +42,6 @@ export function settingsSections(auth: Auth): SettingsSection[] {
     ...allowed(pipelines, 'loss-reasons', t('Причины отказа'), 'deals'),
     ...allowed(integrations, 'message-templates', t('Шаблоны сообщений'), 'data'),
     ...allowed(integrations, 'auto-replies', t('Автоответы'), 'data'),
-    ...allowed(canConfigureTelegram(auth), 'telegram', t('Telegram'), 'data'),
     ...allowed(integrations, 'integrations', t('Интеграции'), 'data'),
     ...allowed(isOwnerAuth(auth), 'migration', t('Переезд из другой CRM'), 'data'),
     ['trash', t('Корзина'), 'data'],

@@ -1,4 +1,5 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { NewDeal } from './NewDealForm.tsx';
 import type {
   CurrentUser,
@@ -201,7 +202,6 @@ import {
   ownerPool,
   seesTeam,
   seesChats,
-  canConfigureTelegram,
   viewHidden,
   writeChannels,
 } from './access.ts';
@@ -661,9 +661,8 @@ function App() {
     }
     // разделов отчётов и настроек на телефоне нет — старая ссылка ведёт на «Мои задачи»; у гостя нет задач, поиска,
     // базы и входящих — ссылка на них ведёт на «Сделки»
-    const telegram = target === 'settings' && !push && location.hash === '#telegram' && canConfigureTelegram(auth);
-    const hidden = viewHidden(auth, target, isPhone() && !telegram ? PHONE_HIDDEN_VIEWS : []);
-    if (target === 'settings' && !push) setSettingsRequest(telegram ? { section: 'telegram' } : null);
+    const hidden = viewHidden(auth, target, isPhone() ? PHONE_HIDDEN_VIEWS : []);
+    if (target === 'settings' && !push) setSettingsRequest(null);
     const view = hidden ? homeView(auth, isPhone()) : target;
     if (hidden && !push) window.history.replaceState(null, '', pathForView(view));
     dealReturnContext.current = null;

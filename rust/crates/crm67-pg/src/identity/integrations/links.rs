@@ -24,16 +24,25 @@ pub(super) async fn handle(
         ARRAY(SELECT user_id FROM messenger_senders WHERE integration_id=l.id ORDER BY user_id) sender_ids
         FROM integration_links l LEFT JOIN api_keys k ON l.api_key_id=k.id
         LEFT JOIN webhook_endpoints w ON l.webhook_endpoint_id=w.id
-        LEFT JOIN messenger_daily d ON d.integration_id=l.id AND d.day=to_char(now() AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')) t").fetch_one(db).await?;
+        LEFT JOIN messenger_daily d ON d.integration_id=l.id AND d.day=to_char(now() AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD') WHERE l.hosted_id IS NULL) t").fetch_one(db).await?;
         return Ok((200, serde_json::from_str(&raw)?));
     }
+    configure(db, m, parts, b, None).await
+}
+pub(super) async fn configure(
+    db: &mut PgConnection,
+    m: &Method,
+    parts: &[&str],
+    b: &Value,
+    hosted: Option<&str>,
+) -> Result<(u16, Value)> {
     let mut data = b.clone();
     let mut out = json!({"ok":true});
     let mut target = None;
     if !parts.is_empty() {
         let id = identifier(parts[0])?;
-        let (record,key,hook):(String,Option<i64>,Option<i64>)=query_as("SELECT (to_jsonb(l)||jsonb_build_object('channels',channels_json,'url',w.url,'sender_ids',ARRAY(SELECT user_id FROM messenger_senders WHERE integration_id=l.id)))::text,l.api_key_id,l.webhook_endpoint_id FROM integration_links l LEFT JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id WHERE l.id=$1 FOR UPDATE OF l")
-            .bind(id).fetch_optional(&mut *db).await?.ok_or(MISSING)?;
+        let (record,key,hook):(String,Option<i64>,Option<i64>)=query_as("SELECT (to_jsonb(l)||jsonb_build_object('channels',channels_json,'url',w.url,'sender_ids',ARRAY(SELECT user_id FROM messenger_senders WHERE integration_id=l.id)))::text,l.api_key_id,l.webhook_endpoint_id FROM integration_links l LEFT JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id WHERE l.id=$1 AND hosted_id IS NOT DISTINCT FROM $2 FOR UPDATE OF l")
+            .bind(id).bind(hosted).fetch_optional(&mut *db).await?.ok_or(MISSING)?;
         let old: Value = serde_json::from_str(&record)?;
         if (m == Method::DELETE && parts.len() == 1)
             || (m == Method::POST && parts.get(1) == Some(&"rotate-key") && parts.len() == 2)

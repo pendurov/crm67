@@ -74,7 +74,7 @@ receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_MAILINGS="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_CONNECTIONS_FILE=os.path.join(work,"connections.json"), CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_MAILINGS="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -978,6 +978,26 @@ with tempfile.TemporaryDirectory() as work:
         call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")
         assert not any(v["id"]==service["id"] for v in call(links))
+        hosted="integrations/hosted"
+        ht=dict(id="project",provider="helpteo",url=settings_hook["url"],token="tcrm_"+"a"*43,secret="b"*43,
+                channels=["website","telegram","wwchat","max","avito","instagram","facebook","whatsapp"])
+        mail67=dict(id="sales",provider="mail67",url=settings_hook["url"],token="tcrm_"+"c"*43,secret="d"*43,mailbox="sales@example.test")
+        with open(os.path.join(work,"connections.json"),"w") as f:
+            json.dump([ht,mail67],f)
+        available=call(hosted)
+        assert len(available)==2 and "secret" not in str(available) and "url" not in str(available)
+        setup=dict(active=True,pipeline_id=1,personal=False,inbox_unknown=True,url="https://ignored.invalid")
+        for provider in [ht,ht,mail67]:
+            assert call(hosted+"/"+provider["id"],setup)=={"ok":True}
+        assert all(v["state"]["active"] for v in call(hosted))
+        assert not any(v["name"]=="Helpteo" for v in call(links))
+        ht_auth={"Authorization":"Bearer "+ht["token"]}
+        mail_auth={"Authorization":"Bearer "+mail67["token"]}
+        event=dict(channel="telegram",peer="ht:42",text="Request",direction="incoming",external_id="ht-1")
+        got=call("v1/messages",event,status=201,**ht_auth)
+        assert got["inbox_lead_id"] and got==call("v1/messages",event,**ht_auth)
+        call(hosted+"/project",dict(active=False))
+        assert not call(hosted)[0]["state"]["active"]
         receiver.shutdown()
         receiver.server_close()
         print("CRM 67 HTTP PostgreSQL OK")

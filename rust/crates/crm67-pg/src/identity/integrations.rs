@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
+mod hosted;
 mod links;
 use crm_core::access::{catalog::SETTINGS_INTEGRATIONS, route::Declaration};
 use serde_json::{Value, json};
@@ -37,6 +38,7 @@ impl Accounts {
         let db = &mut *r.tx;
         let mut status = 200;
         let result = match (m, path) {
+            (_, ["hosted", parts @ ..]) => hosted::handle(db, m, parts, b).await?,
             (_, ["links", parts @ ..]) => {
                 let result = links::handle(db, m, parts, b).await?;
                 r.tx.commit().await?;
@@ -44,9 +46,9 @@ impl Accounts {
             }
             (&Method::GET, ["keys"]) | (&Method::GET, ["webhooks"]) => {
                 let sql = if path[0] == "keys" {
-                    "SELECT k.id,k.name,k.prefix,k.scopes_json scopes,k.revoked_at,k.last_used_at,k.created_at,l.name link_name FROM api_keys k LEFT JOIN integration_links l ON l.api_key_id=k.id WHERE k.kind='integration' ORDER BY k.id DESC"
+                    "SELECT k.id,k.name,k.prefix,k.scopes_json scopes,k.revoked_at,k.last_used_at,k.created_at,l.name link_name FROM api_keys k LEFT JOIN integration_links l ON l.api_key_id=k.id WHERE k.kind='integration' AND l.hosted_id IS NULL ORDER BY k.id DESC"
                 } else {
-                    "SELECT w.id,w.name,w.url,w.events_json events,w.active,w.created_at,l.name link_name FROM webhook_endpoints w LEFT JOIN integration_links l ON l.webhook_endpoint_id=w.id ORDER BY w.id DESC"
+                    "SELECT w.id,w.name,w.url,w.events_json events,w.active,w.created_at,l.name link_name FROM webhook_endpoints w LEFT JOIN integration_links l ON l.webhook_endpoint_id=w.id WHERE l.hosted_id IS NULL ORDER BY w.id DESC"
                 };
                 let raw: String = query_scalar(&format!(
                     "SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]')::text FROM ({sql}) t"
@@ -140,7 +142,7 @@ impl Accounts {
             }
             (&Method::POST, ["webhooks", hook, "rotate-secret"]) => {
                 let secret = auth::session_token()?;
-                query("UPDATE webhook_endpoints SET secret=$1 WHERE id=$2 RETURNING id")
+                query("UPDATE webhook_endpoints SET secret=$1 WHERE id=$2 AND NOT EXISTS(SELECT FROM integration_links WHERE webhook_endpoint_id=$2 AND hosted_id IS NOT NULL) RETURNING id")
                     .bind(&secret)
                     .bind(identifier(hook)?)
                     .fetch_optional(&mut *db)

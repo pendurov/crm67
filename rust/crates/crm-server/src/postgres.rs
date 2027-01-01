@@ -461,7 +461,7 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
-    if let ["integrations", "keys" | "webhooks" | "links", ..] = parts.as_slice() {
+    if let ["integrations", "keys" | "webhooks" | "links" | "hosted", ..] = parts.as_slice() {
         drop(req);
         let (status, data) = db.integration(h, m, &parts[1..], b).await?;
         return Ok(reply(status, data));

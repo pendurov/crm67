@@ -309,8 +309,6 @@ with tempfile.TemporaryDirectory() as work:
         assert call(hook_path+"/rotate-secret",{})["secret"] != created_hook["secret"]
         call(hook_path,method="DELETE")
         assert call(hooks)==[]
-        receiver.shutdown()
-        receiver.server_close()
         call("unknown", status=501)
         previous = cookie
         call("logout", {})
@@ -758,9 +756,27 @@ with tempfile.TemporaryDirectory() as work:
         saved=call("v1/calls",missed,status=201,**voice_auth)
         assert call("v1/calls",missed,**voice_auth)==saved
         assert len([t for t in call("tasks") if t["deal_id"]==moving and t["title"]=="Перезвонить"])==1
+        profile=call("me")["comms"]
+        assert profile["call"] and profile["channels"][0]["code"]=="helpdesk"
+        message=call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="Reply"),status=201)
+        assert message["status"]=="pending"
+        thread=call("chats?q=Sender&channel=helpdesk")[0]["thread"]
+        answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Thanks"),status=201)
+        assert answer["inbox_lead_id"]==got["inbox_lead_id"]
+        assert call(f"deals/{moving}/call",dict(to="+79991234567"),status=202)["request_id"]
+        for _ in range(100):
+            events=[json.loads(raw) for _,raw in deliveries]
+            if sum(item["type"]=="message.send" for item in events)>=2 and any(item["type"]=="call.requested" for item in events): break
+            time.sleep(.1)
+        assert {v["data"]["text"] for v in events if v["type"]=="message.send"}=={"Reply","Thanks"}
+        assert any(v["type"]=="call.requested" and v["data"]["deal_id"]==moving for v in events)
+        call(f"v1/messages/{message['id']}",dict(status="delivered",external_id="reply"),"PATCH",**hook_auth)
+        assert call("me")["comms"]["channels"][0]["remaining"]==8
         call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")
         assert not any(v["id"]==service["id"] for v in call(links))
+        receiver.shutdown()
+        receiver.server_close()
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

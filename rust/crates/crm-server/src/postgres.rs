@@ -266,6 +266,7 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Список сделок изменился"
                 | "Выберите этап для переноса сделок"
                 | "Поле с таким названием уже есть"
+                | "Отправка через подключение недоступна"
                 | "Такая причина уже есть"
                 | "Причина уже стоит в сделках"
                 | "Контакт уже связан со сделкой"
@@ -505,6 +506,18 @@ async fn dispatch(
                     b,
                 )
                 .await?));
+        }
+        (&Method::POST, ["deals", id, action @ ("messages" | "call")]) => {
+            drop(req);
+            let deal = id.parse().map_err(|_| "Проверьте номер")?;
+            return Ok(reply(
+                if *action == "call" { 202 } else { 201 },
+                db.outbound(h, Some(deal), action, b).await?,
+            ));
+        }
+        (&Method::POST, ["chats", key, "messages"]) => {
+            drop(req);
+            return Ok(reply(201, db.outbound(h, None, key, b).await?));
         }
         (&Method::GET, ["chats"]) => {
             let (items, next) = req.dialogs(q).await?;

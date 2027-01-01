@@ -6,6 +6,21 @@ impl Request {
         let mut v = serde_json::to_value(self.user().ok_or("Нужен вход")?)?;
         v["chats"]=json!(can(self.user().ok_or("Нет прав")?,SEE_NOTES) && query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM comms_chats) OR EXISTS(SELECT FROM integration_links WHERE kind='messaging' AND active=1)").fetch_one(&mut *self.tx).await?);
         v["comms"] = json!({"call":false,"channels":[],"mail":[]});
+        let user = self.user().ok_or("Нет прав")?;
+        if can(user, DEALS_EDIT) && std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1") {
+            let raw:String=query_scalar("WITH links AS (SELECT l.*,
+                CASE WHEN l.daily_limit IS NOT NULL THEN greatest(0,l.daily_limit-coalesce(d.sent,0)) END AS remaining
+                FROM integration_links l JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id
+                LEFT JOIN messenger_daily d ON d.integration_id=l.id AND d.day=to_char(now() AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD')
+                WHERE w.active=1 AND l.active=1 AND (NOT EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id)
+                    OR EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id AND user_id=$1)))
+                SELECT jsonb_build_object('call',EXISTS(SELECT FROM links WHERE kind='telephony'),'mail','[]'::jsonb,
+                  'channels',coalesce((SELECT jsonb_agg((CASE WHEN jsonb_typeof(item)='string' THEN jsonb_build_object('code',item,'title',item) ELSE item END)
+                  ||jsonb_build_object('daily_limit',daily_limit,'remaining',remaining) ORDER BY id)
+                  FROM links CROSS JOIN LATERAL jsonb_array_elements(channels_json) item WHERE kind='messaging' AND $2),'[]'))::text")
+                .bind(user.id).bind(can(user,SEE_NOTES)).fetch_one(&mut *self.tx).await?;
+            v["comms"] = serde_json::from_str(&raw)?;
+        }
         Ok(v)
     }
 

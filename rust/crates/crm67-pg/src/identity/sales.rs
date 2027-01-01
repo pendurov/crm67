@@ -474,6 +474,7 @@ mod links;
 mod mcp;
 mod notices;
 mod options;
+mod outbound;
 mod tags;
 mod tasks;
 mod templates;

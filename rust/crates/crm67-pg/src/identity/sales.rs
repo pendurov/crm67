@@ -477,6 +477,7 @@ mod mcp;
 mod notices;
 mod options;
 mod outbound;
+mod send_mail;
 mod tags;
 mod tasks;
 mod templates;

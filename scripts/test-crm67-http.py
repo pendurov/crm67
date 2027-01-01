@@ -1012,6 +1012,21 @@ with tempfile.TemporaryDirectory() as work:
         assert second["deal_id"]==moving
         row=next(v for v in call(f"deals/{moving}")["communications"] if v["id"]==second["id"])
         assert row["mail"]["from"]["address"]=="buyer@remote.test" and row["reply_to_id"]==received["id"] and "meta_json" not in row
+        path=f"deals/{moving}/messages"
+        reply=dict(channel="email",text="Our quote",reply_to_id=row["id"])
+        call(path,dict(reply,to=["stranger@example.test"]),status=400)
+        sent=call(path,reply,status=201)
+        assert sent["mail"]["to"][0]["address"]=="buyer@remote.test" and sent["subject"]=="Re: Quote" and sent["status"]=="pending"
+        for _ in range(100):
+            events=[json.loads(raw)["data"] for _,raw in deliveries if json.loads(raw)["data"].get("text")=="Our quote"]
+            if events: break
+            time.sleep(.1)
+        assert len(events)==1 and events[0]["to"]==["buyer@remote.test"] and events[0]["in_reply_to"]=="again@test"
+        patch=f"v1/messages/{sent['id']}"
+        assert call(patch,dict(status="sent"),"PATCH",**mail_auth)["status"]=="sent"
+        mirror=dict(letter,direction="outgoing",message_id=events[0]["message_id"],to=events[0]["to"])
+        mirror["from"]=events[0]["from"]
+        assert call("v1/messages",mirror,**mail_auth)["id"]==sent["id"]
         receiver.shutdown()
         receiver.server_close()
         print("CRM 67 HTTP PostgreSQL OK")

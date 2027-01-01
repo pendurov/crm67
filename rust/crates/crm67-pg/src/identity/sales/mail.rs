@@ -48,7 +48,7 @@ impl Request {
         } else {
             Some(peers::sql_time(b["sent_at"].as_str().ok_or(BAD)?).ok_or(BAD)?)
         };
-        let msg = letters::input(mailbox, dir, time, b)?;
+        let msg = letters::input(mailbox, dir, time, b).map_err(|_| BAD)?;
         if let Some(reason) = letters::ignore_reason(dir, &msg.from, &b["headers"]) {
             return Ok((202, json!({"ignored":reason})));
         }

@@ -50,6 +50,11 @@ impl Accounts {
             .await?;
         if let Some(deal) = deal {
             r.require_visible(Kind::Deal, deal).await?;
+            if !call && channel == "email" {
+                let result = r.send_letter(deal, b, &ids, &manager, details).await?;
+                r.tx.commit().await?;
+                return Ok(result);
+            }
             if !details && !peer.is_empty() {
                 return Err("Нет прав".into());
             }
@@ -175,7 +180,7 @@ impl Accounts {
         let raw:String=query_scalar("SELECT jsonb_build_object('link',c.integration_id,'channel',c.channel,'to',c.peer,'text',c.body,
           'reply_to',orig.external_id,'status',c.status,'files',c.attachments_json)::text
           FROM deal_communications c LEFT JOIN deal_communications orig ON orig.id=c.reply_to_id AND orig.integration_id=c.integration_id
-          WHERE c.id=$1 AND c.deal_id=$2 AND c.kind='message' AND c.direction='outgoing' AND c.source='integration' AND c.peer<>'' FOR UPDATE OF c")
+          WHERE c.id=$1 AND c.deal_id=$2 AND c.kind IN ('message','email') AND c.direction='outgoing' AND c.source='integration' AND c.peer<>'' FOR UPDATE OF c")
           .bind(id).bind(deal).fetch_optional(&mut *r.tx).await?.ok_or("Сообщение не найдено")?;
         let item: Value = serde_json::from_str(&raw)?;
         if item["status"] != "failed" {
@@ -186,6 +191,14 @@ impl Accounts {
             .await?;
         let link = item["link"].as_i64().ok_or(OFF)?;
         let channel = item["channel"].as_str().ok_or(OFF)?;
+        if channel == "email" {
+            let details = can(r.user().ok_or("Нет прав")?, SEE_CONTACT_DETAILS);
+            let (_, hook, own) = r.mailbox(actor, Some(link)).await?;
+            query("UPDATE deal_communications SET status='pending',error_text=NULL WHERE id=$1 AND meta_json->'from'->>'address'=$2 RETURNING id").bind(id).bind(own).fetch_optional(&mut *r.tx).await?.ok_or(OFF)?;
+            let result = r.queue_letter(id, hook, &manager, &ids, details).await?;
+            r.tx.commit().await?;
+            return Ok(result);
+        }
         let (_, hook) = r.sender_link(Some(link), channel, actor, false).await?;
         r.reserve_message(link).await?;
         let raw:String=query_scalar("UPDATE deal_communications AS c SET status='pending',error_text=NULL WHERE id=$1

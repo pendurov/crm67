@@ -33,6 +33,16 @@ test_runtime() {
     POSTGRES_USER="$PGUSER" CRM67_PG_PASSWORD=1234567890abcdef1234567890abcdef sh ../deploy/crm67-init.sh
     [[ $(sql "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname='crm67'") == f ]]
     python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server" "postgres://crm67@localhost/crm67?host=$tmp"
+    # Friday evening to Monday morning, two full weeks plus one hour, overnight.
+    local seconds
+    seconds=$(psql -XAtq -d http_test -v ON_ERROR_STOP=1 <<'SQL'
+WITH wk AS (SELECT '{"work_days":[1,2,3,4,5],"work_start":"10:00","work_end":"19:00"}'::jsonb s)
+SELECT crm67_business_seconds('2025-01-03 18:00+03','2025-01-06 11:00+03',s),
+       crm67_business_seconds('2025-01-06 10:00+03','2025-01-20 11:00+03',s),
+       crm67_business_seconds('2025-01-06 19:00+03','2025-01-07 09:00+03',s) FROM wk;
+SQL
+    )
+    [[ "$seconds" == '7200|327600|0' ]]
 }
 if [[ ${1:-} == --runtime-only ]]; then
     test_runtime
@@ -41,7 +51,7 @@ fi
 cargo build --locked -q -p crm67-pg --features import
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 8 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 9 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql

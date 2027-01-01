@@ -10,7 +10,7 @@ pub(super) fn clock(s: &str) -> bool {
     ) && s < "24:00"
 }
 impl Request {
-    pub(super) async fn report_options(&mut self) -> Result<Value> {
+    pub(in crate::identity::sales) async fn report_options(&mut self) -> Result<Value> {
         let raw: Option<String> =
             query_scalar("SELECT value FROM app_settings WHERE key='report_settings'")
                 .fetch_optional(&mut *self.tx)

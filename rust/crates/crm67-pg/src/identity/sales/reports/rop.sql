@@ -34,8 +34,8 @@
 ), empty_reaction AS (
  SELECT '{"leads":0,"touched":0,"not_touched":0,"median_min":null,"within_15m":null,"within_1h":null,"within_1d":null,"buckets":[]}'::jsonb blank
 ), stats AS (
- SELECT c.*,round(leads::numeric/nullif(wd,0),1) leads_per_day,round(leads*5.0/nullif(wd,0),1) leads_per_week,
- round(leads*21.0/nullif(wd,0),1) leads_per_month,round(won*100.0/nullif(leads,0),1) won_pct,
+ SELECT c.*,round(leads::numeric/greatest(wd,1),1) leads_per_day,round(leads*5.0/greatest(wd,1),1) leads_per_week,
+ round(leads*21.0/greatest(wd,1),1) leads_per_month,round(won*100.0/nullif(leads,0),1) won_pct,
  round(lost*100.0/nullif(leads,0),1) lost_pct,round((won+lost)*100.0/nullif(leads,0),1) closed_pct,
  round(abandoned*100.0/nullif(open,0),1) abandoned_pct,round(replied*100.0/nullif(leads,0),1) replied_pct,
  round(followup_deals*100.0/nullif(worked,0),1) followup_pct,false late_stages,
@@ -88,6 +88,11 @@
  UNION ALL SELECT to_jsonb(l),lost_at,id FROM lost l CROSS JOIN bounds WHERE l.closed AND l.reason=f->>'reason' AND f->>'list'='reason'
 )
 SELECT jsonb_build_object(
+ 'deals',CASE WHEN (f->>'details')::boolean THEN ARRAY(SELECT jsonb_build_object('id',d.id,'name',d.name,'price',d.price,'pipeline_id',d.pipeline_id,'status_id',d.stage_id,
+ 'responsible_user_id',d.owner_id,'created_at',floor(extract(epoch FROM d.created_at)),'created_in_working_hours',d.working,
+ 'first_touch_at',floor(extract(epoch FROM d.first_touch)),'won',d.kind='won','lost',d.kind='lost','loss_reason',nullif(d.loss_reason,''),
+ 'closed_at',CASE WHEN d.kind<>'active' THEN floor(extract(epoch FROM d.entered)) END,'followups',d.pings,
+ 'replied',d.replied_at IS NOT NULL,'idle_days',d.idle_days,'overdue_tasks',d.overdue_count) FROM facts d WHERE d.fresh ORDER BY d.id) END,
  'period',jsonb_build_object('working_days',wd),'scope',CASE WHEN (f->>'new')::bool THEN 'new' ELSE 'all' END,
  'pipeline_names',coalesce((SELECT jsonb_object_agg(id,name) FROM pipelines_data),'{}'),
  'outbound',coalesce((SELECT bool_and(outbound) FROM pipelines_data),false),

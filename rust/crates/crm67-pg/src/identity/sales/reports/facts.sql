@@ -38,7 +38,7 @@ WITH params AS (
  SELECT t.deal_id,t.task_type,crm67_due(t.due_at) due,crm67_due(t.completed_at) finished,t.completed_at IS NULL pending
  FROM tasks t JOIN selected d ON d.id=t.deal_id WHERE t.deleted_at IS NULL
 ), task_counts AS (
- SELECT deal_id,bool_or(pending) has_task,count(*) FILTER(WHERE pending AND due<now()) overdue_count,
+ SELECT deal_id,min(finished) first_completed,bool_or(pending) has_task,count(*) FILTER(WHERE pending AND due<now()) overdue_count,
  min(due) FILTER(WHERE pending AND due<now()) overdue_due,
  (array_agg(task_type ORDER BY due) FILTER(WHERE pending AND due<now()))[1] overdue_type,
  count(*) FILTER(WHERE finished>=lo AND finished<hi) done,
@@ -46,7 +46,7 @@ WITH params AS (
  count(*) FILTER(WHERE finished>=lo AND finished<hi AND finished<=due) timely
  FROM task_dates CROSS JOIN bounds GROUP BY deal_id
 ), base AS (
- SELECT d.*,h.entered,h.proposal_at,h.meeting_at,least(h.touched,m.first_out) first_touch,least(h.replied_at,m.first_in) replied_at,
+ SELECT d.*,h.entered,h.proposal_at,h.meeting_at,least(h.touched,m.first_out,t.first_completed,(SELECT min(n.created_at) FROM notes n WHERE n.deal_id=d.id)) first_touch,least(h.replied_at,m.first_in) replied_at,
  coalesce(m.sent,0) sent,coalesce(h.pings,0) pings,coalesce(h.moves,0) moves,coalesce(t.done,0) done,
  coalesce(t.due_closed,0) due_closed,coalesce(t.timely,0) timely,coalesce(t.has_task,false) has_task,
  coalesce(t.overdue_count,0) overdue_count,t.overdue_due,t.overdue_type,

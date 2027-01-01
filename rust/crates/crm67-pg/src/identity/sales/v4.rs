@@ -5,6 +5,7 @@ use super::*;
 mod aggregate;
 mod fields;
 mod records;
+mod report;
 const BAD: &str = "Проверьте параметры API v4";
 const MISSING: &str = "Запись не найдена";
 type Reply = (u16, Value);
@@ -177,6 +178,13 @@ impl Request {
                         .map(|name| json!({"id":null,"name":name,"color":null}))
                         .collect(),
                 ));
+            }
+            [
+                "today" | "opencrm",
+                tab @ ("stage_times" | "reaction" | "report"),
+            ] => return self.integration_report(tab, q).await,
+            ["today" | "opencrm", "report", "compare"] => {
+                return self.integration_report("compare", q).await;
             }
             _ => return self.records(path, q).await,
         };

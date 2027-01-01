@@ -258,7 +258,7 @@ impl Request {
  ARRAY(SELECT jsonb_build_object('id',c.id,'is_main',c.id IS NOT DISTINCT FROM x.contact_id) FROM deal_contacts l JOIN contacts c ON c.id=l.contact_id WHERE l.deal_id=x.id AND c.deleted_at IS NULL ORDER BY l.created_at,c.id) links"),
  "contacts"=>extra.push_str(",ARRAY(SELECT jsonb_build_object('id',d.id) FROM deal_contacts l JOIN deals d ON d.id=l.deal_id WHERE l.contact_id=x.id AND d.deleted_at IS NULL ORDER BY d.id) links"),
  "companies"=>extra.push_str(",ARRAY(SELECT jsonb_build_object('id',d.id) FROM deals d WHERE d.company_id=x.id AND d.deleted_at IS NULL ORDER BY d.id) links"),
- "tasks"=>extra.push_str(",floor(extract(epoch FROM crm67_due(x.due_at)))::bigint due,floor(extract(epoch FROM crm67_due(x.completed_at)))::bigint completed,ARRAY(SELECT jsonb_build_object('id',c.id,'text',c.text,'is_completed',c.done_at IS NOT NULL) FROM task_checklist_items c WHERE c.task_id=x.id ORDER BY c.sort_order,c.id) checks"),
+ "tasks"=>extra.push_str(",floor(extract(epoch FROM crm67_due(x.due_at)))::bigint due,floor(extract(epoch FROM crm67_due(x.completed_at)))::bigint completed,ARRAY(SELECT jsonb_build_object('id',c.id,'text',c.text,'is_done',c.done_at IS NOT NULL,'done_at',floor(extract(epoch FROM crm67_due(c.done_at))),'done_by',c.done_by) FROM task_checklist_items c WHERE c.task_id=x.id AND x.deleted_at IS NULL ORDER BY c.sort_order,c.id) checks"),
  "unsorted"=>extra.push_str(",floor(extract(epoch FROM crm67_due(x.resolved_at)))::bigint resolved"),
  _=>{}
  }

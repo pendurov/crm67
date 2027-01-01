@@ -460,6 +460,10 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"v4/leads/{deal}/notes",**sync_headers)["_embedded"]["notes"]
         assert call("v4/tasks?with=checklist",**sync_headers)["_embedded"]["tasks"]
         assert call("v4/leads/unsorted?filter[state]=all",**sync_headers)["_total_items"]>=1
+        assert call("v4/today/report?pipeline_id=1&with=deals&"+period,**sync_headers)["total"]["revenue"]==450
+        assert call("v4/today/report/compare?pipeline_id=1&"+period,**sync_headers)["metrics"]
+        assert call("v4/today/reaction?pipeline_id=1&"+period,**sync_headers)["total"]["leads"]==3
+        assert call("v4/today/stage_times?pipeline_id=1&"+period,**sync_headers)["_embedded"]["stages"]
         report4=call(f"v4/today/aggregate?entity=leads&group_by[]=pipeline_id&group_by[]=created_month&filter[id][]={deal}",**sync_headers)
         assert report4["_total"]["count"]==1 and report4["_total"]["price_sum"]==450
         assert report4["_embedded"]["groups"][0]["keys"]["pipeline_id"]==1

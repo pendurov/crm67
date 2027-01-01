@@ -2,7 +2,11 @@
 use super::*;
 use std::collections::HashMap;
 impl Request {
-    pub(super) async fn check_period(&mut self, from: &str, to: &str) -> Result<()> {
+    pub(in crate::identity::sales) async fn check_period(
+        &mut self,
+        from: &str,
+        to: &str,
+    ) -> Result<()> {
         if from.len()!=10 || to.len()!=10 || from>to || !query_scalar::<_,bool>("SELECT coalesce(crm67_due($2)-crm67_due($1) BETWEEN interval '0' AND interval '3660 days',false)").bind(from).bind(to).fetch_one(&mut *self.tx).await?{return Err("Проверьте период".into())}
         Ok(())
     }

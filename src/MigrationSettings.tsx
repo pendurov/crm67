@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { ReactNode, Dispatch, SetStateAction } from 'react';
 import type { StaffMember, Role } from './types/api.ts';
 import type { Api } from './api.ts';
@@ -764,9 +765,6 @@ function PlanStep({ ctl }: { ctl: Editing }) {
           </ul>
         </div>
       )}
-      {p.counts.files > 0 && (
-        <p>{t('Места на диске нужно {0}, свободно {1}.', { 0: sizeText(p.diskNeeded), 1: sizeText(p.diskFree) })}</p>
-      )}
       {goneFiles > 0 && (
         <p className="migration-hint">
           {t('Не скачались файлы: {0}. Список с причинами будет в отчёте после переноса.', { 0: num(goneFiles) })}
@@ -778,12 +776,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
         </p>
       )}
       {short && (
-        <Problem
-          text={t('Не хватает места на диске: нужно {0}, свободно {1}.', {
-            0: sizeText(p.diskNeeded),
-            1: sizeText(p.diskFree),
-          })}
-        />
+        <Problem text={t('Недостаточно места для переноса. Выберите меньше воронок или исключите вложения.')} />
       )}
       <Problem text={errors.start} />
       <div className="migration-actions">

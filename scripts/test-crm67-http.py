@@ -443,8 +443,8 @@ with tempfile.TemporaryDirectory() as work:
         call("report-rows?"+more,status=403)
         call("reports/compare?pipeline_ids=1&"+period,status=403)
         call("integrations/webhooks",status=403)
-        call("maintenance",status=403)
-        call("maintenance/run",{},status=403)
+        call("maintenance",status=404)
+        call("maintenance/run",{},status=404)
         call("migration",status=403)
         call("trash/expiring",status=403)
         call("settings/message-templates",status=403)
@@ -718,17 +718,15 @@ with tempfile.TemporaryDirectory() as work:
             assert not call(path)
         assert call("migration") is None
         call("migration/report",status=404)
-        assert call("maintenance")["now"]["db_bytes"]>0
+        for path in ["maintenance","updates","updates/badge","backup"]:
+            call(path,status=404)
+        for path in ["maintenance/run","maintenance/compress/run","updates/install","updates/check","updates/seen"]:
+            call(path,{},status=404)
+        assert call("settings")["public_url"]=="https://crm.example.test"
+        call("settings",dict(public_url="https://other.invalid"),"PATCH",400)
+        assert not any(n["id"]=="disk" for n in call("notifications"))
         subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
             "INSERT INTO migration_jobs(owner_id,status,token,report_json) VALUES (1,'done','source-secret',jsonb_build_object('totals',42)); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
-        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
-            """INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ('expired',1,1);
-               INSERT INTO undo_actions(token,user_id,label,changes_json,created_at) VALUES ('expired',1,'Test','{}','2001-01-01');
-               INSERT INTO import_plans(user_id,kind,settings_json,created_at,expires_at) VALUES (1,'new_deals','{}',0,1)"""],check=True)
-        cleanup=call("maintenance/run",{})
-        assert min(cleanup[k] for k in ("sessions","undo","plans"))>=1
-        assert call("maintenance")["cleanup"]==cleanup
-        assert call("maintenance/run",{})["total"]==0
         assert any(t["name"]=="Expired" for t in call("trash/expiring"))
         assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
         job=call("migration")
@@ -1256,6 +1254,18 @@ if len(sys.argv) > 2:
                 assert services[0]["state"]["active"]==(password==owner["password"]) and services[1]["state"] is None
                 if password==owner["password"]:
                     call("integrations/hosted/project",dict(active=False))
+                    subprocess.run(["psql","-X","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",
+                        """INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ('expired',1,1);
+                           INSERT INTO undo_actions(token,user_id,label,changes_json,created_at) VALUES ('expired',1,'Test','{}','2001-01-01');
+                           INSERT INTO import_plans(user_id,kind,settings_json,created_at,expires_at) VALUES (1,'new_deals','{}',0,1)"""],check=True)
+                else:
+                    for _ in range(50):
+                        remaining=subprocess.check_output(["psql","-XAtq","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",
+                            "SELECT (SELECT count(*) FROM sessions WHERE token_hash='expired')+(SELECT count(*) FROM undo_actions WHERE token='expired')+(SELECT count(*) FROM import_plans WHERE expires_at=1)"])
+                        if remaining.strip()==b"0":
+                            break
+                        time.sleep(.1)
+                    assert remaining.strip()==b"0"
                 call("logout", {})
             finally:
                 server.terminate()

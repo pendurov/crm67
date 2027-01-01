@@ -35,6 +35,18 @@ pub fn router(db: Accounts) -> Router {
         files: Arc::new(crate::files::Files::from_env()),
         slots: tokio::sync::Semaphore::new(64),
     });
+    let worker = Arc::downgrade(&app);
+    tokio::spawn(async move {
+        loop {
+            {
+                let Some(app) = worker.upgrade() else { break };
+                if app.db.cleanup_expired().await.is_err() {
+                    eprintln!("CRM 67: не удалось очистить просроченные данные");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
     tokio::spawn(live::listen(Arc::downgrade(&app)));
     if std::env::var("CRM67_IDLE_RULES").as_deref() == Ok("1") {
         let worker = Arc::downgrade(&app);
@@ -80,20 +92,6 @@ fn reply(status: u16, v: Value) -> Response {
 fn error(status: u16, s: &str) -> Response {
     reply(status, json!({"error":s}))
 }
-fn upload_disk() -> (u64, u64) {
-    #[cfg(unix)]
-    if let Some(path) = crm_core::maintenance::upload_dir()
-        && let Ok(stat) = rustix::fs::statfs(path)
-    {
-        let block = stat.f_bsize as u64;
-        return (
-            stat.f_blocks.saturating_mul(block),
-            stat.f_bavail.saturating_mul(block),
-        );
-    }
-    (0, 0)
-}
-
 fn page(items: Vec<Value>, total: i64, offset: Option<i64>) -> Result<Response> {
     let next = offset
         .unwrap_or(0)
@@ -388,6 +386,12 @@ async fn dispatch(
     b: &Value,
 ) -> Result<Response> {
     let resource = path.strip_prefix("/api/").unwrap_or("");
+    if matches!(
+        resource.split('/').next(),
+        Some("maintenance" | "updates" | "backup" | "restore")
+    ) {
+        return Ok(error(404, "Запись не найдена"));
+    }
     let read = Declaration::signed_in().with_handler(());
     let field = |k: &str| b[k].as_str().unwrap_or_default();
     if matches!(*m, Method::GET | Method::HEAD) && resource == "status" {
@@ -858,34 +862,9 @@ async fn dispatch(
             }
             return Ok(ok(req.migration_view(rest).await?));
         }
-        (&Method::POST, ["maintenance", "run"]) => {
-            drop(req);
-            return Ok(ok(db.run_maintenance(h).await?));
-        }
-        (&Method::GET, ["maintenance"]) => {
-            let mut stats = req.maintenance_stats().await?;
-            let (total, free) = upload_disk();
-            stats["now"]["disk_total"] = json!(total);
-            stats["now"]["disk_free"] = json!(free);
-            return Ok(ok(stats));
-        }
         (&Method::GET, ["trash", "expiring"]) => return Ok(ok(req.old_trash().await?)),
         (&Method::GET, ["notifications"]) => {
-            let mut notices = req.preferences(resource).await?;
-            if req.maintenance_access() {
-                let (total, free) = upload_disk();
-                if total > 0 && free <= total / 10 {
-                    let level = if free == 0 {
-                        100
-                    } else if free <= total / 20 {
-                        95
-                    } else {
-                        90
-                    };
-                    notices.as_array_mut().ok_or("Уведомления")?.push(json!({"id":"disk","title":"На диске вложений мало места","text":"Проверьте свободное место на томе файлов CRM.","count":1,"level":level}));
-                }
-            }
-            return Ok(ok(notices));
+            return Ok(ok(req.preferences(resource).await?));
         }
         (&Method::POST, ["migration", "seen"]) => {
             drop(req);
@@ -1254,8 +1233,6 @@ async fn dispatch(
             | "deal-field-order" | "deal-fields-shown" | "colors/used" | "tag-colors" => {
                 return Ok(ok(req.preferences(resource).await?));
             }
-            // The SQLite updater cannot install releases in PostgreSQL mode.
-            "updates/badge" => return Ok(ok(json!({"available":false,"due":false}))),
             "me" => return Ok(ok(req.profile().await?)),
             "deals/board" => {
                 return Ok(ok(req

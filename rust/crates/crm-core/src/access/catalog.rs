@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::Scope;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -76,7 +77,7 @@ catalog! {
     SETTINGS_USERS, "settings.users", false, "Настройки CRM", "Управлять сотрудниками и отделами", "Сотрудники и отделы";
     SETTINGS_ROLES, "settings.roles", false, "Настройки CRM", "Управлять ролями", "Роли";
     SETTINGS_INTEGRATIONS, "settings.integrations", false, "Настройки CRM", "Настраивать общие ключи и вебхуки", "Интеграции";
-    SETTINGS_MAINTENANCE, "settings.maintenance", false, "Настройки CRM", "Обслуживание и общие настройки CRM", "Обслуживание";
+    SETTINGS_MAINTENANCE, "settings.maintenance", false, "Настройки CRM", "Общие настройки CRM и уведомления", "Общие настройки";
     API_MCP, "api.mcp", false, "API и MCP", "Подключать своего агента по MCP", "Свой агент по MCP";
     API_PERSONAL, "api.personal", false, "API и MCP", "Личный ключ API", "Личный ключ API";
 }

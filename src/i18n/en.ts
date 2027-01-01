@@ -1,6 +1,25 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: английский интерфейс. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const en: Record<string, string> = {
+  'В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.':
+    'Only emails linked to deals will appear in CRM. Staff with access to the deal conversation can read them.',
+  'Воронка для обращений': 'Pipeline for inquiries',
+  'Все, кто может писать клиентам': 'Everyone who can message customers',
+  'Выберите, откуда принимать обращения и письма клиентов.': 'Choose where to receive customer inquiries and emails.',
+  'Для разработчиков': 'For developers',
+  'Другие сервисы': 'Other services',
+  'Кто может отправлять письма': 'Who can send email',
+  'Настроить каналы': 'Configure channels',
+  'Не подключено': 'Not connected',
+  Подключено: 'Connected',
+  'Подключите каналы в Helpteo': 'Connect channels in Helpteo',
+  'Почта 67': 'Mail 67',
+  'Почта 67 · выберите ящик': 'Mail 67 · select a mailbox',
+  'Создавать заявки из писем новых клиентов': 'Create requests from emails by new customers',
+  'Телефония и другие сервисы': 'Telephony and other services',
+  'Недостаточно места для переноса. Выберите меньше воронок или исключите вложения.':
+    'Not enough space to transfer the data. Select fewer pipelines or exclude attachments.',
+  'Общие настройки CRM и уведомления': 'General CRM settings and notifications',
   'CRM 67 — изменённая версия today CRM.': 'CRM 67 is a modified version of today CRM.',
   'Создать заявку': 'Create request',
   'Написать сообщение…': 'Write a message…',

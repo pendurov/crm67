@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startServer } from './access-helpers.mjs';
@@ -66,7 +67,7 @@ test('каталог: у каждого права название и коро�
     ['settings.pipelines', 'settings.users', 'settings.roles', 'settings.integrations', 'settings.maintenance'].map(
       c => short[c],
     ),
-    ['Воронки, этапы и поля', 'Сотрудники и отделы', 'Роли', 'Интеграции', 'Обслуживание'],
+    ['Воронки, этапы и поля', 'Сотрудники и отделы', 'Роли', 'Интеграции', 'Общие настройки'],
   );
   assert.deepEqual(
     ['section.base', 'section.inbox', 'section.files', 'api.mcp', 'api.personal'].map(c => short[c]),

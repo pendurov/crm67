@@ -314,7 +314,7 @@ impl Request {
                 Ok(json!({"state":state.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}))
             }
             "settings" => {
-                let raw:String=query_scalar("SELECT coalesce(jsonb_object_agg(key,value),'{}')::text FROM app_settings WHERE key IN ('name','lang','currency','public_url')").fetch_one(&mut *self.tx).await?;
+                let raw:String=query_scalar("SELECT coalesce(jsonb_object_agg(key,value),'{}')::text FROM app_settings WHERE key IN ('name','lang','currency')").fetch_one(&mut *self.tx).await?;
                 let data: Value = serde_json::from_str(&raw)?;
                 let (lang, currency) = match data["lang"].as_str() {
                     Some("en") => ("en", "USD"),
@@ -324,7 +324,7 @@ impl Request {
                 Ok(
                     json!({"lang":lang,"currency":data["currency"].as_str().filter(|s|matches!(*s,"RUB"|"EUR"|"RSD"|"USD")).unwrap_or(currency),
                     "name":data["name"].as_str().filter(|s|!s.is_empty()).unwrap_or("CRM 67"),
-                    "public_url":data["public_url"].as_str().unwrap_or_default(),"guests":std::env::var("TODAY_CRM_GUESTS").as_deref()==Ok("1")}),
+                    "public_url":std::env::var("CRM67_PUBLIC_URL").unwrap_or_default().trim_end_matches('/'),"guests":std::env::var("TODAY_CRM_GUESTS").as_deref()==Ok("1")}),
                 )
             }
             "deal-field-order" | "deal-fields-shown" => {

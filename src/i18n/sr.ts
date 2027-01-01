@@ -1,6 +1,25 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: сербский интерфейс, латиница с č ć ž š đ. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const sr: Record<string, string> = {
+  'В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.':
+    'U CRM stižu samo poruke povezane sa poslovima. Vide ih zaposleni sa pristupom prepisci o poslu.',
+  'Воронка для обращений': 'Prodajni levak za upite',
+  'Все, кто может писать клиентам': 'Svi koji mogu da pišu klijentima',
+  'Выберите, откуда принимать обращения и письма клиентов.': 'Izaberite odakle primate upite i e-poruke klijenata.',
+  'Для разработчиков': 'Za programere',
+  'Другие сервисы': 'Ostale usluge',
+  'Кто может отправлять письма': 'Ko može da šalje e-poštu',
+  'Настроить каналы': 'Podesite kanale',
+  'Не подключено': 'Nije povezano',
+  Подключено: 'Povezano',
+  'Подключите каналы в Helpteo': 'Povežite kanale u Helpteo',
+  'Почта 67': 'Pošta 67',
+  'Почта 67 · выберите ящик': 'Pošta 67 · izaberite sanduče',
+  'Создавать заявки из писем новых клиентов': 'Kreirajte upite iz e-poruka novih klijenata',
+  'Телефония и другие сервисы': 'Telefonija i druge usluge',
+  'Недостаточно места для переноса. Выберите меньше воронок или исключите вложения.':
+    'Nema dovoljno prostora za prenos. Izaberite manje prodajnih levaka ili izostavite priloge.',
+  'Общие настройки CRM и уведомления': 'Opšta podešavanja CRM-a i obaveštenja',
   'CRM 67 — изменённая версия today CRM.': 'CRM 67 je izmenjena verzija today CRM.',
   'Создать заявку': 'Napravi zahtev',
   'Написать сообщение…': 'Napišite poruku…',

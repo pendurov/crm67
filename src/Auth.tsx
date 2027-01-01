@@ -82,7 +82,7 @@ export default function Auth({ setup, onAuth }: { setup: boolean; onAuth: (user:
             {setup ? t('СОЗДАТЬ АККАУНТ') : t('ВОЙТИ')}
           </button>
         </form>
-        <small>{t('Данные хранятся на вашем сервере')}</small>
+        <small>CRM 67 · 67hosting</small>
       </div>
     </div>
   );

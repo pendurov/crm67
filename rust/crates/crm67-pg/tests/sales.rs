@@ -242,6 +242,7 @@ async fn sales_parity() -> Result<()> {
     );
     writes(&accounts, &pool).await?;
     tasks(&accounts, &pool).await?;
+    rules(&accounts, &pool).await?;
     Ok(())
 }
 
@@ -476,5 +477,64 @@ async fn tasks(a: &Accounts, pool: &PgPool) -> Result<()> {
     a.save_task(&owner, Some(id), &json!({"deleted":true}))
         .await?;
     assert!(a.save_task(&owner, Some(id), &task).await.is_err());
+    Ok(())
+}
+
+async fn rules(a: &Accounts, pool: &PgPool) -> Result<()> {
+    use serde_json::json;
+    query(
+        r#"INSERT INTO stage_triggers(stage_id,event,idle_days,action,config_json,position) VALUES
+        (1,'enter',0,'stage','{"stage_id":2}',1),
+        (2,'enter',0,'owner','{"user_id":2}',1),
+        (2,'enter',0,'task','{"title":"Call {сделка}","due_days":1,"important":true}',2),
+        (1,'enter',0,'tag','{"tags":"VIP,vip"}',2),
+        (3,'idle',2,'task','{"title":"Follow up"}',1)"#,
+    )
+    .execute(pool)
+    .await?;
+    let h = cookie(1);
+    let id = a
+        .save_sales(&h, Kind::Deal, None, &json!({"stage_id":1,"name":"Lead"}))
+        .await?;
+    assert!(
+        query_scalar::<_, bool>(
+            "SELECT stage_id=2 AND owner_id=2 AND tags='VIP' FROM deals WHERE id=$1"
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await?
+    );
+    assert!(
+        query_scalar::<_, bool>(
+            "SELECT important=1 AND title='Call Lead' AND owner_id=2 FROM tasks WHERE deal_id=$1"
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await?
+    );
+    assert_eq!(
+        query_scalar::<_, i64>("SELECT count(*) FROM stage_trigger_runs WHERE deal_id=$1")
+            .bind(id)
+            .fetch_one(pool)
+            .await?,
+        4
+    );
+    let idle = a
+        .save_sales(&h, Kind::Deal, None, &json!({"stage_id":3,"name":"Idle"}))
+        .await?;
+    query("UPDATE deals SET created_at=now()-interval '4 days',updated_at=now()-interval '4 days' WHERE id=$1").bind(idle).execute(pool).await?;
+    query("UPDATE deal_stage_history SET created_at=now()-interval '4 days' WHERE deal_id=$1")
+        .bind(idle)
+        .execute(pool)
+        .await?;
+    assert_eq!(a.idle_rules().await?, 1);
+    assert_eq!(a.idle_rules().await?, 0);
+    assert_eq!(
+        query_scalar::<_, String>("SELECT title FROM tasks WHERE deal_id=$1")
+            .bind(idle)
+            .fetch_one(pool)
+            .await?,
+        "Follow up"
+    );
     Ok(())
 }

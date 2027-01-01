@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use chrono::{DateTime, Datelike, Duration, NaiveTime, Utc};
 use regex::Regex;
@@ -27,6 +28,14 @@ fn due(c: &Value, now: DateTime<Utc>) -> Result<String> {
     Ok((day.and_time(time) - msk)
         .format("%Y-%m-%dT%H:%M:00.000Z")
         .to_string())
+}
+
+pub fn trigger_task(
+    c: &Value,
+    row: &Value,
+    now: std::time::SystemTime,
+) -> Result<(String, String)> {
+    Ok((fill(row, text(&c["title"])), due(c, now.into())?))
 }
 
 fn fill(row: &Value, title: &str) -> String {

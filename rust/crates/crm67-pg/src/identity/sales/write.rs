@@ -243,6 +243,10 @@ impl Request {
             "Карточка создана"
         };
         if kind == Kind::Deal {
+            if old["stage_id"] != row["stage_id"] {
+                let stage = positive(&row["stage_id"])?;
+                super::rules::enter(&mut self.tx, saved, stage, Some(actor)).await?;
+            }
             if let Some(ids) = contacts {
                 self.replace_contacts(saved, ids).await?;
             }

@@ -56,6 +56,7 @@ pub fn space(c: char) -> bool {
 /// Shared validation and duplicate matching for both storage backends.
 pub mod sales_values {
     pub use crate::records::{
+        enter::trigger_task,
         fields::validate,
         schedule::{Schedule, now_iso},
         values::{mail, person, phone},

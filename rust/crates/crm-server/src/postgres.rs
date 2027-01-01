@@ -22,11 +22,24 @@ struct App {
 }
 
 pub fn router(db: Accounts) -> Router {
-    Router::new().fallback(answer).with_state(Arc::new(App {
+    let app = Arc::new(App {
         db,
         files: Arc::new(crate::files::Files::from_env()),
         slots: tokio::sync::Semaphore::new(64),
-    }))
+    });
+    if std::env::var("CRM67_IDLE_RULES").as_deref() == Ok("1") {
+        let worker = Arc::downgrade(&app);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let Some(app) = worker.upgrade() else { break };
+                if app.db.idle_rules().await.is_err() {
+                    eprintln!("CRM 67: не удалось выполнить правила простоя")
+                }
+            }
+        });
+    }
+    Router::new().fallback(answer).with_state(app)
 }
 fn reply(status: u16, v: Value) -> Response {
     (

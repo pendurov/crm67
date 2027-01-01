@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Запись карточек под общей транзакцией Writer. Индекс поиска догоняет метки позже.
 use crate::{
     access::{
@@ -21,7 +22,7 @@ mod checklist;
 pub mod copy;
 pub(crate) mod csv;
 mod deal;
-mod enter;
+pub(crate) mod enter;
 pub(crate) mod idle;
 pub(crate) mod schedule;
 mod tasks;

@@ -37,6 +37,7 @@ struct Selection<'a> {
     count: bool,
     params: Option<&'a filters::Params>,
     board: bool,
+    export: bool,
 }
 
 impl Request {
@@ -130,6 +131,7 @@ impl Request {
             count,
             params,
             board,
+            export,
         } = selection;
         let people = self.people().await?;
         let user = self.user().ok_or("Нужен вход в систему")?;
@@ -194,7 +196,17 @@ impl Request {
             }
             format!("({})", parts.join(" OR "))
         };
-        let fields = if deleted {
+        let fields = if export {
+            match kind {
+                Kind::Deal => {
+                    "(to_jsonb(e)||jsonb_build_object('stage_name',st.name,'owner_name',u.name,'company_name',co.name,'contact_name',c.name))::text"
+                }
+                Kind::Contact if can(user, SECTION_BASE) => {
+                    "(to_jsonb(e)||jsonb_build_object('owner_name',u.name,'company_name',(SELECT name FROM companies WHERE id=e.company_id AND deleted_at IS NULL)))::text"
+                }
+                _ => "(to_jsonb(e)||jsonb_build_object('owner_name',u.name))::text",
+            }
+        } else if deleted {
             "jsonb_build_object('id',e.id,'name',e.name,'deleted_at',e.deleted_at)::text"
         } else if count && kind == Kind::Deal {
             "(to_jsonb(e)||jsonb_build_object('pipeline_id',st.pipeline_id,'stage_name',st.name,'stage_kind',st.kind,'stage_color',st.color,'pipeline_name',p.name,'owner_name',u.name))::text"
@@ -216,7 +228,10 @@ impl Request {
         let mut extra = "";
         let mut doc = String::new();
         let mut sorted = None;
-        if count && kind == Kind::Deal {
+        if export && kind != Kind::Deal {
+            extra = "LEFT JOIN users u ON u.id=e.owner_id";
+        }
+        if (count || export) && kind == Kind::Deal {
             extra = "JOIN stages st ON st.id=e.stage_id JOIN pipelines p ON p.id=st.pipeline_id LEFT JOIN users u ON u.id=e.owner_id LEFT JOIN contacts c ON c.id=e.contact_id AND c.deleted_at IS NULL LEFT JOIN companies co ON co.id=e.company_id AND co.deleted_at IS NULL";
             if let Some(q) = params {
                 let (cond, data) = filters::compile(q, user)?;
@@ -290,6 +305,8 @@ impl Request {
                     }
                     for key in [
                         "name",
+                        "company_name",
+                        "contact_name",
                         "first_name",
                         "last_name",
                         "notes",
@@ -305,6 +322,9 @@ impl Request {
                             row[key] = json!(crm_core::sql::mask(s));
                         }
                     }
+                }
+                if export && !notes {
+                    row["description"] = json!("");
                 }
                 if !notes && row.get("notes").is_some() {
                     row["notes"] = json!("")
@@ -563,3 +583,33 @@ mod forms;
 
 mod v1;
 mod v4;
+
+impl Accounts {
+    pub async fn export_page(&self, h: &HeaderMap, kind: Kind, after: i64) -> Result<Vec<Value>> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let right = if kind == Kind::Deal {
+            DEALS_EXPORT
+        } else {
+            CONTACTS_EXPORT
+        };
+        let route = Declaration::need(&[right]).with_handler(());
+        let mut r = self
+            .request(h, &Method::GET, "/api/export", "local", &route)
+            .await?;
+        r.user().ok_or("Нет прав")?;
+        let (rows, _) = r
+            .select_sales(
+                kind,
+                Selection {
+                    after,
+                    limit: 200,
+                    export: true,
+                    ..Default::default()
+                },
+            )
+            .await?;
+        Ok(rows)
+    }
+}

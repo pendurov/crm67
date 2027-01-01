@@ -15,6 +15,7 @@ use crm67_pg::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+mod export;
 mod files;
 mod webhooks;
 struct App {
@@ -225,6 +226,11 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
                 .await
                 .map(|(code, v)| reply(code, v)),
         );
+    }
+    if method == Method::GET
+        && let Some(file) = path.strip_prefix("/api/export/")
+    {
+        return respond(export::csv(app.clone(), h, file).await);
     }
     let result = dispatch(&app.db, &method, path, &h, &params, &data).await;
     if h.contains_key(header::AUTHORIZATION)
@@ -1003,7 +1009,7 @@ async fn dispatch(
             }
             "tasks/facets" => return Ok(ok(req.task_facets().await?)),
             "me/custom-skin" | "me/report-prefs" | "deals/next-number" | "settings"
-            | "deal-field-order" | "deal-fields-shown" | "tag-colors" => {
+            | "deal-field-order" | "deal-fields-shown" | "colors/used" | "tag-colors" => {
                 return Ok(ok(req.preferences(resource).await?));
             }
             // The SQLite updater cannot install releases in PostgreSQL mode.

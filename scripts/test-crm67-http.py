@@ -1,5 +1,7 @@
 """Run only against the disposable cluster created by test-crm67-pg.sh."""
 import base64
+import csv
+import io
 import hashlib
 import hmac
 import http.server
@@ -34,6 +36,9 @@ def call(path, body=None, method=None, status=200, **headers):
     if res.getheader("Set-Cookie"):
         cookie = res.getheader("Set-Cookie").split(";")[0]
     conn.close()
+    if status==200 and path.startswith("export/"):
+        assert res.getheader("Content-Type").startswith("text/csv")
+        return list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
     return json.loads(content) if status!=204 else None
 
 
@@ -396,6 +401,8 @@ with tempfile.TemporaryDirectory() as work:
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
+        call("export/deals.csv",status=403)
+        call("export/contacts.csv",status=403)
         call("pipelines/1/copy-preview",status=403)
         call("pipelines/1/copy",dict(name="Forbidden"),status=403)
         call("pipelines", dict(name="Blocked"), status=403)
@@ -639,6 +646,14 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"pipelines/{clone}/card-layout")==dict(layout,pipeline_id=clone)
         assert call(f"stages?pipeline_id={clone}")[0]["name"]==preview["stage"]
         assert call(f"pipelines/{clone}/copy-preview")["count"]==preview["count"]
+        assert call("colors/used")
+        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            """INSERT INTO companies(name) SELECT '=CSV '||i FROM generate_series(1,205) i"""],check=True)
+        exported=call("export/companies.csv")
+        assert len({row["id"] for row in exported})==len(exported)
+        assert sum(row["name"].startswith("'=CSV ") for row in exported)==205
+        assert any(row["id"]==str(contact) for row in call("export/contacts.csv"))
+        assert any(row["id"]==str(moving) and row["stage_name"] for row in call("export/deals.csv"))
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

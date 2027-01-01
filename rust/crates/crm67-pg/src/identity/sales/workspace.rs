@@ -265,7 +265,8 @@ impl Request {
                     json!(keys)
                 })
             }
-            "tag-colors" => {
+            "tag-colors" | "colors/used" => {
+                let guest = u.role_kind == "guest";
                 let base = can(u, SECTION_BASE);
                 let pipes = u.pipeline_ids.clone();
                 let people = self.people().await?;
@@ -276,7 +277,19 @@ impl Request {
                      UNION ALL SELECT tags FROM contacts WHERE $3 AND deleted_at IS NULL)
                      SELECT coalesce(jsonb_object_agg(tag_key,color),'{}')::text FROM tag_colors
                      WHERE ($1 IS NULL AND $2 IS NULL AND $3) OR tag_key IN(SELECT crm67_lower(trim(t)) FROM tags CROSS JOIN LATERAL unnest(string_to_array(tags.tags,',')) t)")
-                     .bind(people).bind(pipes).bind(base).fetch_one(&mut *self.tx).await?;
+                     .bind(people).bind(&pipes).bind(base).fetch_one(&mut *self.tx).await?;
+                if resource == "colors/used" {
+                    let tags: Value = serde_json::from_str(&raw)?;
+                    let mut colors:Vec<String>=query_scalar("SELECT DISTINCT lower(color) FROM stages WHERE NOT $1 OR pipeline_id=ANY($2) UNION SELECT color FROM tag_colors WHERE NOT $1")
+                        .bind(guest).bind(pipes).fetch_all(&mut *self.tx).await?;
+                    if let Some(obj) = tags.as_object() {
+                        colors.extend(obj.values().filter_map(Value::as_str).map(str::to_owned));
+                    }
+                    colors.retain(|s| settings::valid_color(s));
+                    colors.sort();
+                    colors.dedup();
+                    return Ok(json!(colors));
+                }
                 Ok(serde_json::from_str(&raw)?)
             }
             "notifications" => {

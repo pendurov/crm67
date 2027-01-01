@@ -133,3 +133,100 @@ impl Request {
         Ok(json!({"count":count,"amount":amount,"pipelines":pipelines,"stages":stages}))
     }
 }
+
+impl Accounts {
+    pub async fn preference(&self, h: &HeaderMap, resource: &str, b: &Value) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::signed_in().with_handler(());
+        let mut req = self
+            .request(h, &Method::POST, "/api/me", "local", &route)
+            .await?;
+        let me = req.user().ok_or("Нет прав")?.id;
+        let result = if resource == "me/presence" {
+            query("INSERT INTO user_presence(user_id,minute) VALUES($1,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')) ON CONFLICT DO NOTHING").bind(me).execute(&mut *req.tx).await?;
+            json!({"ok":true})
+        } else {
+            let (field, choices): (&str, &[&str]) = match resource {
+                "me/theme" => ("theme", &["", "auto", "light", "graphite"]),
+                "me/lang" => ("lang", &["", "ru", "en", "sr"]),
+                "me/skin" => ("skin", &["", "winxp", "gta6", "barbie", "newyear"]),
+                _ => return Err("Проверьте настройку".into()),
+            };
+            let v = b[field]
+                .as_str()
+                .filter(|s| choices.contains(s))
+                .ok_or("Проверьте настройку")?;
+            query(&format!("UPDATE users SET {field}=$1 WHERE id=$2"))
+                .bind(v)
+                .bind(me)
+                .execute(&mut *req.tx)
+                .await?;
+            json!({(field):v})
+        };
+        req.tx.commit().await?;
+        Ok(result)
+    }
+}
+impl Request {
+    pub async fn preferences(&mut self, resource: &str) -> Result<Value> {
+        let u = self.user().ok_or("Нет прав")?;
+        match resource {
+            "settings" => {
+                let raw:String=query_scalar("SELECT coalesce(jsonb_object_agg(key,value),'{}')::text FROM app_settings WHERE key IN ('name','lang','currency','public_url')").fetch_one(&mut *self.tx).await?;
+                let data: Value = serde_json::from_str(&raw)?;
+                let (lang, currency) = match data["lang"].as_str() {
+                    Some("en") => ("en", "USD"),
+                    Some("sr") => ("sr", "RSD"),
+                    _ => ("ru", "RUB"),
+                };
+                Ok(
+                    json!({"lang":lang,"currency":data["currency"].as_str().filter(|s|matches!(*s,"RUB"|"EUR"|"RSD"|"USD")).unwrap_or(currency),
+                    "name":data["name"].as_str().filter(|s|!s.is_empty()).unwrap_or("CRM 67"),
+                    "public_url":data["public_url"].as_str().unwrap_or_default(),"guests":std::env::var("TODAY_CRM_GUESTS").as_deref()==Ok("1")}),
+                )
+            }
+            "deal-field-order" | "deal-fields-shown" => {
+                let raw: Option<String> =
+                    query_scalar("SELECT value FROM app_settings WHERE key=$1")
+                        .bind(resource.replace('-', "_"))
+                        .fetch_optional(&mut *self.tx)
+                        .await?;
+                let keys = raw.and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok());
+                Ok(if resource == "deal-field-order" {
+                    json!(keys.unwrap_or_default())
+                } else {
+                    json!(keys)
+                })
+            }
+            "tag-colors" => {
+                let base = can(u, SECTION_BASE);
+                let pipes = u.pipeline_ids.clone();
+                let people = self.people().await?;
+                let raw:String=query_scalar(
+                    "WITH tags AS (SELECT d.tags FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.deleted_at IS NULL
+                     AND ($1::bigint[] IS NULL OR d.owner_id=ANY($1)) AND ($2::bigint[] IS NULL OR s.pipeline_id=ANY($2))
+                     UNION ALL SELECT tags FROM companies WHERE $3 AND deleted_at IS NULL
+                     UNION ALL SELECT tags FROM contacts WHERE $3 AND deleted_at IS NULL)
+                     SELECT coalesce(jsonb_object_agg(tag_key,color),'{}')::text FROM tag_colors
+                     WHERE ($1 IS NULL AND $2 IS NULL AND $3) OR tag_key IN(SELECT lower(trim(t)) FROM tags CROSS JOIN LATERAL unnest(string_to_array(tags.tags,',')) t)")
+                     .bind(people).bind(pipes).bind(base).fetch_one(&mut *self.tx).await?;
+                Ok(serde_json::from_str(&raw)?)
+            }
+            "notifications" => {
+                let mut out = Vec::new();
+                if can(u, SECTION_INBOX) {
+                    let pipes = u.pipeline_ids.clone();
+                    let n:i64=query_scalar("SELECT count(*) FROM inbox_leads WHERE suspicious<>'' AND status='pending' AND ($1::bigint[] IS NULL OR pipeline_id=ANY($1))")
+                        .bind(pipes).fetch_one(&mut *self.tx).await?;
+                    if n > 0 {
+                        out.push(json!({"id":"suspicious","title":"Подозрительные заявки","text":"Проверьте заявки во входящих.","count":n}))
+                    }
+                }
+                Ok(Value::Array(out))
+            }
+            _ => Err("Проверьте настройку".into()),
+        }
+    }
+}

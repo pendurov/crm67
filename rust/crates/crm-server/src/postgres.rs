@@ -184,6 +184,12 @@ async fn dispatch(
     if req.user().is_none() {
         return Ok(error(401, "Войдите в CRM"));
     }
+    if (m == Method::POST && resource == "me/presence")
+        || (m == Method::PUT && matches!(resource, "me/theme" | "me/lang" | "me/skin"))
+    {
+        drop(req);
+        return Ok(ok(db.preference(h, resource, b).await?));
+    }
     let parts = resource.split('/').collect::<Vec<_>>();
     let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
     let pipeline = number("pipeline_id");
@@ -245,6 +251,10 @@ async fn dispatch(
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
+            "settings" | "deal-field-order" | "deal-fields-shown" | "tag-colors"
+            | "notifications" => return Ok(ok(req.preferences(resource).await?)),
+            // The SQLite updater cannot install releases in PostgreSQL mode.
+            "updates/badge" => return Ok(ok(json!({"available":false,"due":false}))),
             "me" => return Ok(ok(req.profile()?)),
             "deals/board" => {
                 return Ok(ok(req

@@ -52,6 +52,11 @@ with tempfile.TemporaryDirectory() as work:
         for path in ["pipelines", "pipeline-groups", "pipeline-favorites", "users", "user-groups",
                      "custom-fields", "me/deal-filters", "stages?pipeline_id=1", "tasks", "inbox"]:
             assert isinstance(call(path), list)
+        assert call("settings")["currency"] == "RUB"
+        assert call("tag-colors") == {}
+        call("me/theme", dict(theme="light"), "PUT")
+        assert call("me")["theme"] == "light"
+        call("me/presence", {})
         company = call("companies", dict(name="Test"))["id"]
         contact = call("contacts", dict(name="A", company_id=company))["id"]
         deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact))["id"]

@@ -99,7 +99,27 @@ impl Request {
         let u = self.user().ok_or("Нет прав")?;
         let notes = can(u, SEE_NOTES);
         let details = can(u, SEE_CONTACT_DETAILS);
-        item["custom_fields"] = item["fields"].clone();
+        let defs = self
+            .directory("custom-fields", None)
+            .await?
+            .ok_or("Проверьте поля")?;
+        let mut fields = Vec::new();
+        for mut f in defs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|v| v["entity_type"] == kind.names().1)
+            .cloned()
+        {
+            f["value"] = item["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|v| v["id"] == f["id"])
+                .map_or_else(|| json!(""), |v| v["value"].clone());
+            fields.push(f);
+        }
+        item["custom_fields"] = Value::Array(fields);
         item["attachments"] = json!([]);
         item["activity"] = json!([]);
         item["tasks"] = json!([]);

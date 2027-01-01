@@ -135,6 +135,19 @@ with tempfile.TemporaryDirectory() as work:
         assert cards["leads"] == "3" and cards["amount"] == "450 RUB"
         call("me/report-prefs", dict(state={"tab":"ceo"}), "PUT")
         assert call("me/report-prefs")["state"]["tab"] == "ceo"
+        pipe = call("pipelines", dict(name="Projects"))["id"]
+        stage = call("stages", dict(name="Review", pipeline_id=pipe, position=0))["id"]
+        stages = call(f"stages?pipeline_id={pipe}")
+        assert stages[0]["id"] == stage
+        order = [s["id"] for s in stages if s["kind"] == "active"][::-1]
+        call(f"pipelines/{pipe}/stage-order", dict(ids=order), "PUT")
+        assert call(f"stages?pipeline_id={pipe}")[0]["id"] == order[0]
+        call(f"pipelines/{pipe}/stage-order", dict(ids=[stage, stage]), "PUT", 400)
+        call(f"pipelines/{pipe}", dict(archived=True), "PATCH")
+        field = call("custom-fields", dict(entity_type="deal", name="Plan",
+                                          field_type="select", options=["A", "B"]))["id"]
+        call(f"custom-fields/{field}/values/{deal}", dict(value="B"), "PUT")
+        assert call(f"deals/{deal}")["custom_fields"][0]["value"] == "B"
         assert call("deals/next-number")["number"] > quick
         assert any(r["code"] == "tasks.edit" for r in call("rights"))
         role = call("roles", dict(kind="staff", name="Team", deal_scope="own",
@@ -148,6 +161,7 @@ with tempfile.TemporaryDirectory() as work:
         assert call("me")["role_id"] == role
         assert not call("deals")
         call(report, status=403)
+        call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)
         staff = cookie

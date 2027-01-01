@@ -62,5 +62,6 @@ pub mod sales_values {
         schedule::{Schedule, now_iso},
         values::{mail, person, phone},
     };
+    pub use crate::shared::{fields::field_options, pipelines::NEW_STAGES};
     pub use crate::sql::duplicates::{company, dup_keys, inn, inn_field, person as person_key};
 }

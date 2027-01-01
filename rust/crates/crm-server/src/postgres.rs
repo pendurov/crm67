@@ -227,6 +227,33 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
+    match (m, parts.as_slice()) {
+        (&Method::POST, [area @ ("pipelines" | "stages" | "custom-fields")]) => {
+            drop(req);
+            return Ok(ok(db.configure(h, area, None, b).await?));
+        }
+        (&Method::PATCH, [area @ ("pipelines" | "stages"), raw])
+        | (&Method::PUT, ["pipelines", raw, area @ "stage-order"]) => {
+            let id = raw.parse().map_err(|_| "Проверьте номер")?;
+            drop(req);
+            return Ok(ok(db.configure(h, area, Some(id), b).await?));
+        }
+        (&Method::PUT, ["custom-fields", raw, "values", record]) => {
+            let id = raw.parse().map_err(|_| "Проверьте номер")?;
+            let n = record.parse().map_err(|_| "Проверьте номер")?;
+            let kind = req.field_kind(id).await?;
+            drop(req);
+            db.save_sales(
+                h,
+                kind,
+                Some(n),
+                &json!({"fields":{(id.to_string()):b["value"]}}),
+            )
+            .await?;
+            return Ok(ok(json!({"ok":true})));
+        }
+        _ => {}
+    }
     if matches!(
         parts.first(),
         Some(&"roles" | &"rights" | &"access-history")

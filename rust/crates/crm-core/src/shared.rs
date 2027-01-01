@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Общие настройки без истории. Право и строки для проверок читаем под IMMEDIATE.
 use crate::{
     access::{Policy, catalog::*},
@@ -9,12 +10,12 @@ use crate::{
     space,
 };
 mod dictionaries;
-mod fields;
+pub(crate) mod fields;
 mod integrations;
 pub(crate) use dictionaries::renumber;
 pub(crate) use fields::rebuild_inn_keys;
 pub use integrations::{allowed_url, expires_at, local_host, media_host, media_url, public_v4};
-mod pipelines;
+pub(crate) mod pipelines;
 mod references;
 mod replies;
 mod reports;

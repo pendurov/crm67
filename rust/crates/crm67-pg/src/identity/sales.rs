@@ -513,3 +513,4 @@ impl Accounts {
 }
 mod reports;
 mod rules;
+mod settings;

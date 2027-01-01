@@ -48,7 +48,7 @@ impl Request {
                 "SELECT id,name FROM user_groups WHERE NOT $6 AND ($4 IS NULL OR id IN(SELECT group_id FROM users WHERE id=ANY($4))) ORDER BY id"
             }
             "custom-fields" => {
-                "SELECT id,name,entity_type,field_type,options_json AS options,sort_order,api_only FROM custom_fields WHERE api_only=0 ORDER BY sort_order,id"
+                "SELECT id,name,entity_type,field_type,options_json::text AS options_json,sort_order,api_only FROM custom_fields WHERE api_only=0 OR $5 ORDER BY sort_order,id"
             }
             "me/deal-filters" => {
                 "SELECT id,name,filter_json AS filter FROM deal_saved_filters WHERE user_id=$1 ORDER BY id"

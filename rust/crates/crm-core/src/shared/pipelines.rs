@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Воронки и этапы: создание, правка, архив, удаление,
 //! порядок рабочих этапов. Сделки удалённого этапа переносятся с событием в ленте;
 //! история этапа и вебхуки пишутся триггерами базы, как у Node.
@@ -5,7 +6,7 @@ use super::*;
 use crate::{records::values, response::object};
 use rusqlite::OptionalExtension;
 
-const NEW_STAGES: [(&str, &str, &str); 4] = [
+pub const NEW_STAGES: [(&str, &str, &str); 4] = [
     ("Новый лид", "#f5e768", "active"),
     ("В работе", "#bcd3f6", "active"),
     ("Успешно реализовано", "#a9ddb1", "won"),

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Свои поля сделки, контакта и компании: создание и правка.
 use super::*;
 use crate::{records::values, response::object};
@@ -10,7 +11,7 @@ fn kind(v: &Value) -> Option<&str> {
 
 // fieldOptions: от 1 до 50 вариантов, каждый после обрезки от 1 до 120 единиц UTF-16,
 // без повторов без учёта регистра.
-fn field_options(input: &Value) -> Option<Vec<Value>> {
+pub fn field_options(input: &Value) -> Option<Vec<Value>> {
     let list = input.as_array().filter(|a| (1..=50).contains(&a.len()))?;
     let options: Vec<String> = list
         .iter()

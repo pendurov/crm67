@@ -8,4 +8,5 @@ pub mod disk;
 pub mod egress;
 pub mod error;
 pub mod js;
+pub mod snapshot;
 pub mod source;

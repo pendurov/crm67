@@ -1,0 +1,261 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+//! Convert the common amoCRM / Bitrix24 export format into a credential-free import plan.
+use super::{
+    error::{Error, Result},
+    js,
+};
+use crm_core::{
+    import_input::sheet::{cut, lower},
+    migration_csv::*,
+};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+fn text(v: &Value) -> String {
+    if v.is_string() || v.is_number() {
+        js::string(v).replace('\0', "").trim().to_owned()
+    } else {
+        String::new()
+    }
+}
+fn id(v: &Value) -> Option<String> {
+    Some(text(v)).filter(|s| !s.is_empty() && s != "0")
+}
+fn owner(v: &Value) -> Option<String> {
+    id(&v["responsible_user_id"])
+}
+fn link(v: &Value, k: &str) -> Option<String> {
+    let rows = list(&v["_embedded"][k]);
+    rows.iter()
+        .find(|r| r["is_main"] == true)
+        .or(rows.first())
+        .and_then(|r| id(&r["id"]))
+}
+fn time(v: &Value) -> Option<i64> {
+    text(v)
+        .parse()
+        .ok()
+        .filter(|n| (1..=253402300799).contains(n))
+}
+fn contact_fields(v: &Value, code: &str) -> Vec<(String, bool)> {
+    list(&v["custom_fields_values"])
+        .iter()
+        .filter(|f| f["field_code"] == code)
+        .flat_map(|f| list(&f["values"]))
+        .filter_map(|r| Some((id(&r["value"])?, r["enum_code"] == "MOB")))
+        .collect()
+}
+fn field(v: &Value, code: &str) -> String {
+    contact_fields(v, code)
+        .into_iter()
+        .map(|x| x.0)
+        .next()
+        .unwrap_or_default()
+}
+fn mails(v: &Value) -> Vec<String> {
+    contact_fields(v, "EMAIL")
+        .into_iter()
+        .map(|x| x.0)
+        .collect()
+}
+fn index(v: &Value) -> BTreeMap<String, &Value> {
+    list(v)
+        .iter()
+        .filter_map(|r| Some((id(&r["id"])?, r)))
+        .collect()
+}
+fn required(v: &Value) -> Result<String> {
+    id(v).ok_or_else(|| Error::source("В выгрузке пропущен номер записи"))
+}
+
+pub fn pipeline(
+    origin: &str,
+    source_id: usize,
+    data: &Value,
+    seen: &mut BTreeSet<String>,
+) -> Result<PipelineRows> {
+    let p = &data["pipeline"];
+    let mut pipe = PipelineRows {
+        source_id,
+        key: format!("{origin}/pipeline/{source_id}"),
+        name: cut(&text(&p["name"]), 100),
+        stages: Default::default(),
+        deals: vec![],
+    };
+    let mut stages = BTreeMap::new();
+    for s in list(&p["_embedded"]["statuses"]) {
+        let sid = required(&s["id"])?;
+        let name = cut(&text(&s["name"]), 100);
+        let k = match s["kind"].as_str() {
+            Some("won") => "успешно реализовано".into(),
+            Some("lost") => "закрыто и не реализовано".into(),
+            _ if sid == "142" && s["kind"].is_null() => "успешно реализовано".into(),
+            _ if sid == "143" && s["kind"].is_null() => "закрыто и не реализовано".into(),
+            _ => lower(&name),
+        };
+        pipe.stages.insert(k.clone(), name);
+        stages.insert(sid, k);
+    }
+    let people = index(&data["contacts"]);
+    let firms = index(&data["companies"]);
+    let mut notes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    for n in list(&data["notes"]["leads"]) {
+        let body = text(&n["params"]["text"]);
+        if !body.is_empty() {
+            notes
+                .entry(required(&n["entity_id"])?)
+                .or_default()
+                .push((required(&n["id"])?, cut(&body, 50000)));
+        }
+    }
+    let mut tasks: BTreeMap<String, Vec<RemoteTask>> = BTreeMap::new();
+    for t in list(&data["tasks"])
+        .iter()
+        .filter(|v| v["entity_type"] == "leads")
+    {
+        let created = time(&t["created_at"]);
+        tasks
+            .entry(required(&t["entity_id"])?)
+            .or_default()
+            .push(RemoteTask {
+                id: required(&t["id"])?,
+                text: cut(&text(&t["text"]), 4096),
+                owner: owner(t),
+                created,
+                due: time(&t["complete_till"]),
+                completed: if t["is_completed"] == true {
+                    time(&t["updated_at"]).or(created).or(Some(1))
+                } else {
+                    None
+                },
+                result: text(&t["result"]["text"]),
+            });
+    }
+    for d in list(&data["leads"]) {
+        let key = required(&d["id"])?;
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        let contact = link(d, "contacts")
+            .and_then(|id| Some((id.clone(), *people.get(&id)?)))
+            .map(|(id, v)| ContactCard {
+                id,
+                name: text(&v["name"]),
+                owner: owner(v),
+                phones: contact_fields(v, "PHONE"),
+                emails: mails(v),
+                position: field(v, "POSITION"),
+                company: link(v, "companies"),
+            });
+        let company = link(d, "companies");
+        let mut companies = vec![];
+        for key in company
+            .iter()
+            .chain(contact.iter().filter_map(|p| p.company.as_ref()))
+            .collect::<BTreeSet<_>>()
+        {
+            if let Some(v) = firms.get(key) {
+                companies.push(CompanyCard {
+                    id: key.clone(),
+                    name: text(&v["name"]),
+                    owner: owner(v),
+                    phones: contact_fields(v, "PHONE"),
+                    emails: mails(v),
+                    website: field(v, "WEB"),
+                    address: field(v, "ADDRESS"),
+                });
+            }
+        }
+        let stage = stages
+            .get(&required(&d["status_id"])?)
+            .ok_or_else(|| Error::source("Нет этапа для сделки"))?
+            .clone();
+        let mut messages = notes.remove(&key).unwrap_or_default();
+        let extra_fields = list(&d["custom_fields_values"])
+            .iter()
+            .filter_map(|f| {
+                let values = list(&f["values"])
+                    .iter()
+                    .filter_map(|v| id(&v["value"]))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (!values.is_empty()).then(|| format!("{}: {values}", text(&f["field_name"])))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !extra_fields.is_empty() {
+            messages.push((
+                note_id(&json!([origin, key, "extra"])),
+                cut(&extra_fields, 50000),
+            ))
+        }
+        pipe.deals.push(DealRow {
+            id: key.clone(),
+            name: cut(&text(&d["name"]), 255),
+            price: js::number(&d["price"]).round() as i64,
+            stage: Some(stage),
+            owner: owner(d),
+            created: time(&d["created_at"]),
+            updated: time(&d["updated_at"]),
+            tags: list(&d["_embedded"]["tags"])
+                .iter()
+                .map(|t| text(&t["name"]))
+                .collect(),
+            contact,
+            company,
+            companies,
+            notes: messages,
+            extra: Some(Box::new(RemoteDeal {
+                description: text(&d["description"]),
+                source: text(&d["source"]),
+                tasks: tasks.remove(&key).unwrap_or_default(),
+            })),
+        });
+    }
+    Ok(pipe)
+}
+
+#[test]
+fn portal_pipeline_roundtrip() {
+    let mut seen = BTreeSet::new();
+    for (host, deal, won) in [
+        ("https://a.amocrm.ru", json!(19), json!(142)),
+        (
+            "https://b.bitrix24.ru",
+            json!("b.bitrix24.ru:deal:19"),
+            json!("C7:WON"),
+        ),
+    ] {
+        let raw = json!({"pipeline":{"name":"Pipeline","_embedded":{"statuses":[{"id":won,"name":"Выиграно","kind":if won.is_string(){json!("won")}else{Value::Null}}]}},
+ "leads":[{"id":deal,"name":"Order","price":"14.50","status_id":won,"responsible_user_id":52,"_embedded":{"contacts":[{"id":41},{"id":42,"is_main":true}],"companies":[{"id":12}]}}],
+ "contacts":[{"id":42,"name":"Alex","custom_fields_values":[{"field_code":"PHONE","values":[{"value":"+79000000000","enum_code":"MOB"}]}]}],
+ "companies":[{"id":12,"name":"Test"}],
+ "notes":{"leads":[{"entity_id":deal,"id":18,"params":{"text":"Hello"}}]},
+ "tasks":[{"entity_type":"leads","entity_id":deal,"id":11,"text":"Call","created_at":12345,"is_completed":true}]});
+        let p = pipeline(host, 73, &raw, &mut seen).unwrap();
+        let p: PipelineRows = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
+        let d = &p.deals[0];
+        assert_eq!(p.source_id, 73);
+        assert!(
+            stages(&p)
+                .iter()
+                .any(|s| s["id"] == d.stage.as_deref().unwrap() && s["kind"] == "won")
+        );
+        assert_eq!(
+            d.contact.as_ref().unwrap().phones[0],
+            ("+79000000000".into(), true)
+        );
+        assert_eq!(d.companies[0].name, "Test");
+        assert_eq!(d.notes[0].1, "Hello");
+        assert_eq!(d.extra.as_ref().unwrap().tasks[0].completed, Some(12345));
+        assert!(
+            pipeline(host, 73, &raw, &mut seen)
+                .unwrap()
+                .deals
+                .is_empty()
+        );
+    }
+}

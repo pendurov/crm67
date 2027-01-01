@@ -524,10 +524,12 @@ pub fn decode(bytes: &[u8]) -> Cow<'_, str> {
 // ── модель ──
 // Значения лежат плоскими полями: готовый JSON каждой сделки занимал бы в разы больше.
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct User {
     pub id: String,
     pub name: String,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CompanyCard {
     pub id: String,
     pub name: String,
@@ -537,6 +539,7 @@ pub struct CompanyCard {
     pub website: String,
     pub address: String,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ContactCard {
     pub id: String,
     pub name: String,
@@ -546,7 +549,10 @@ pub struct ContactCard {
     pub position: String,
     pub company: Option<String>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DealRow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra: Option<Box<RemoteDeal>>,
     pub id: String,
     pub name: String,
     pub price: i64,
@@ -561,12 +567,15 @@ pub struct DealRow {
     pub company: Option<String>,
     pub notes: Vec<(String, String)>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PipelineRows {
+    pub source_id: usize,
     pub key: String,
     pub name: String,
     pub stages: IndexMap<String, String>,
     pub deals: Vec<DealRow>,
 }
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Model {
     pub pipelines: Vec<PipelineRows>,
     pub users: Vec<User>,
@@ -766,6 +775,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
         let pipe = pipelines
             .entry(lower(&pipeline))
             .or_insert_with_key(|key| PipelineRows {
+                source_id: 0,
                 key: key.clone(),
                 name: pipeline,
                 stages: IndexMap::new(),
@@ -775,6 +785,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
             pipe.stages.entry(key.clone()).or_insert(stage);
         }
         pipe.deals.push(DealRow {
+            extra: None,
             name: or(name, &format!("Сделка {id}")),
             id,
             price: price(&cols.first(row, Role::Price)),
@@ -803,6 +814,9 @@ pub fn read(text: &str) -> Result<Model, Fail> {
             "В файле нет сделок".into()
         });
     }
+    for (i, p) in pipelines.values_mut().enumerate() {
+        p.source_id = i + 1;
+    }
     Ok(Model {
         pipelines: pipelines.into_values().collect(),
         users: users.into_values().collect(),
@@ -813,6 +827,23 @@ pub fn read(text: &str) -> Result<Model, Fail> {
 
 // «Неразобранное» первым, рабочие по порядку появления, затем «успешно» и «закрыто».
 // Закрывающих этапов в файле может не быть, в воронке CRM они нужны всегда.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteDeal {
+    pub description: String,
+    pub source: String,
+    pub tasks: Vec<RemoteTask>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteTask {
+    pub id: String,
+    pub text: String,
+    pub owner: Option<String>,
+    pub due: Option<i64>,
+    pub created: Option<i64>,
+    pub completed: Option<i64>,
+    pub result: String,
+}
+
 pub fn stages(pipe: &PipelineRows) -> Vec<Value> {
     let kind = |key: &str| {
         if WON.contains(&key) {

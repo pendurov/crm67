@@ -126,10 +126,13 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
-                "Запись с такими реквизитами уже существует" => {
+                "Заявка уже обработана" | "Запись с такими реквизитами уже существует" => {
                     error(409, &msg)
                 }
-                _ if msg.starts_with("Проверьте ") || msg.starts_with("Укажите ") => {
+                _ if msg == "Ответственный недоступен"
+                    || msg.starts_with("Проверьте ")
+                    || msg.starts_with("Укажите ") =>
+                {
                     error(400, &msg)
                 }
                 _ => error(500, "Не удалось выполнить операцию"),
@@ -186,8 +189,42 @@ async fn dispatch(
     let pipeline = number("pipeline_id");
     let limit = number("limit").unwrap_or(100).clamp(1, 200) as u16;
     let after = number("after").unwrap_or(0);
+    if m == Method::POST {
+        match parts.as_slice() {
+            ["inbox"] => {
+                drop(req);
+                return Ok(ok(db.lead(h, None, "create", b).await?));
+            }
+            [
+                "inbox",
+                id,
+                action @ ("accept" | "reject" | "restore" | "not-spam"),
+            ] => {
+                drop(req);
+                return Ok(ok(db
+                    .lead(
+                        h,
+                        Some(id.parse().map_err(|_| "Проверьте номер")?),
+                        action,
+                        b,
+                    )
+                    .await?));
+            }
+            _ => {}
+        }
+    }
     if m == Method::GET {
         match resource {
+            "inbox" => {
+                return Ok(ok(json!(
+                    req.inbox(
+                        pipeline,
+                        q.get("state").map_or("pending", String::as_str),
+                        q.get("q").map_or("", String::as_str)
+                    )
+                    .await?
+                )));
+            }
             "me" => return Ok(ok(req.profile()?)),
             "deals/board" => {
                 return Ok(ok(req

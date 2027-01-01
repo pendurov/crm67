@@ -112,7 +112,7 @@ fn retryable(result: &Result<i64>) -> bool {
 }
 
 impl Request {
-    async fn save(&mut self, kind: Kind, id: Option<i64>, body: &Value) -> Result<i64> {
+    pub(super) async fn save(&mut self, kind: Kind, id: Option<i64>, body: &Value) -> Result<i64> {
         let actor = self.user().ok_or("Недостаточно прав")?.id;
         let (table, label) = kind.names();
         let columns = match kind {

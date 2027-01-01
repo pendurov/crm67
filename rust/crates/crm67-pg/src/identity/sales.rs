@@ -282,6 +282,7 @@ impl Accounts {
     }
 }
 
+mod inbox;
 mod tasks;
 mod workspace;
 mod write;

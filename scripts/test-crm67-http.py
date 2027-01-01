@@ -66,6 +66,19 @@ with tempfile.TemporaryDirectory() as work:
         assert not call("tasks?state=open&due=~2019-01-01")
         call(f"tasks/{task}", method="DELETE")
         assert not call("tasks")
+        lead = call("inbox", dict(title="Request", pipeline_id=1, company_name="New",
+                                   contact_name="Guest", email="guest@example.test"))["id"]
+        call(f"inbox/{lead}/reject", {})
+        assert not call("inbox")
+        call(f"inbox/{lead}/restore", {})
+        call(f"inbox/{lead}/accept", dict(stage_id=999), status=400)
+        assert call("inbox")[0]["id"] == lead
+        call(f"inbox/{lead}/accept", dict(stage_id=1, owner_id=999), status=400)
+        assert len(call("companies")) == 1
+        converted = call(f"inbox/{lead}/accept", dict(stage_id=1))["deal_id"]
+        assert call(f"deals/{converted}")["name"] == "Request"
+        call(f"inbox/{lead}/accept", dict(stage_id=1), status=409)
+        assert len(call("deals")) == 2
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

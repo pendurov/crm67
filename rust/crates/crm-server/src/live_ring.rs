@@ -147,4 +147,3 @@ fn after_of(query: &str) -> After {
         Some(_) => After::Bad,
     }
 }
-

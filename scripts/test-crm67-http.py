@@ -536,8 +536,10 @@ with tempfile.TemporaryDirectory() as work:
         call("mcp",rpc("ping"),status=401)
         call("mcp",rpc("ping"),status=403,**bearer)
         assert call("mcp",rpc("initialize",protocolVersion="2025-06-18"),**agent)["result"]["protocolVersion"]=="2025-06-18"
-        names={t["name"] for t in call("mcp",rpc("tools/list"),**agent)["result"]["tools"]}
-        assert "get_lead" in names and "list_communications" in names
+        tools=call("mcp",rpc("tools/list"),**agent)["result"]["tools"]
+        fixture=json.loads((Path(__file__).resolve().parents[1]/"tests/mcp-tools.json").read_text())
+        assert tools[:28]==fixture["tools"]
+        assert [t["name"] for t in tools[28:]]==["copy_pipeline","copy_leads","list_communications"]
         result=call("mcp",rpc("tools/call",name="get_lead",arguments=dict(lead_id=deal)),**agent)["result"]
         assert not result["isError"] and json.loads(result["content"][0]["text"])["id"]==deal,result
         assert call("mcp",rpc("tools/call",name="unknown"),**agent)["error"]["code"]==-32602
@@ -545,6 +547,16 @@ with tempfile.TemporaryDirectory() as work:
             result=call("mcp",rpc("tools/call",name=tool_name,arguments=args),**agent)["result"]
             assert not result["isError"],result
             return json.loads(result["content"][0]["text"])
+        examples=dict(pipeline_id=1,lead_id=deal,contact_id=contact,company_id=twin,entity="leads",query="Sale")
+        failures={}
+        for tool in tools[:24]+tools[-1:]:
+            args={k:examples[k] for k in tool["inputSchema"].get("required",[])}
+            if tool["name"]=="list_communications": args["lead_id"]=deal
+            try:
+                invoke(tool["name"],**args)
+            except AssertionError as exc:
+                failures[tool["name"]]=str(exc)
+        assert not failures,failures
         taskid=invoke("add_task",text="From MCP",complete_till=1900000000,lead_id=deal)["id"]
         invoke("complete_task",task_id=taskid,result="Done")
         invoke("add_note",lead_id=deal,text="MCP note")

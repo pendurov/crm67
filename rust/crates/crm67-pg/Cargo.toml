@@ -6,6 +6,22 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+import = ["dep:rusqlite"]
+
+[[bin]]
+name = "crm67-pg"
+path = "src/main.rs"
+required-features = ["import"]
+
+[[test]]
+name = "access"
+required-features = ["import"]
+
+[[test]]
+name = "sales"
+required-features = ["import"]
+
 [dependencies]
 crm-core.workspace = true
 serde_json.workspace = true
@@ -13,7 +29,7 @@ http.workspace = true
 sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-rustls-ring-webpki", "migrate"] }
 sqlx-postgres = { version = "=0.8.6", features = ["migrate"] }
 tokio.workspace = true
-rusqlite = { workspace = true, features = ["bundled"] }
+rusqlite = { workspace = true, optional = true, features = ["bundled"] }
 
 [lints]
 workspace = true

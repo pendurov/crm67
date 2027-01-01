@@ -16,6 +16,16 @@ services:
       timeout: 4s
       retries: 20
     networks: [private]
+  importer:
+    profiles: [import]
+    build:
+      context: .
+      target: crm67-import
+    networks: [private]
+    environment:
+      CRM67_DATABASE_URL: postgres://crm67:${CRM67_PG_PASSWORD:?Set CRM67_PG_PASSWORD}@db:5432/crm67?sslmode=disable
+    volumes:
+      - files:/app/data
   crm:
     build:
       context: .

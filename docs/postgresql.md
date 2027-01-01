@@ -57,7 +57,7 @@ EOF
 
 ### Перенос в контейнере
 
-Целевой образ `crm67` содержит сервер и утилиту `crm67-pg`. Без адреса PostgreSQL сервер в этом образе прекращает запуск. Начните с нового проекта Compose
+Целевой образ `crm67` содержит сервер. Утилита `crm67-pg` поставляется в отдельном образе `crm67-import`. Без адреса PostgreSQL сервер в этом образе прекращает запуск. Начните с нового проекта Compose
 с пустыми томами. Подготовьте вне контекста сборки отдельный каталог со снимком `snapshot.db`
 и подкаталогом `uploads` с файлами этой же установки. Снимок должен быть самодостаточным,
 например созданным через `.backup` в SQLite. Проверьте права на чтение для UID 1000.
@@ -71,9 +71,9 @@ test -d "$snapshot/uploads"
 tenant_compose() {
     docker compose -p tenant01 --env-file "$HOME/.crm67-tenant01/compose.env" -f compose.crm67.yaml "$@"
 }
-tenant_compose build crm
+tenant_compose build crm importer
 tenant_compose up -d --wait db
-tenant_compose run --rm --no-deps -v "$snapshot:/source:ro" crm sh -ec '
+tenant_compose run --rm --no-deps -v "$snapshot:/source:ro" --entrypoint sh importer -ec '
     mkdir -p "$UPLOAD_DIR"
     test -z "$(ls -A "$UPLOAD_DIR")"
     find /source/uploads -maxdepth 1 -type f -exec cp -t "$UPLOAD_DIR" -- {} +
@@ -126,7 +126,7 @@ tenant_compose up -d --wait crm
 
 Используйте отдельную базу PostgreSQL на установку. Для миграций нужна роль с правами создания таблиц.
 Строку подключения передайте в переменной окружения `CRM67_DATABASE_URL`. Для удалённой базы задайте
-`sslmode=verify-full`. Из каталога `rust` запускайте `cargo run --locked -p crm67-pg -- <команда>`.
+`sslmode=verify-full`. Из каталога `rust` запускайте `cargo run --locked -p crm67-pg --features import -- <команда>`.
 
 | Команда | Действие |
 | --- | --- |
@@ -144,8 +144,8 @@ tenant_compose up -d --wait crm
 Не передавайте секрет аргументом процесса. Для локальной проверки можно использовать файл, доступный только владельцу.
 
 ```sh
-cargo run --locked -p crm67-pg -- setup-owner Owner owner@example.test < /run/secrets/crm67-owner
-cargo run --locked -p crm67-pg -- check-login owner@example.test < /run/secrets/crm67-owner
+cargo run --locked -p crm67-pg --features import -- setup-owner Owner owner@example.test < /run/secrets/crm67-owner
+cargo run --locked -p crm67-pg --features import -- check-login owner@example.test < /run/secrets/crm67-owner
 ```
 
 ## Перенос существующей установки
@@ -154,7 +154,7 @@ cargo run --locked -p crm67-pg -- check-login owner@example.test < /run/secrets/
 Выполните из каталога `rust` следующую команду на отдельной пустой базе PostgreSQL.
 
 ```sh
-cargo run --locked -p crm67-pg -- import-all /path/to/snapshot.db
+cargo run --locked -p crm67-pg --features import -- import-all /path/to/snapshot.db
 ```
 
 Команда сама применяет миграции. Запускать `init` перед ней не нужно. Если нужны только продажи,

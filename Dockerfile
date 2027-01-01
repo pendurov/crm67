@@ -53,12 +53,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && cargo build --release --locked -p crm-server \
     && cp "$CARGO_TARGET_DIR/release/today-crm-server" /
 
-# Only the CRM 67 target needs the standalone importer.
+# Build the converter only for the one-shot import image.
 FROM crm-build AS crm67-cli
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,id=today-crm-target,target=/target,sharing=locked \
     export CARGO_TARGET_DIR="/target/$(uname -m)" \
-    && cargo build --release --locked -p crm67-pg --bin crm67-pg \
+    && cargo build --release --locked -p crm67-pg --features import --bin crm67-pg \
     && cp "$CARGO_TARGET_DIR/release/crm67-pg" /
 
 FROM ${CRM_BIN} AS crm-bin
@@ -123,6 +123,10 @@ CMD ["today-crm-server"]
 FROM crm AS crm67
 # Keep this target in PostgreSQL mode even if the operator omits the URL.
 ENV CRM67_DATABASE_URL=""
+
+FROM crm67 AS crm67-import
+HEALTHCHECK NONE
+ENTRYPOINT ["crm67-pg"]
 COPY --from=crm67-cli /crm67-pg /usr/local/bin/crm67-pg
 
 # CRM и коннектор Telegram в одном образе. Обновлятор перезапускает оба контейнера на образе CRM, и обновлятор выпуска

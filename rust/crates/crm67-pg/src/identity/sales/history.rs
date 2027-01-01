@@ -130,3 +130,113 @@ impl Request {
         )
     }
 }
+
+impl Accounts {
+    pub async fn edit_communication(
+        &self,
+        h: &HeaderMap,
+        deal: i64,
+        id: i64,
+        b: &Value,
+    ) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[DEALS_EDIT, SEE_NOTES]).with_handler(());
+        let mut r = self
+            .request(h, &Method::PATCH, "/api/deals", "local", &route)
+            .await?;
+        r.require_visible(Kind::Deal, deal).await?;
+        let u = r.user().ok_or("Нет прав")?;
+        let actor = u.id;
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let upload = can(u, FILES_UPLOAD);
+        let kind:String=query_scalar("SELECT kind FROM deal_communications WHERE deal_id=$1 AND id=$2 AND ($3 OR source='manual') FOR UPDATE")
+        .bind(deal).bind(id).bind(details).fetch_optional(&mut *r.tx).await?.ok_or("Запись не найдена")?;
+        let important = b
+            .get("important")
+            .map(|v| v.as_bool().map(i64::from).ok_or("Проверьте отметку"))
+            .transpose()?;
+        let summary = b.get("body").is_some() || b.get("attachment_ids").is_some();
+        if (summary && kind != "call") || (!summary && important.is_none()) {
+            return Err("Проверьте запись".into());
+        }
+        // Avoid replacing a number with its redacted representation.
+        if summary && !details {
+            return Err("Нет прав".into());
+        }
+        let body = b
+            .get("body")
+            .map(|v| {
+                v.as_str()
+                    .map(str::trim)
+                    .filter(|s| s.encode_utf16().count() <= 10000)
+                    .ok_or("Проверьте текст")
+            })
+            .transpose()?;
+        let attachments = if let Some(list) = b.get("attachment_ids") {
+            if !list.is_array() {
+                return Err("Проверьте вложения".into());
+            }
+            let ids = r.attachment_ids(Some((Kind::Deal, deal)), list).await?;
+            if !upload && ids != json!([]) {
+                return Err("Нет прав".into());
+            }
+            Some(ids.to_string())
+        } else {
+            None
+        };
+        query("UPDATE deal_communications SET important=coalesce($3,important),body=coalesce($4,body),attachments_json=coalesce($5::jsonb,attachments_json) WHERE deal_id=$1 AND id=$2")
+        .bind(deal).bind(id).bind(important).bind(body).bind(attachments).execute(&mut *r.tx).await?;
+        if summary {
+            query(
+                "INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,'Итог звонка записан')",
+            )
+            .bind(deal)
+            .bind(actor)
+            .execute(&mut *r.tx)
+            .await?;
+        }
+        r.tx.commit().await?;
+        let mut result = json!({"ok":true});
+        if let Some(i) = important {
+            result["important"] = json!(i == 1)
+        }
+        Ok(result)
+    }
+
+    pub async fn mark_deal_seen(
+        &self,
+        h: &HeaderMap,
+        deal: i64,
+        key: &str,
+        through: i64,
+    ) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[SEE_NOTES, SEE_CONTACT_DETAILS]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/deals", "local", &route)
+            .await?;
+        r.require_visible(Kind::Deal, deal).await?;
+        if key.len() != 22
+            || !key
+                .bytes()
+                .all(|v| v.is_ascii_alphanumeric() || matches!(v, b'_' | b'-'))
+        {
+            return Err("Проверьте ключ переписки".into());
+        }
+        let count:Option<i64>=query_scalar("WITH messages AS (
+          SELECT id FROM deal_communications WHERE deal_id=$1 AND conv_key=$2 AND kind IN ('message','email')
+            AND source='integration' AND integration_id IS NOT NULL AND id<=$3
+        ), marked AS (
+          UPDATE deal_communications SET seen_at=$4 WHERE direction='incoming' AND seen_at IS NULL
+            AND id IN (SELECT id FROM messages) AND EXISTS(SELECT FROM messages WHERE id=$3) RETURNING id
+        ) SELECT (SELECT count(*) FROM marked) WHERE EXISTS(SELECT FROM messages WHERE id=$3)")
+        .bind(deal).bind(key).bind(through).bind(crm_core::sales_values::now_iso()).fetch_optional(&mut *r.tx).await?;
+        let seen = count.ok_or("Запись не найдена")?;
+        r.tx.commit().await?;
+        Ok(json!({"ok":true,"seen":seen}))
+    }
+}

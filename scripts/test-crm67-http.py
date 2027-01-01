@@ -160,6 +160,13 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["notes"][0]["pinned"] == 1
         assert card["notes"][0]["body"] == "Hello"
         assert card["communications"][0]["body"] == "Text"
+        cid=card["communications"][0]["id"]
+        entry=f"deals/{deal}/communications/{cid}"
+        call(entry,dict(attachment_ids=[other]),"PATCH",400)
+        assert call(entry,dict(body="Reviewed",important=True),"PATCH")["important"]
+        assert call(f"deals/{deal}/communications?limit=1")[0]["body"]=="Reviewed"
+        call(entry,dict(body="Text",important=False),"PATCH")
+        call(f"deals/{deal}/conversations/abcdefghijklmnopqrstuv/seen",dict(through_id=cid),status=404)
         assert call(f"deals/{deal}/communications?limit=1")[0]["body"]=="Text"
         assert not call(f"deals/{deal}/communications?before=1")
         call(f"deals/{deal}/communications?before=0",status=400)
@@ -611,6 +618,17 @@ with tempfile.TemporaryDirectory() as work:
         tax=call("custom-fields",dict(entity_type="contact",name="Tax",field_type="text"))["id"]
         call(f"custom-fields/{tax}/values/{contact}",dict(value="7707083893"),"PUT")
         call(f"custom-fields/{tax}",dict(name="ИНН"),"PATCH")
+        thread="abcdefghijklmnopqrstuv"
+        messages=subprocess.check_output(["psql","-XAtq","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            f"""WITH link AS (INSERT INTO integration_links(name,kind) VALUES('Test','messaging') RETURNING id)
+            INSERT INTO deal_communications(deal_id,kind,direction,body,source,integration_id,channel,peer,conv_key)
+            SELECT {moving},'message','incoming','test','integration',link.id,'test','peer','{thread}'
+            FROM link CROSS JOIN generate_series(1,2) RETURNING id"""],text=True)
+        first,last=sorted(map(int,messages.split()))
+        seen=f"deals/{moving}/conversations/{thread}/seen"
+        assert call(seen,dict(through_id=first))["seen"]==1
+        assert call(seen,dict(through_id=first))["seen"]==0
+        assert call(seen,dict(through_id=last))["seen"]==1
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

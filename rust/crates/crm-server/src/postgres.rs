@@ -460,6 +460,31 @@ async fn dispatch(
         (&Method::GET, ["tasks", raw]) if raw.parse::<i64>().is_ok() => {
             return Ok(ok(req.task_detail(raw.parse()?).await?));
         }
+        (&Method::PATCH, ["deals", id, "communications", cid]) => {
+            drop(req);
+            return Ok(ok(db
+                .edit_communication(
+                    h,
+                    id.parse().map_err(|_| "Проверьте сделку")?,
+                    cid.parse().map_err(|_| "Проверьте номер")?,
+                    b,
+                )
+                .await?));
+        }
+        (&Method::POST, ["deals", id, "conversations", key, "seen"]) => {
+            drop(req);
+            return Ok(ok(db
+                .mark_deal_seen(
+                    h,
+                    id.parse().map_err(|_| "Проверьте сделку")?,
+                    key,
+                    b["through_id"]
+                        .as_i64()
+                        .filter(|v| *v > 0)
+                        .ok_or("Проверьте номер")?,
+                )
+                .await?));
+        }
         (&Method::GET, ["deals", id, "conversations"]) => {
             return Ok(ok(req
                 .conversations(id.parse().map_err(|_| "Проверьте номер")?)

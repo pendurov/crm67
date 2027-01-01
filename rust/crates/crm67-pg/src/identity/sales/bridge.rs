@@ -44,12 +44,26 @@ impl Request {
         if self.user().is_some() {
             return Err("Нет прав".into());
         }
-        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
+        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task,'box',l.mailbox,'personal',l.mail_personal,'owner',l.mail_owner_id,'inbox',l.mail_inbox)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
             .bind(key).fetch_optional(&mut *self.tx).await?.ok_or("Нет прав")?;
         let link: Value = serde_json::from_str(&raw)?;
         let id = link["id"].as_i64().ok_or(BAD)?;
         let pipe = link["pipe"].as_i64().ok_or(BAD)?;
         let call = path == ["calls"];
+        if link["kind"] == "mail" {
+            if let ["messages", raw] = path {
+                if !matches!(b["status"].as_str(), Some("sent" | "failed")) {
+                    return Err(BAD.into());
+                }
+                return self
+                    .bridge_status(id, raw.parse().map_err(|_| BAD)?, b)
+                    .await;
+            }
+            if path != ["messages"] || b["channel"] != "email" {
+                return Err(BAD.into());
+            }
+            return self.receive_mail(id, pipe, &link, b).await;
+        }
         if link["kind"] != if call { "telephony" } else { "messaging" } {
             return Err("Нет прав".into());
         }
@@ -246,7 +260,12 @@ impl Request {
         let secret=match secret{Some(v)=>v,None=>query_scalar("INSERT INTO app_settings(key,value) VALUES('comms_thread_secret',$1) ON CONFLICT(key) DO UPDATE SET value=CASE WHEN app_settings.value='' THEN excluded.value ELSE app_settings.value END RETURNING value").bind(auth::session_token()?).fetch_one(&mut *self.tx).await?};
         Ok(peers::thread(&secret, link, channel, peer))
     }
-    async fn bridge_status(&mut self, link: i64, id: i64, b: &Value) -> Result<(u16, Value)> {
+    pub(super) async fn bridge_status(
+        &mut self,
+        link: i64,
+        id: i64,
+        b: &Value,
+    ) -> Result<(u16, Value)> {
         let status = text(b, "status", 16)?;
         if !matches!(status, "sent" | "delivered" | "read" | "failed" | "pending") {
             return Err(BAD.into());
@@ -256,7 +275,7 @@ impl Request {
         } else {
             Some(external(b)?)
         };
-        let old:Option<String>=query_scalar("SELECT status FROM deal_communications WHERE id=$1 AND integration_id=$2 AND direction='outgoing' AND kind='message' AND (external_id IS NULL OR $3::text IS NULL OR external_id=$3) FOR UPDATE")
+        let old:Option<String>=query_scalar("SELECT status FROM deal_communications WHERE id=$1 AND integration_id=$2 AND direction='outgoing' AND kind IN ('message','email') AND (external_id IS NULL OR $3::text IS NULL OR external_id=$3) FOR UPDATE")
         .bind(id).bind(link).bind(&ext).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
         let next = if peers::raises(old.as_deref(), status) {
             Some(status)

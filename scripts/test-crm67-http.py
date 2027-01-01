@@ -998,6 +998,20 @@ with tempfile.TemporaryDirectory() as work:
         assert got["inbox_lead_id"] and got==call("v1/messages",event,**ht_auth)
         call(hosted+"/project",dict(active=False))
         assert not call(hosted)[0]["state"]["active"]
+        letter={"channel":"email","message_id":"<start@remote.test>","direction":"incoming",
+                "from":"Buyer <buyer@remote.test>","to":["sales@example.test"],"subject":"Quote","text":"Hello"}
+        call("v1/messages",event,status=400,**mail_auth)
+        assert call("v1/messages",dict(letter,headers={"List-Id":"list"}),status=202,**mail_auth)["ignored"]=="list"
+        call(hosted+"/sales",dict(setup,personal=True,owner_id=1))
+        assert call("v1/messages",letter,status=202,**mail_auth)["ignored"]=="unknown"
+        call(hosted+"/sales",setup)
+        first=call("v1/messages",letter,status=201,**mail_auth)
+        assert first["inbox_lead_id"] and call("v1/messages",letter,**mail_auth)==first
+        received=call("v1/messages",dict(letter,deal_id=moving,message_id="quote@test"),status=201,**mail_auth)
+        second=call("v1/messages",dict(letter,in_reply_to="<quote@test>",message_id="again@test"),status=201,**mail_auth)
+        assert second["deal_id"]==moving
+        row=next(v for v in call(f"deals/{moving}")["communications"] if v["id"]==second["id"])
+        assert row["mail"]["from"]["address"]=="buyer@remote.test" and row["reply_to_id"]==received["id"] and "meta_json" not in row
         receiver.shutdown()
         receiver.server_close()
         print("CRM 67 HTTP PostgreSQL OK")

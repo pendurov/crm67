@@ -100,13 +100,14 @@ impl Request {
         .fetch_one(&mut *self.tx)
         .await?;
         let external = details && self.user().is_some_and(|u| can(u, SEE_FILES));
-        let raw:Vec<String>=query_scalar(&format!("SELECT to_jsonb(x)::text FROM (SELECT c.id,c.deal_id,c.chat_id,c.inbox_lead_id,c.user_id,c.kind,c.direction,c.subject,c.body,c.created_at,c.important,c.source,c.integration_id,c.channel,c.contact_id,c.status,c.error_text,c.duration_sec,c.external_files_json,coalesce(c.recording_url,'')<>'' AS has_recording,c.reply_to_id,c.seen_at,c.conv_key AS thread,c.peer,u.name AS author,l.name AS link_name,c.peer ~ '^tg@.*[.][gs][0-9]' telegram_group
+        let raw:Vec<String>=query_scalar(&format!("SELECT to_jsonb(x)::text FROM (SELECT c.id,c.deal_id,c.chat_id,c.inbox_lead_id,c.user_id,c.kind,c.direction,c.subject,c.meta_json,c.body,c.created_at,c.important,c.source,c.integration_id,c.channel,c.contact_id,c.status,c.error_text,c.duration_sec,c.external_files_json,coalesce(c.recording_url,'')<>'' AS has_recording,c.reply_to_id,c.seen_at,c.conv_key AS thread,c.peer,u.name AS author,l.name AS link_name,c.peer ~ '^tg@.*[.][gs][0-9]' telegram_group
         FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id LEFT JOIN integration_links l ON l.id=c.integration_id WHERE c.{col}=$1 ORDER BY c.id LIMIT $2 OFFSET $3) x ORDER BY x.id"))
         .bind(id).bind(limit.clamp(1,500)).bind(offset.max(0)).fetch_all(&mut *self.tx).await?;
         let mut out = Vec::new();
         for text in raw {
             let mut v: Value = serde_json::from_str(&text)?;
             v["attachments"] = json!([]);
+            mail::present(&mut v, details);
             files::external_view(&mut v, external);
             if !details {
                 v["has_recording"] = json!(false);

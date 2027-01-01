@@ -471,6 +471,7 @@ mod filters;
 mod history;
 mod inbox;
 mod links;
+mod mail;
 mod mailings;
 mod mcp;
 mod notices;

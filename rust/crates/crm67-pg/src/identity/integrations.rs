@@ -211,7 +211,7 @@ impl Accounts {
         UPDATE deal_communications c SET status='failed',error_text=$5
         FROM finished f JOIN webhook_events e ON e.id=f.event_id JOIN integration_links l ON l.webhook_endpoint_id=f.endpoint_id
         WHERE f.status='failed' AND e.event_type='message.send' AND c.integration_id=l.id
-        AND c.id::text=e.payload_json->>'id' AND c.status='pending' AND c.direction='outgoing' AND c.kind='message'").bind(id).bind(attempt).bind(state).bind(status.map(i64::from)).bind(error).bind(now()+wait).execute(&self.pool).await?;
+        AND c.id::text=e.payload_json->>'id' AND c.status='pending' AND c.direction='outgoing' AND c.kind IN ('message','email')").bind(id).bind(attempt).bind(state).bind(status.map(i64::from)).bind(error).bind(now()+wait).execute(&self.pool).await?;
         Ok(())
     }
 }

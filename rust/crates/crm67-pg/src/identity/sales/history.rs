@@ -79,7 +79,7 @@ impl Request {
         }
         let external = details && self.user().is_some_and(|u| can(u, SEE_FILES));
         let raw:Vec<String>=query_scalar(
- "SELECT to_jsonb(x)::text FROM (SELECT c.id,c.deal_id,c.user_id,c.kind,c.direction,c.subject,c.body,c.created_at,c.attachments_json,c.important,c.source,c.integration_id,c.channel,c.contact_id,c.status,c.error_text,c.duration_sec,c.external_files_json,coalesce(c.recording_url,'')<>'' AS has_recording,c.reply_to_id,c.seen_at,c.conv_key AS thread,c.peer,u.name AS author,l.name AS link_name
+ "SELECT to_jsonb(x)::text FROM (SELECT c.id,c.deal_id,c.user_id,c.kind,c.direction,c.subject,c.meta_json,c.body,c.created_at,c.attachments_json,c.important,c.source,c.integration_id,c.channel,c.contact_id,c.status,c.error_text,c.duration_sec,c.external_files_json,coalesce(c.recording_url,'')<>'' AS has_recording,c.reply_to_id,c.seen_at,c.conv_key AS thread,c.peer,u.name AS author,l.name AS link_name
  FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id LEFT JOIN integration_links l ON l.id=c.integration_id
  WHERE c.deal_id=$1 AND c.id<$2 AND ($3::text IS NULL OR (c.conv_key=$3 AND c.kind IN ('message','email') AND c.integration_id IS NOT NULL AND c.source='integration'))
  AND ($5 OR c.source='manual') ORDER BY c.id DESC LIMIT $4) x ORDER BY x.id DESC")
@@ -88,6 +88,7 @@ impl Request {
         let mut rows = Vec::new();
         for s in raw.into_iter().take(limit as usize) {
             let mut v: Value = serde_json::from_str(&s)?;
+            mail::present(&mut v, details);
             files::external_view(&mut v, external);
             if !details {
                 v["has_recording"] = json!(false);

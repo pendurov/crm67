@@ -85,12 +85,7 @@ impl Accounts {
                 .bind(id).bind(b["message_id"].as_i64().ok_or(BAD)?).bind(target).fetch_optional(&mut *r.tx).await?.ok_or(BAD)?;
             (channel, peer, link, contact) = (item.0, item.1, Some(item.2), item.3);
         }
-        let (link,hook):(i64,i64)=query_as("SELECT l.id,w.id FROM integration_links l JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id
-            WHERE l.active=1 AND w.active=1 AND l.kind=$1 AND ($2::bigint IS NULL OR l.id=$2)
-            AND w.events_json ? $3 AND ($1='telephony' OR EXISTS(SELECT FROM jsonb_array_elements(l.channels_json) t WHERE (t->>'code'=$4 OR t=to_jsonb($4::text)) AND coalesce(t->>'status','online')='online'))
-            AND (NOT EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id) OR EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id AND user_id=$5))
-            ORDER BY l.id LIMIT 1 FOR SHARE OF l,w")
-            .bind(if call{"telephony"}else{"messaging"}).bind(link).bind(if call{"call.requested"}else{"message.send"}).bind(&channel).bind(actor).fetch_optional(&mut *r.tx).await?.ok_or(OFF)?;
+        let (link, hook) = r.sender_link(link, &channel, actor, call).await?;
         if !call && let Some(cid)=contact && b["to"].is_null() && reply.is_none() && deal.is_some() &&
             let Some(mapped)=query_scalar::<_,String>("SELECT peer FROM channel_peers WHERE integration_id=$1 AND channel=$2 AND contact_id=$3 ORDER BY peer LIMIT 1").bind(link).bind(&channel).bind(cid).fetch_optional(&mut *r.tx).await?{peer=mapped}
         if peer.is_empty() || peer.encode_utf16().count() > 255 {
@@ -111,7 +106,7 @@ impl Accounts {
             let thread = r.conversation_key(link, &channel, &peer).await?;
             let raw:String=query_scalar("INSERT INTO deal_communications AS c (deal_id,inbox_lead_id,chat_id,user_id,kind,direction,body,source,integration_id,channel,peer,conv_key,contact_id,status,reply_to_id,seen_at)
                 VALUES($1,$2,$3,$4,'message','outgoing',$5,'integration',$6,$7,$8,$9,$10,'pending',$11,$12)
-                RETURNING (to_jsonb(c)-'conv_key'-'peer'||jsonb_build_object('thread',conv_key,'attachments','[]'::jsonb))::text")
+                RETURNING (to_jsonb(c)-ARRAY['conv_key','peer','meta_json','thread_key','external_files_json','external_id','attachments_json','recording_url']||jsonb_build_object('thread',conv_key,'attachments','[]'::jsonb))::text")
                 .bind(deal).bind(lead).bind(chat).bind(actor).bind(text).bind(link).bind(&channel).bind(&peer).bind(&thread).bind(contact).bind(reply).bind(crm_core::sales_values::now_iso()).fetch_one(&mut *r.tx).await?;
             let mut result: Value = serde_json::from_str(&raw)?;
             result["author"] = manager["name"].clone();
@@ -137,5 +132,63 @@ impl Request {
         query("INSERT INTO messenger_daily(integration_id,day,sent) VALUES($1,to_char(now() AT TIME ZONE 'Europe/Moscow','YYYY-MM-DD'),1)
             ON CONFLICT(integration_id,day) DO UPDATE SET sent=messenger_daily.sent+1 WHERE NOT EXISTS(SELECT FROM integration_links WHERE id=$1 AND daily_limit<=messenger_daily.sent) RETURNING sent").bind(link).fetch_optional(&mut *self.tx).await?.ok_or("Слишком много отправок")?;
         Ok(())
+    }
+}
+
+impl Request {
+    async fn sender_link(
+        &mut self,
+        link: Option<i64>,
+        channel: &str,
+        actor: i64,
+        call: bool,
+    ) -> Result<(i64, i64)> {
+        Ok(query_as("SELECT l.id,w.id FROM integration_links l JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id
+            WHERE l.active=1 AND w.active=1 AND l.kind=$1 AND ($2::bigint IS NULL OR l.id=$2)
+            AND w.events_json ? $3 AND ($1='telephony' OR EXISTS(SELECT FROM jsonb_array_elements(l.channels_json) t WHERE (t->>'code'=$4 OR t=to_jsonb($4::text)) AND coalesce(t->>'status','online')='online'))
+            AND (NOT EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id) OR EXISTS(SELECT FROM messenger_senders WHERE integration_id=l.id AND user_id=$5))
+            ORDER BY l.id LIMIT 1 FOR SHARE OF l,w")
+            .bind(if call{"telephony"}else{"messaging"}).bind(link).bind(if call{"call.requested"}else{"message.send"}).bind(channel).bind(actor).fetch_optional(&mut *self.tx).await?.ok_or(OFF)?)
+    }
+}
+
+impl Accounts {
+    pub async fn retry_message(&self, h: &HeaderMap, deal: i64, id: i64) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        if std::env::var("CRM67_WEBHOOKS").as_deref() != Ok("1") {
+            return Err(OFF.into());
+        }
+        let route = Declaration::need(&[DEALS_EDIT, SEE_NOTES]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/deals", "local", &route)
+            .await?;
+        r.require_visible(Kind::Deal, deal).await?;
+        let user = r.user().ok_or("Нет прав")?;
+        let actor = user.id;
+        let manager = json!({"id":actor,"name":user.name,"email":user.email});
+        let raw:String=query_scalar("SELECT jsonb_build_object('link',c.integration_id,'channel',c.channel,'to',c.peer,'text',c.body,
+          'reply_to',orig.external_id,'status',c.status,'files',c.attachments_json)::text
+          FROM deal_communications c LEFT JOIN deal_communications orig ON orig.id=c.reply_to_id AND orig.integration_id=c.integration_id
+          WHERE c.id=$1 AND c.deal_id=$2 AND c.kind='message' AND c.direction='outgoing' AND c.source='integration' AND c.peer<>'' FOR UPDATE OF c")
+          .bind(id).bind(deal).fetch_optional(&mut *r.tx).await?.ok_or("Сообщение не найдено")?;
+        let item: Value = serde_json::from_str(&raw)?;
+        if item["status"] != "failed" {
+            return Err("Повторить можно только неотправленное сообщение".into());
+        }
+        if item["files"] != json!([]) {
+            return Err("Проверьте вложения, подключение принимает только текст".into());
+        }
+        let link = item["link"].as_i64().ok_or(OFF)?;
+        let channel = item["channel"].as_str().ok_or(OFF)?;
+        let (_, hook) = r.sender_link(Some(link), channel, actor, false).await?;
+        r.reserve_message(link).await?;
+        let raw:String=query_scalar("UPDATE deal_communications AS c SET status='pending',error_text=NULL WHERE id=$1
+          RETURNING (to_jsonb(c)-ARRAY['conv_key','peer','meta_json','thread_key','external_files_json','external_id','attachments_json','recording_url']||jsonb_build_object('thread',conv_key,'attachments','[]'::jsonb))::text")
+          .bind(id).fetch_one(&mut *r.tx).await?;
+        r.enqueue(hook,"message.send",json!({"id":id,"channel":channel,"to":item["to"],"text":item["text"],"manager":manager,"deal_id":deal,"reply_to":item["reply_to"],"attachments":[]})).await?;
+        r.tx.commit().await?;
+        Ok(serde_json::from_str(&raw)?)
     }
 }

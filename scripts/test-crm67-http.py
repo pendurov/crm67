@@ -58,7 +58,7 @@ class Receiver(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         deliveries.append((self.headers, data))
-        self.send_response(503 if len(deliveries)==1 else 204)
+        self.send_response(503 if len(deliveries)==1 or b"offline-test" in data else 204)
         self.end_headers()
 
 receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
@@ -789,6 +789,30 @@ with tempfile.TemporaryDirectory() as work:
             if replies: break
             time.sleep(.1)
         assert len(replies)==1 and replies[0]["text"]=="Здравствуйте, Alex"
+        retry=f"deals/{moving}/communications/{sent['id']}/retry"
+        call(retry,{},status=409)
+        rejected=call("v1/messages",dict(incoming,external_id="failed",direction="outgoing",deal_id=moving),status=201,**hook_auth)
+        call(f"v1/messages/{rejected['id']}",dict(status="failed",error="offline"),"PATCH",**hook_auth)
+        retry=f"deals/{moving}/communications/{rejected['id']}/retry"
+        retried=call(retry,{})
+        assert retried["id"]==rejected["id"] and retried["status"]=="pending" and "peer" not in retried
+        call(retry,{},status=409)
+        assert call("me")["comms"]["channels"][0]["remaining"]==6
+        failed=call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="offline-test"),status=201)
+        for _ in range(100):
+            if any(b"offline-test" in data for _,data in deliveries): break
+            time.sleep(.1)
+        for _ in range(50):
+            changed=subprocess.check_output(["psql","-XAtq","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+                "UPDATE webhook_deliveries d SET attempts=4,next_attempt_at=0 FROM webhook_events e WHERE d.event_id=e.id AND e.payload_json->>'text'='offline-test' AND d.attempts=1 AND d.locked_until IS NULL RETURNING d.id"])
+            if changed.strip(): break
+            time.sleep(.1)
+        assert changed.strip()
+        for _ in range(50):
+            row=next(m for m in call(f"deals/{moving}")["communications"] if m["id"]==failed["id"])
+            if row["status"]=="failed": break
+            time.sleep(.1)
+        assert row["status"]=="failed" and row["error_text"]=="HTTP 503",row
         call("settings/auto-replies/"+str(rule["id"]),method="DELETE")
         call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")

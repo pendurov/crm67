@@ -164,9 +164,16 @@ impl Accounts {
     }
 
     pub async fn claim_hook(&self) -> Result<Option<String>> {
-        let raw=query_scalar("WITH candidate AS (
+        let raw=query_scalar("WITH expired AS (
+          UPDATE webhook_deliveries d SET status='failed',last_error='Истекло время запроса звонка',locked_until=NULL
+          FROM webhook_events e WHERE d.event_id=e.id AND d.crm67_managed AND d.status='pending'
+          AND e.event_type='call.requested' AND coalesce(d.locked_until,0)<$1
+          AND coalesce((e.payload_json->>'expires_at')::timestamptz,'-infinity')<=now()
+        ), candidate AS (
           SELECT d.id FROM webhook_deliveries d JOIN webhook_endpoints w ON w.id=d.endpoint_id
-          WHERE d.crm67_managed AND d.status='pending' AND w.active=1 AND d.next_attempt_at<=$1 AND coalesce(d.locked_until,0)<$1
+          JOIN webhook_events e ON e.id=d.event_id
+          WHERE CASE WHEN e.event_type='call.requested' THEN (e.payload_json->>'expires_at')::timestamptz>now() ELSE true END
+          AND d.crm67_managed AND d.status='pending' AND w.active=1 AND d.next_attempt_at<=$1 AND coalesce(d.locked_until,0)<$1
           ORDER BY d.next_attempt_at,d.id LIMIT 1 FOR UPDATE OF d SKIP LOCKED
         ), claimed AS (
           UPDATE webhook_deliveries d SET locked_until=$1+30000::bigint,attempts=attempts+1 FROM candidate c WHERE d.id=c.id RETURNING d.*
@@ -196,9 +203,13 @@ impl Accounts {
             3 => 120000,
             _ => 600000,
         };
-        query("UPDATE webhook_deliveries SET status=$3,response_status=$4,last_error=$5,locked_until=NULL,next_attempt_at=$6,
+        query("WITH finished AS (UPDATE webhook_deliveries SET status=$3,response_status=$4,last_error=$5,locked_until=NULL,next_attempt_at=$6,
         delivered_at=CASE WHEN $3='delivered' THEN to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') END
-        WHERE id=$1 AND attempts=$2 AND status='pending' AND crm67_managed").bind(id).bind(attempt).bind(state).bind(status.map(i64::from)).bind(error).bind(now()+wait).execute(&self.pool).await?;
+        WHERE id=$1 AND attempts=$2 AND status='pending' AND crm67_managed RETURNING endpoint_id,event_id,status)
+        UPDATE deal_communications c SET status='failed',error_text=$5
+        FROM finished f JOIN webhook_events e ON e.id=f.event_id JOIN integration_links l ON l.webhook_endpoint_id=f.endpoint_id
+        WHERE f.status='failed' AND e.event_type='message.send' AND c.integration_id=l.id
+        AND c.id::text=e.payload_json->>'id' AND c.status='pending' AND c.direction='outgoing' AND c.kind='message'").bind(id).bind(attempt).bind(state).bind(status.map(i64::from)).bind(error).bind(now()+wait).execute(&self.pool).await?;
         Ok(())
     }
 }

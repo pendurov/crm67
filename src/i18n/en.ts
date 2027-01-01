@@ -1,5 +1,7 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: английский интерфейс. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const en: Record<string, string> = {
+  'CRM 67 — изменённая версия today CRM.': 'CRM 67 is a modified version of today CRM.',
   'Создать заявку': 'Create request',
   'Написать сообщение…': 'Write a message…',
   'Отправка…': 'Sending…',
@@ -772,7 +774,7 @@ const en: Record<string, string> = {
   'Загружаем отчет…': 'Loading report…',
   'Загружаем отчёт…': 'Loading report…',
   'Загружаем форму…': 'Loading form…',
-  'Загружаем today CRM…': 'Loading today CRM…',
+  'Загружаем CRM 67…': 'Loading CRM 67…',
   'Загружаем…': 'Loading…',
   Загружать: 'Import',
   'Загружаю…': 'Loading…',
@@ -2749,7 +2751,7 @@ const en: Record<string, string> = {
     'today CRM is free for everyone, forever, and the code is open. If the CRM helps your team, support the project with any amount.',
   'today CRM отправляет подписанные JSON-события на ваш HTTPS-адрес и повторяет неудачные доставки.':
     'today CRM sends signed JSON events to your HTTPS URL and retries failed deliveries.',
-  'today CRM, к последней воронке': 'today CRM, to the last pipeline',
+  'CRM 67, к последней воронке': 'CRM 67, to the last pipeline',
   'Webhook не найден': 'Webhook not found',
   'Webhook-адресов пока нет.': 'No webhook URLs yet.',
   // копирование воронки и «Копировать в» (05.12.2026)

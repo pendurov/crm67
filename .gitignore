@@ -1,3 +1,4 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
 # Белый список: в git идёт только код и документация форка.
 # Базы, вложения, бэкапы, .env и выгрузки остаются на машине разработчика.
 *
@@ -36,6 +37,7 @@
 !rust/crates/crm-server/fixtures/reports/*.jsonl
 !rust/crates/crm-server/src/mcp/catalog.json
 !rust/crates/crm-core/src/schema/*.sql
+!rust/crates/crm67-pg/migrations/*.sql
 !rust/crates/cloud-provision/fixtures/fake.mjs
 !rust/crates/cloud-control/src/*.sql
 !rust/crates/cloud-control/tests/telegram.sql

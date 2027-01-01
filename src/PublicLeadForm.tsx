@@ -1,10 +1,11 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { FormEvent } from 'react';
 import type { LeadForm } from './types/api.ts';
 import type { Api } from './api.ts';
 import { t } from './i18n.ts';
 import { useEffect, useState } from 'react';
 import { Done, Send } from './icons.tsx';
-import todayLogo from './assets/today-favicon.svg';
+import todayLogo from './assets/crm67.svg';
 import './public-form.css';
 
 export default function PublicLeadForm({ token, api }: { token: string; api: Api }) {
@@ -50,7 +51,7 @@ export default function PublicLeadForm({ token, api }: { token: string; api: Api
       setBusy(false);
     }
   };
-  const logo = <img className="public-form-logo" src={todayLogo} alt="today CRM" />;
+  const logo = <img className="public-form-logo" src={todayLogo} alt="CRM 67" />;
   if (loading)
     return (
       <div className="public-form-wrap">

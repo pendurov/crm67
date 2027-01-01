@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: страница приглашения /invite/<токен> — открывается без входа. Гость видит только
 // название CRM, вводит имя, почту и пароль и сразу входит (POST /api/invite/:token отвечает как вход). Недействительная
 // ссылка (нет такой, принята, истекла, отозвана) — одна и та же надпись. Оформление — как у экрана входа
@@ -6,7 +7,7 @@ import type { FormEvent } from 'react';
 import type { CurrentUser } from './types/api.ts';
 import { t } from './i18n.ts';
 import { useEffect, useState } from 'react';
-import todayLogo from './assets/today-favicon.svg';
+import todayLogo from './assets/crm67.svg';
 import { api } from './api.ts';
 
 // ответ сервера «приглашение не действует» (переведённый на язык интерфейса) — страница недействительной ссылки
@@ -64,7 +65,7 @@ export default function InvitePage({ token, onAuth }: { token: string; onAuth: (
         {state === 'loading' && <p>{t('Загружаем…')}</p>}
         {state === 'dead' && (
           <>
-            <h1>today CRM</h1>
+            <h1>CRM 67</h1>
             <p role="alert">
               {problem || t('Приглашение не действует. Попросите новую ссылку у того, кто вас пригласил.')}
             </p>

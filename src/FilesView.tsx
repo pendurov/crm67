@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { FormEvent } from 'react';
 import type { EntityKind, FileTarget, FilesPage } from './types/api.ts';
 import type { Api } from './api.ts';
@@ -173,7 +174,7 @@ export default function FilesView({ api, search, onOpen, onError, onCount, uploa
               </a>
             </div>
             <span>{item.author || '—'}</span>
-            <span>today CRM</span>
+            <span>CRM 67</span>
             <button className="files-related" onClick={() => onOpen(item.entity_type, item.entity_id)}>
               {labels[item.entity_type]}: {item.entity_name}
             </button>

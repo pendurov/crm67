@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Test in a disposable cluster with a private Unix socket and no TCP listener.
+set -euo pipefail
+cd "$(dirname "$0")/../rust"
+cargo build --locked -q -p crm67-pg
+bin="${CARGO_TARGET_DIR:-target}/debug/crm67-pg"
+tmp=$(mktemp -d /tmp/crm67-pg.XXXXXXXX)
+cleanup() {
+    if [[ -f "$tmp/db/postmaster.pid" ]]; then
+        pg_ctl -D "$tmp/db" -m fast -w stop >/dev/null || return 1
+    fi
+    rm -r -- "$tmp"
+}
+trap cleanup EXIT
+unset PGHOSTADDR PGSERVICE PGOPTIONS
+export PGHOST="$tmp" PGUSER=crm67_test PGPORT=5432 PGDATABASE=postgres
+initdb -U "$PGUSER" -A trust -E UTF8 --no-locale -D "$tmp/db" >/dev/null
+pg_ctl -D "$tmp/db" -o "-h '' -k $tmp -p $PGPORT" -l "$tmp/server.log" -w start >/dev/null
+export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
+sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
+"$bin" migrate
+"$bin" migrate
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 1 ]]
+src="$tmp/fixture.db"
+sqlite3 -bail "$src" <<'SQL'
+.read crates/crm-core/src/schema/base.sql
+CREATE TABLE pipeline_groups(id INTEGER PRIMARY KEY,name TEXT NOT NULL,sort_order INTEGER NOT NULL DEFAULT 0);
+ALTER TABLE pipelines ADD COLUMN group_id INTEGER REFERENCES pipeline_groups(id);
+ALTER TABLE pipelines ADD COLUMN archived_at TEXT;
+INSERT INTO pipeline_groups(id,name) VALUES(20,'Команда');
+INSERT INTO pipelines(id,name,group_id,archived_at) VALUES(30,'Продажи',20,'2026-12-15 13:30:00');
+INSERT INTO stages(id,pipeline_id,name,kind) VALUES(40,999,'Готово','won');
+SQL
+if "$bin" import-pipelines "$src" 2>"$tmp/error"; then exit 1; fi
+grep -q '23503' "$tmp/error"
+[[ $(sql 'SELECT (SELECT count(*) FROM pipelines) + (SELECT count(*) FROM pipeline_groups)') == 0 ]]
+sqlite3 "$src" 'UPDATE stages SET pipeline_id=30'
+before=$(cksum "$src")
+"$bin" import-pipelines "$src"
+[[ $(cksum "$src") == "$before" ]]
+if "$bin" import-pipelines "$src" 2>"$tmp/error"; then exit 1; fi
+grep -q 'уже содержат' "$tmp/error"
+"$bin" init
+[[ $(sql "SELECT g.name,p.name,s.kind,s.id,p.archived_at AT TIME ZONE 'UTC' FROM stages s JOIN pipelines p ON s.pipeline_id=p.id JOIN pipeline_groups g ON p.group_id=g.id") == 'Команда|Продажи|won|40|2026-12-15 13:30:00' ]]
+[[ $(sql "INSERT INTO stages(pipeline_id,name) VALUES (30,'Ещё') RETURNING id") == 41 ]]
+createdb fresh
+export PGDATABASE=fresh CRM67_DATABASE_URL="postgres://$PGUSER@localhost/fresh?host=$tmp"
+"$bin" init
+"$bin" init
+[[ $(sql "SELECT count(*), count(*) FILTER (WHERE kind='active'),count(*) FILTER (WHERE kind='won'),count(*) FILTER (WHERE kind='lost') FROM stages") == '10|8|1|1' ]]
+echo 'CRM 67 PostgreSQL OK'

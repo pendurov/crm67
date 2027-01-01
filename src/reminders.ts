@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // Напоминания о задачах в браузере (Notification API), по согласию сотрудника.
 // Сервер не опрашиваем: расписание считается по задачам, которые CRM и так загрузила. Поэтому напоминания
 // приходят, пока CRM открыта хотя бы в одной вкладке. Настройки — в этом браузере, у каждого сотрудника свои.
@@ -6,7 +7,7 @@ import { intlLocale, t } from './i18n.ts';
 import { readLocal, writeLocalJson } from './storage.ts';
 import { parseJsonObject } from './json.ts';
 import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
-import icon from './assets/today-favicon.svg';
+import icon from './assets/crm67.svg';
 import { WINDOW_MS, dayKey, daySummary, dueTasks, parse, summaryText } from './reminder-schedule.ts';
 
 type Settings = { on: boolean; morning: string; offered: boolean; seen: Record<string, string>; summary: string };

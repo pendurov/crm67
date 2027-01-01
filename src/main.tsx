@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { NewDeal } from './NewDealForm.tsx';
 import type {
   CurrentUser,
@@ -85,7 +86,7 @@ import { useNewTabMenu } from './NewTabMenu.tsx';
 import QuickDealForm from './QuickDealForm.tsx';
 import { entityNoun } from './entity-noun.ts';
 import EntityFilter, { emptyEntityFilter } from './EntityFilter.tsx';
-import todayLogo from './assets/today-favicon.svg';
+import todayLogo from './assets/crm67.svg';
 import { useBoardDrag, positionBetween } from './board-drag.ts';
 import { dealParams } from './deal-query.ts';
 import { useDealBoard, BOARD_PAGE } from './deal-data.ts';
@@ -1214,7 +1215,7 @@ function App() {
     );
   // /forms/… и /invite/… адрес не разбирают (эффект адреса их пропускает): там ждать нечего
   const routePending = auth && !routed && !/^\/(forms|invite)\//.test(localPath);
-  if (loading || routePending) return <div className="center-load">{tr('Загружаем today CRM…')}</div>;
+  if (loading || routePending) return <div className="center-load">{tr('Загружаем CRM 67…')}</div>;
   if (!auth)
     return (
       <Auth
@@ -1397,7 +1398,7 @@ function App() {
           className="account-avatar today-brand"
           onClick={openLastPipeline}
           title={tr('К последней воронке')}
-          aria-label={tr('today CRM, к последней воронке')}
+          aria-label={tr('CRM 67, к последней воронке')}
           onPointerEnter={event => {
             if (!skinSecret || event.pointerType !== 'mouse') return;
             secretHovers.current += 1;
@@ -1409,7 +1410,7 @@ function App() {
           onPointerLeave={() => setSecretAt(null)}
         >
           <img src={skinLogo || todayLogo} alt="" />
-          <span>today CRM</span>
+          <span>CRM 67</span>
         </button>
         {secretAt && skinSecret && (
           <span className="skin-secret" role="tooltip" style={{ left: secretAt.left, top: secretAt.top }}>

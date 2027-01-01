@@ -1,8 +1,9 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: экран входа и первой настройки (вынесен из main.tsx)
 import type { CurrentUser } from './types/api.ts';
 import { t } from './i18n.ts';
 import { useState } from 'react';
-import todayLogo from './assets/today-favicon.svg';
+import todayLogo from './assets/crm67.svg';
 import { api } from './api.ts';
 
 // ошибка входа видна прямо в форме: общий тост живёт в рабочем экране, на экране входа его нет
@@ -16,7 +17,7 @@ export default function Auth({ setup, onAuth }: { setup: boolean; onAuth: (user:
     <div className="auth-bg">
       <div className="auth-card">
         <img className="auth-logo" src={todayLogo} alt="" />
-        <h1>today CRM</h1>
+        <h1>CRM 67</h1>
         <p>{setup ? t('Создайте первый аккаунт администратора') : t('Войдите в рабочее пространство')}</p>
         <form
           onSubmit={async e => {

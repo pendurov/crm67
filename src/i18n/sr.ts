@@ -1,5 +1,7 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: сербский интерфейс, латиница с č ć ž š đ. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const sr: Record<string, string> = {
+  'CRM 67 — изменённая версия today CRM.': 'CRM 67 je izmenjena verzija today CRM.',
   'Создать заявку': 'Napravi zahtev',
   'Написать сообщение…': 'Napišite poruku…',
   'Отправка…': 'Slanje…',
@@ -763,7 +765,7 @@ const sr: Record<string, string> = {
   'Загружаем отчет…': 'Učitavamo izveštaj…',
   'Загружаем отчёт…': 'Učitavamo izveštaj…',
   'Загружаем форму…': 'Učitavamo formu…',
-  'Загружаем today CRM…': 'Učitavamo today CRM…',
+  'Загружаем CRM 67…': 'Učitavamo CRM 67…',
   'Загружаем…': 'Učitavamo…',
   Загружать: 'Uvoz',
   'Загружаю…': 'Učitavam…',
@@ -2739,7 +2741,7 @@ const sr: Record<string, string> = {
     'today CRM je besplatan za sve i zauvek, a kod je otvoren. Ako CRM pomaže vašem timu, podržite razvoj projekta bilo kojim iznosom.',
   'today CRM отправляет подписанные JSON-события на ваш HTTPS-адрес и повторяет неудачные доставки.':
     'today CRM šalje potpisane JSON događaje na vašu HTTPS adresu i ponavlja neuspele isporuke.',
-  'today CRM, к последней воронке': 'today CRM, na poslednji levak',
+  'CRM 67, к последней воронке': 'CRM 67, na poslednji levak',
   'Webhook не найден': 'Webhook nije pronađen',
   'Webhook-адресов пока нет.': 'Još nema webhook adresa.',
   // копирование воронки и «Копировать в» (05.12.2026)

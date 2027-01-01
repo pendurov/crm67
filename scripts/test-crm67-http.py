@@ -501,6 +501,25 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["open_twin"]["id"]==copied[0]
         call("deals/bulk",dict(ids=copied,action="delete",loss_reason="Batch"))
         call(f"deals/{copied[0]}",status=404)
+        assert call("tasks/result-hints")["hints"]==[]
+        call(f"deals/{deal}/position",dict(board_position=2.5),"PUT")
+        assert call(f"deals/{deal}")["board_position"]==2.5
+        clone=call(f"deals/{deal}/duplicate",{},status=201)["id"]
+        assert call(f"deals/{clone}")["name"].endswith(" (копия)")
+        target=next(s["id"] for s in call("stages?pipeline_id=1") if s["kind"]=="won")
+        call(f"deals/{clone}",dict(stage_id=target,board_position=-0.25),"PATCH")
+        assert call(f"deals/{clone}")["board_position"]==-0.25
+        pipes=[p["id"] for p in call("pipelines") if not p["archived_at"]]
+        group=call("pipeline-groups",dict(name="Sales"))["id"]
+        call("pipeline-order",dict(items=[dict(group=group,pipelines=pipes)]),"PUT")
+        assert call("pipelines")[0]["group_id"]==group
+        call("pipeline-order",dict(items=[]),"PUT",status=409)
+        call(f"pipeline-groups/{group}",method="DELETE")
+        layout=call("pipelines/1/card-layout",dict(fields=["price","tags"],show_avatar=False),"PUT")
+        assert call("pipelines/1/card-layout")==layout
+        for field in ("deal-field-order","deal-fields-shown"):
+            call(field,dict(keys=["price","source"]),"PUT")
+            assert call(field)==["price","source"]
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

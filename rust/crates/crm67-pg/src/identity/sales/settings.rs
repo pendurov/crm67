@@ -53,6 +53,41 @@ impl Accounts {
         }
         let db = &mut *r.tx;
         let result = match (area, id) {
+            ("pipeline-groups", None) => {
+                let name = title(b)?;
+                let id:i64=query_scalar("INSERT INTO pipeline_groups(name,sort_order) SELECT $1,greatest(coalesce(max(sort_order),0),coalesce((SELECT max(sort_order) FROM pipelines),0))+1 FROM pipeline_groups RETURNING id").bind(name).fetch_one(&mut *db).await?;
+                json!({"id":id,"name":name})
+            }
+            ("pipeline-groups", Some(n)) => {
+                let name = title(b)?;
+                if query("UPDATE pipeline_groups SET name=$1 WHERE id=$2")
+                    .bind(name)
+                    .bind(n)
+                    .execute(&mut *db)
+                    .await?
+                    .rows_affected()
+                    != 1
+                {
+                    return Err("Запись не найдена".into());
+                }
+                json!({"id":n,"name":name})
+            }
+            ("drop-group", Some(n)) => {
+                if query("DELETE FROM pipeline_groups WHERE id=$1")
+                    .bind(n)
+                    .execute(&mut *db)
+                    .await?
+                    .rows_affected()
+                    != 1
+                {
+                    return Err("Запись не найдена".into());
+                }
+                json!({"ok":true})
+            }
+            ("pipeline-order", None) => menu_order(db, &b["items"]).await?,
+            ("card-layout" | "deal-field-order" | "deal-fields-shown", _) => {
+                layout(db, area, id, b).await?
+            }
             ("pipelines", None) => {
                 let name = title(b)?;
                 let n:i64=query_scalar("INSERT INTO pipelines(name,sort_order) SELECT $1,coalesce(max(sort_order),-1)+1 FROM pipelines RETURNING id")
@@ -192,4 +227,125 @@ impl Request {
             _ => Err("Запись не найдена".into()),
         }
     }
+}
+
+async fn menu_order(db: &mut sqlx_postgres::PgConnection, items: &Value) -> Result<Value> {
+    use std::collections::BTreeSet;
+    let bad = "Проверьте порядок воронок";
+    let mut pipes: BTreeSet<i64> =
+        query_scalar("SELECT id FROM pipelines WHERE archived_at IS NULL ORDER BY id FOR UPDATE")
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
+    let mut groups: BTreeSet<i64> =
+        query_scalar("SELECT id FROM pipeline_groups ORDER BY id FOR UPDATE")
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
+    let mut pos = 0i64;
+    for item in items.as_array().ok_or(bad)? {
+        let group = item["group"].as_i64();
+        let ids = if let Some(n) = group {
+            if !groups.remove(&n) || item.get("pipeline").is_some() {
+                return Err(bad.into());
+            }
+            pos += 1;
+            query("UPDATE pipeline_groups SET sort_order=$1 WHERE id=$2")
+                .bind(pos)
+                .bind(n)
+                .execute(&mut *db)
+                .await?;
+            serde_json::from_value::<Vec<i64>>(item["pipelines"].clone()).map_err(|_| bad)?
+        } else {
+            vec![item["pipeline"].as_i64().ok_or(bad)?]
+        };
+        for n in ids {
+            if !pipes.remove(&n) {
+                return Err(bad.into());
+            }
+            pos += 1;
+            query("UPDATE pipelines SET sort_order=$1,group_id=$2 WHERE id=$3")
+                .bind(pos)
+                .bind(group)
+                .bind(n)
+                .execute(&mut *db)
+                .await?;
+        }
+    }
+    if !pipes.is_empty() || !groups.is_empty() {
+        return Err("Список воронок изменился".into());
+    }
+    query("WITH archived AS (SELECT id,row_number() OVER(ORDER BY sort_order,id) n FROM pipelines WHERE archived_at IS NOT NULL)
+     UPDATE pipelines p SET sort_order=$1::bigint+a.n FROM archived a WHERE p.id=a.id").bind(pos).execute(db).await?;
+    Ok(json!({"ok":true}))
+}
+
+async fn layout(
+    db: &mut sqlx_postgres::PgConnection,
+    area: &str,
+    pipe: Option<i64>,
+    b: &Value,
+) -> Result<Value> {
+    let card = area == "card-layout";
+    let bad = "Проверьте поля сделки";
+    if area == "deal-fields-shown" && b.get("keys") == Some(&Value::Null) {
+        query("DELETE FROM app_settings WHERE key='deal_fields_shown'")
+            .execute(db)
+            .await?;
+        return Ok(Value::Null);
+    }
+    let keys: Vec<String> =
+        serde_json::from_value(b[if card { "fields" } else { "keys" }].clone()).map_err(|_| bad)?;
+    let mut allowed: std::collections::BTreeSet<String> =
+        query_scalar("SELECT 'field:'||id FROM custom_fields WHERE entity_type='deal'")
+            .fetch_all(&mut *db)
+            .await?
+            .into_iter()
+            .collect();
+    let standard = if card {
+        [
+            "client",
+            "updated",
+            "owner",
+            "price",
+            "source",
+            "tags",
+            "task",
+            "last_communication",
+        ]
+    } else {
+        [
+            "price",
+            "source",
+            "tags",
+            "description",
+            "owner",
+            "company",
+            "position",
+            "contact",
+        ]
+    };
+    allowed.extend(standard.into_iter().map(String::from));
+    if !(if card { 1..=7 } else { 0..=300 }).contains(&keys.len())
+        || !keys.iter().all(|k| allowed.remove(k))
+    {
+        return Err(bad.into());
+    }
+    let raw = json!(keys).to_string();
+    if card {
+        let show = b["show_avatar"] != false;
+        query("INSERT INTO deal_card_layouts(pipeline_id,fields_json,show_avatar) SELECT id,$2::jsonb,$3 FROM pipelines WHERE id=$1 ON CONFLICT(pipeline_id) DO UPDATE SET fields_json=excluded.fields_json,show_avatar=excluded.show_avatar RETURNING pipeline_id").bind(pipe).bind(raw).bind(i64::from(show)).fetch_optional(db).await?.ok_or("Запись не найдена")?;
+        return Ok(json!({"pipeline_id":pipe,"fields":keys,"show_avatar":show}));
+    }
+    query("INSERT INTO app_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(area.replace('-',"_")).bind(raw).execute(&mut *db).await?;
+    if area == "deal-field-order" {
+        let ids = keys
+            .iter()
+            .filter_map(|k| k.strip_prefix("field:")?.parse::<i64>().ok())
+            .collect::<Vec<_>>();
+        query("UPDATE custom_fields f SET sort_order=a.pos FROM unnest($1::bigint[]) WITH ORDINALITY a(id,pos) WHERE f.id=a.id AND f.entity_type='deal'").bind(ids).execute(db).await?;
+    }
+    Ok(json!(keys))
 }

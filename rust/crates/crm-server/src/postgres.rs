@@ -216,7 +216,8 @@ fn respond(result: Result<Response>) -> Response {
                 "Слишком много отправок" => error(429, &msg),
                 "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
-                "Список сделок изменился"
+                "Список воронок изменился"
+                | "Список сделок изменился"
                 | "Такая причина уже есть"
                 | "Причина уже стоит в сделках"
                 | "Контакт уже связан со сделкой"
@@ -464,6 +465,46 @@ async fn dispatch(
             }
             return Ok(res);
         }
+        (&Method::GET, ["tasks", "result-hints"]) => {
+            return Ok(ok(req
+                .result_hints(q.get("type").map_or("", String::as_str))
+                .await?));
+        }
+        (&Method::POST, ["deals", raw, "duplicate"]) => {
+            drop(req);
+            return Ok(reply(
+                201,
+                db.duplicate_deal(h, raw.parse().map_err(|_| "Проверьте номер")?)
+                    .await?,
+            ));
+        }
+        (&Method::PUT, ["deals", raw, "position"]) => {
+            drop(req);
+            let id = raw.parse().map_err(|_| "Проверьте номер")?;
+            db.save_sales(
+                h,
+                Kind::Deal,
+                Some(id),
+                &json!({"board_position":b["board_position"]}),
+            )
+            .await?;
+            return Ok(ok(json!({"ok":true})));
+        }
+        (&Method::PUT, [area @ ("pipeline-order" | "deal-fields-shown" | "deal-field-order")]) => {
+            drop(req);
+            return Ok(ok(db.configure(h, area, None, b).await?));
+        }
+        (&Method::DELETE, ["pipeline-groups", id]) => {
+            drop(req);
+            return Ok(ok(db
+                .configure(
+                    h,
+                    "drop-group",
+                    Some(id.parse().map_err(|_| "Проверьте номер")?),
+                    b,
+                )
+                .await?));
+        }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req
                 .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))
@@ -594,12 +635,15 @@ async fn dispatch(
             .await?;
             return Ok(ok(json!({"ok":true})));
         }
-        (&Method::POST, [area @ ("pipelines" | "stages" | "custom-fields")]) => {
+        (
+            &Method::POST,
+            [area @ ("pipelines" | "stages" | "custom-fields" | "pipeline-groups")],
+        ) => {
             drop(req);
             return Ok(ok(db.configure(h, area, None, b).await?));
         }
-        (&Method::PATCH, [area @ ("pipelines" | "stages"), raw])
-        | (&Method::PUT, ["pipelines", raw, area @ "stage-order"]) => {
+        (&Method::PATCH, [area @ ("pipelines" | "stages" | "pipeline-groups"), raw])
+        | (&Method::PUT, ["pipelines", raw, area @ ("stage-order" | "card-layout")]) => {
             let id = raw.parse().map_err(|_| "Проверьте номер")?;
             drop(req);
             return Ok(ok(db.configure(h, area, Some(id), b).await?));

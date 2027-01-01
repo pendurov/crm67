@@ -207,6 +207,16 @@ impl Request {
             .execute(&mut *self.tx)
             .await?;
         let mut cols = columns.join(",");
+        if kind == Kind::Deal
+            && let Some(position) = body.get("board_position")
+        {
+            let n = position
+                .as_f64()
+                .filter(|n| n.is_finite())
+                .ok_or("Проверьте позицию")?;
+            row["board_position"] = json!(n);
+            cols.push_str(",board_position");
+        }
         if kind == Kind::Deal && id.is_none() && row["name"] == "" {
             let number: i64 = query_scalar("SELECT nextval(pg_get_serial_sequence('deals','id'))")
                 .fetch_one(&mut *self.tx)
@@ -217,7 +227,10 @@ impl Request {
         }
         let select = format!("SELECT {cols} FROM jsonb_populate_record(NULL::{table},$1::jsonb)");
         let saved = if let Some(n) = id {
-            let reset = if kind == Kind::Deal && old["stage_id"] != row["stage_id"] {
+            let reset = if kind == Kind::Deal
+                && old["stage_id"] != row["stage_id"]
+                && body.get("board_position").is_none()
+            {
                 ",board_position=NULL"
             } else {
                 ""
@@ -283,7 +296,8 @@ impl Request {
             || input.keys().any(|k| {
                 !columns.contains(&k.as_str())
                     && k != "fields"
-                    && !(kind == Kind::Deal && k == "contact_ids")
+                    && !(kind == Kind::Deal
+                        && matches!(k.as_str(), "contact_ids" | "board_position"))
             })
         {
             return Err("Проверьте поля карточки".into());

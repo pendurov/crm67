@@ -119,7 +119,17 @@ impl Request {
                 "fields",
             ],
         );
-        data["stage_id"] = b["stage_id"].clone();
+        if b.is_null() {
+            let first:i64=query_scalar("SELECT target.id FROM deals d JOIN stages s ON s.id=d.stage_id JOIN stages target ON target.pipeline_id=s.pipeline_id WHERE d.id=$1 AND target.kind='active' ORDER BY target.sort_order,target.id LIMIT 1").bind(id).fetch_optional(&mut *self.tx).await?.ok_or("Укажите активный этап")?;
+            let mut name = data["name"].as_str().unwrap_or_default().to_owned();
+            while name.encode_utf16().count() > 247 {
+                name.pop();
+            }
+            data["name"] = json!(format!("{name} (копия)"));
+            data["stage_id"] = json!(first);
+        } else {
+            data["stage_id"] = b["stage_id"].clone();
+        }
         if !b["owner_id"].is_null() {
             data["owner_id"] = b["owner_id"].clone()
         }
@@ -256,5 +266,20 @@ impl Accounts {
         Ok(
             json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"ids":copies}),
         )
+    }
+}
+
+impl Accounts {
+    pub async fn duplicate_deal(&self, h: &HeaderMap, id: i64) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[DEALS_CREATE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/deals", "local", &route)
+            .await?;
+        let n = r.copy_sale(id, &Value::Null).await?;
+        r.tx.commit().await?;
+        Ok(json!({"id":n}))
     }
 }

@@ -216,9 +216,7 @@ impl Accounts {
         b: &Value,
         q: Option<filters::Params>,
     ) -> Result<Value> {
-        if h.contains_key(http::header::AUTHORIZATION) {
-            return Err("Нет прав".into());
-        }
+        let token = h.contains_key(http::header::AUTHORIZATION);
         let action = match op {
             "bulk-copy" => "copy",
             "bulk-delete" => "delete",
@@ -251,6 +249,14 @@ impl Accounts {
         {
             return Err("Нет прав".into());
         }
+        if token {
+            if op != "bulk-copy" || area != "deals" || u.role_kind != "owner" {
+                return Err("Нет прав".into());
+            }
+            if let Some(previous) = r.prior_copy("deals", b).await? {
+                return Ok(previous);
+            }
+        }
         let ids = r.batch_ids(b, q).await?;
         let mut copies = Vec::new();
         for &id in &ids {
@@ -262,10 +268,12 @@ impl Accounts {
                 r.batch_record(kind, id, action, b).await?
             }
         }
+        let result = json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"first_id":copies.first(),"ids":copies});
+        if token {
+            r.finish_copy(b, &result).await?;
+        }
         r.tx.commit().await?;
-        Ok(
-            json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"ids":copies}),
-        )
+        Ok(result)
     }
 }
 

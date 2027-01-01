@@ -543,8 +543,8 @@ with tempfile.TemporaryDirectory() as work:
         result=call("mcp",rpc("tools/call",name="get_lead",arguments=dict(lead_id=deal)),**agent)["result"]
         assert not result["isError"] and json.loads(result["content"][0]["text"])["id"]==deal,result
         assert call("mcp",rpc("tools/call",name="unknown"),**agent)["error"]["code"]==-32602
-        def invoke(name,**args):
-            result=call("mcp",rpc("tools/call",name=name,arguments=args),**agent)["result"]
+        def invoke(tool_name,**args):
+            result=call("mcp",rpc("tools/call",name=tool_name,arguments=args),**agent)["result"]
             assert not result["isError"],result
             return json.loads(result["content"][0]["text"])
         taskid=invoke("add_task",text="From MCP",complete_till=1900000000,lead_id=deal)["id"]
@@ -691,6 +691,16 @@ with tempfile.TemporaryDirectory() as work:
         sale=next(row for row in call("export/deals.csv") if row["name"]=="CSV test")
         assert sale["price"]=="124" and sale["company_name"]=="CSV Co" and sale["contact_name"]=="Test Person"
         assert sale["description"]=="one\ntwo"
+        retry=call("me/keys",dict(kind="mcp",name="Copy"),status=201)
+        agent={"Authorization":"Bearer "+retry["token"]}
+        assert invoke("copy_pipeline",pipeline_id=1,preview=True)["count"]>0
+        copy_args=dict(pipeline_id=1,name="Retry-safe",request_id="pipeline")
+        cloned=invoke("copy_pipeline",**copy_args)
+        assert invoke("copy_pipeline",**copy_args)==cloned
+        bulk_args=dict(lead_ids=[moving],status_id=1,request_id="leads")
+        clones=invoke("copy_leads",**bulk_args)
+        assert clones["copied"]==1 and invoke("copy_leads",**bulk_args)==clones
+        call("me/keys/"+str(retry["id"]),method="DELETE")
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

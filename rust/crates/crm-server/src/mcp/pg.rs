@@ -20,6 +20,40 @@ pub(crate) struct Front<'a>(&'a Accounts);
 
 impl Front<'_> {
     async fn internal(&self, req: Request, _reserved: bool, _paid: usize) -> Response {
+        if let Some(name) = req.uri().path().strip_prefix("/api/pipelines/") {
+            let Some((raw, action)) = name.split_once('/') else {
+                return denied(403);
+            };
+            let Ok(id) = raw.parse() else {
+                return denied(400);
+            };
+            let action = action.to_owned();
+            let (parts, body) = req.into_parts();
+
+            let preview = action == "copy-preview" && parts.method == Method::GET;
+            let data = if preview {
+                let q = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+                    .into_owned()
+                    .collect::<HashMap<_, _>>();
+                json!({"owner_id":q.get("owner_id"),"assign":q.get("assign")})
+            } else if action == "copy" && parts.method == Method::POST {
+                let Ok(raw) = to_bytes(body, 1024 * 1024).await else {
+                    return denied(413);
+                };
+                let Ok(data) = serde_json::from_slice(&raw) else {
+                    return denied(400);
+                };
+                data
+            } else {
+                return denied(403);
+            };
+            return crate::postgres::respond(
+                self.0
+                    .copy_pipeline(&parts.headers, id, &data, preview)
+                    .await
+                    .map(crate::postgres::ok),
+            );
+        }
         if req.method() != Method::GET {
             let (parts, body) = req.into_parts();
             let Ok(raw) = to_bytes(body, 1024 * 1024).await else {
@@ -28,6 +62,14 @@ impl Front<'_> {
             let Ok(b) = serde_json::from_slice(&raw) else {
                 return denied(400);
             };
+            if parts.uri.path() == "/api/deals/bulk-copy" && parts.method == Method::POST {
+                return crate::postgres::respond(
+                    self.0
+                        .bulk(&parts.headers, "deals", "bulk-copy", &b, None)
+                        .await
+                        .map(crate::postgres::ok),
+                );
+            }
             return crate::postgres::respond(
                 self.0
                     .mcp_write(&parts.headers, &parts.method, parts.uri.path(), &b)
@@ -82,7 +124,9 @@ pub(crate) async fn handle(db: &Accounts, method: Method, h: HeaderMap, body: Bo
         .tools
         .iter()
         .map(|t| {
-            let supported = if t.write {
+            let supported = if matches!(t.name(), "copy_pipeline" | "copy_leads") {
+                u.role_kind == "owner" && u.pipeline_ids.is_none()
+            } else if t.write {
                 matches!(
                     t.name(),
                     "add_task" | "complete_task" | "add_note" | "move_lead_stage"

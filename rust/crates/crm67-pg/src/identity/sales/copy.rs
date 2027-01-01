@@ -9,9 +9,7 @@ impl Accounts {
         b: &Value,
         preview: bool,
     ) -> Result<Value> {
-        if h.contains_key(http::header::AUTHORIZATION) {
-            return Err("Нет прав".into());
-        }
+        let token = h.contains_key(http::header::AUTHORIZATION);
         let route = Declaration::need(&[SETTINGS_PIPELINES, DEALS_CREATE]).with_handler(());
         let mut r = self
             .request(h, &Method::POST, "/api/pipelines", "local", &route)
@@ -21,6 +19,12 @@ impl Accounts {
             .filter(|u| u.role_kind == "owner" && u.pipeline_ids.is_none())
             .ok_or("Нет прав")?
             .id;
+        if token {
+            r.mcp_key()?;
+            if !preview && let Some(previous) = r.prior_copy(&format!("pipeline/{id}"), b).await? {
+                return Ok(previous);
+            }
+        }
         let owner = match &b["owner_id"] {
             Value::Null => None,
             s if s == "source" => None,
@@ -123,9 +127,11 @@ impl Accounts {
             .execute(&mut *db)
             .await?
             .rows_affected();
+        let result = json!({"id":pipeline,"name":name,"stage_id":stage,"copied":copied,"assigned":assigned,"hidden":hidden});
+        if token {
+            r.finish_copy(b, &result).await?;
+        }
         r.tx.commit().await?;
-        Ok(
-            json!({"id":pipeline,"name":name,"stage_id":stage,"copied":copied,"assigned":assigned,"hidden":hidden}),
-        )
+        Ok(result)
     }
 }

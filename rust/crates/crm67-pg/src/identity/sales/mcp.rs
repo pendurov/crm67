@@ -67,3 +67,47 @@ impl Accounts {
         Ok(json!({"ok":true,"id":id}))
     }
 }
+
+impl Request {
+    pub(super) fn mcp_key(&self) -> Result<i64> {
+        match &self.authentication.outcome {
+            Ok(Principal::Employee {
+                via: Some(Via::Mcp),
+                key_id: Some(n),
+                ..
+            }) => Ok(*n),
+            _ => Err("Нет прав".into()),
+        }
+    }
+    pub(super) async fn prior_copy(&mut self, scope: &str, b: &Value) -> Result<Option<Value>> {
+        let key = self.mcp_key()?;
+        let request = b["request_id"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty() && s.encode_utf16().count() <= 100)
+            .ok_or("Укажите request_id")?;
+        let hash = auth::hash(&format!("{scope}:{b}"));
+        query("DELETE FROM crm67_copy_requests WHERE created_at<now()-interval '30 days'")
+            .execute(&mut *self.tx)
+            .await?;
+        let row:Option<(String,String)>=query_as("SELECT fingerprint,result::text FROM crm67_copy_requests WHERE key_id=$1 AND request_id=$2")
+            .bind(key).bind(request).fetch_optional(&mut *self.tx).await?;
+        if let Some((fingerprint, result)) = row {
+            if hash != fingerprint {
+                return Err("Проверьте request_id, параметры изменились".into());
+            }
+            return Ok(Some(serde_json::from_str(&result)?));
+        }
+        query("INSERT INTO crm67_copy_requests(key_id,request_id,fingerprint,result) VALUES($1,$2,$3,'{}')").bind(key).bind(request).bind(hash).execute(&mut *self.tx).await?;
+        Ok(None)
+    }
+    pub(super) async fn finish_copy(&mut self, b: &Value, response: &Value) -> Result<()> {
+        let key = self.mcp_key()?;
+        query("UPDATE crm67_copy_requests SET result=$3::jsonb WHERE key_id=$1 AND request_id=$2")
+            .bind(key)
+            .bind(b["request_id"].as_str())
+            .bind(response.to_string())
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(())
+    }
+}

@@ -33,6 +33,11 @@ pub async fn migrate(pool: &PgPool) -> Result<()> {
             "cursors",
             include_str!("../migrations/0010_cursors.sql"),
         ),
+        (
+            11,
+            "copy_requests",
+            include_str!("../migrations/0011_copy_requests.sql"),
+        ),
     ]
     .into_iter()
     .map(|(id, name, sql)| {

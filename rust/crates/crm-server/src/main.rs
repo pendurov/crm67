@@ -6,6 +6,8 @@ mod files;
 mod health;
 #[path = "mcp/pg.rs"]
 mod mcp;
+#[path = "migration/pg.rs"]
+pub mod migration;
 #[cfg(test)]
 mod node_answers;
 pub mod picture;

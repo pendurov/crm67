@@ -33,7 +33,7 @@ use std::{
 
 pub const FILE_OUTAGE_AFTER: usize = 20;
 /// Её несут files_failed.json и summary.json: сбой прежней версии спрашивается снова.
-pub use crm_core::migration::csv::FILES_VERSION;
+pub use crm_core::migration_csv::FILES_VERSION;
 pub const MAX_FILE_BYTES: u64 = 200 * 1024 * 1024;
 const TOKEN_CHECK: Duration = Duration::from_secs(60);
 const GB: u64 = 1024 * 1024 * 1024;

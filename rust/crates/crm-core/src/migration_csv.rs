@@ -848,6 +848,8 @@ pub struct RemoteStep {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct RemoteDeal {
     #[serde(default)]
+    pub contacts: Vec<ContactCard>,
+    #[serde(default)]
     pub history: Vec<RemoteStep>,
     pub description: String,
     pub source: String,
@@ -864,6 +866,13 @@ pub struct RemoteTask {
     pub result: String,
 }
 
+impl DealRow {
+    pub fn contacts(&self) -> impl Iterator<Item = &ContactCard> {
+        self.contact
+            .iter()
+            .chain(self.extra.iter().flat_map(|x| &x.contacts))
+    }
+}
 pub fn stages(pipe: &PipelineRows) -> Vec<Value> {
     let kind = |key: &str| {
         if WON.contains(&key) {

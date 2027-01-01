@@ -4,8 +4,8 @@ const en: Record<string, string> = {
   'Проверьте тип и значения пользовательских полей': 'Check the types and values of your custom fields',
   'Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.':
     'Import deals with their contacts and companies. Review the plan and matches before importing.',
-  'Переносятся сделки, основной контакт, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.':
-    'Includes deals, their primary contacts, companies, text notes and deal tasks. Excludes attachments and records without deals. The connection lasts one hour.',
+  'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.':
+    'Includes deals, linked contacts, companies, text notes and deal tasks. Excludes attachments and records without deals. The connection lasts one hour.',
   'Проверьте адрес и данные подключения': 'Check the address and credentials',
   'Проверьте права доступа и данные подключения': 'Check access rights and credentials',
   'Проверьте объём выгрузки. Выберите меньше воронок': 'The export is too large. Select fewer pipelines',

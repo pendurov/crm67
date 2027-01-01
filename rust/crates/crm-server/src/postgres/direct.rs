@@ -299,8 +299,8 @@ async fn direct_postgres() -> Result<()> {
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"name":"Remote sales","_embedded":{"statuses":[{"id":100,"name":"Initial"},{"id":142,"name":"Won"}]}}),
-            json!({"_embedded":{"leads":[{"id":901,"created_at":1700000000,"updated_at":1700000099,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":81}]},"price":999}]}}),
-            json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"}]}}),
+            json!({"_embedded":{"leads":[{"id":901,"created_at":1700000000,"updated_at":1700000099,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":82},{"id":81,"is_main":true},{"id":82}]},"price":999}]}}),
+            json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"},{"id":82,"name":"Additional customer"}]}}),
             json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"params":{"text":"Remote note"}}]}}),
             json!({"_embedded":{"notes":[]}}),
             json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","complete_till":1767261600}]}}),
@@ -340,7 +340,11 @@ async fn direct_postgres() -> Result<()> {
             .relocation(&h, &Method::POST, plan, &Value::Null, Some((current, raw)))
             .await?;
         for k in ["deals", "contacts", "notes", "tasks"] {
-            assert_eq!(view["plan"]["counts"][k], n, "{view}")
+            assert_eq!(
+                view["plan"]["counts"][k],
+                if k == "contacts" { 2 * n } else { n },
+                "{view}"
+            )
         }
         let view = db
             .relocation(

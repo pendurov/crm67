@@ -238,7 +238,7 @@ impl Request {
                 if found.contains_key(&d.id) {
                     continue;
                 }
-                if let Some(c) = &d.contact {
+                for c in d.contacts() {
                     contacts.insert(c.id.as_str());
                 }
                 for c in &d.companies {
@@ -279,7 +279,7 @@ impl Request {
                 .deals
                 .iter()
                 .filter(|d| !found.contains_key(&d.id))
-                .filter_map(|d| d.contact.as_ref())
+                .flat_map(|d| d.contacts())
             {
                 candidates
                     .entry(c.id.as_str())
@@ -350,7 +350,7 @@ impl Request {
             .mapped(
                 Kind::Contact,
                 rows()
-                    .filter_map(|d| d.contact.as_ref().map(|c| c.id.as_str()))
+                    .flat_map(|d| d.contacts().map(|c| c.id.as_str()))
                     .collect(),
             )
             .await?;
@@ -431,8 +431,8 @@ impl Request {
                 }
                 let company =
                     |c: &Option<String>| c.as_ref().and_then(|key| companies.get(key)).copied();
-                let mut contact = None;
-                if let Some(c) = &d.contact {
+                let mut linked = Vec::new();
+                for c in d.contacts() {
                     let id = if let Some(id) = contacts.get(&c.id) {
                         *id
                     } else {
@@ -448,12 +448,16 @@ impl Request {
                         contacts.insert(c.id.clone(), id);
                         id
                     };
-                    contact = Some(id);
+                    linked.push(id);
                 }
                 let stage = stages.get(d.stage.as_deref().unwrap_or("")).ok_or(BAD)?;
                 let id:i64=query_scalar("INSERT INTO deals(name,price,owner_id,stage_id,contact_id,company_id,tags,created_at,updated_at,description,source)
                     VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now()),$10,$11) RETURNING id")
-                    .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(contact).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).bind(d.extra.as_ref().map_or("",|x|x.description.as_str())).bind(d.extra.as_ref().map_or("",|x|x.source.as_str())).fetch_one(&mut *self.tx).await?;
+                    .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(linked.first().copied()).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).bind(d.extra.as_ref().map_or("",|x|x.description.as_str())).bind(d.extra.as_ref().map_or("",|x|x.source.as_str())).fetch_one(&mut *self.tx).await?;
+                if linked.len() > 1 {
+                    query("INSERT INTO deal_contacts(deal_id,contact_id) SELECT $1,unnest($2::bigint[]) ON CONFLICT DO NOTHING")
+                        .bind(id).bind(&linked[1..]).execute(&mut *self.tx).await?;
+                }
                 self.link_source(job, "deal", &d.id, id).await?;
                 if let Some(extra) = &d.extra {
                     self.fields(Kind::Deal, id, fields.get(&("deal".into(), d.id.clone())))

@@ -310,8 +310,16 @@ pub fn pipeline(
         if !seen.insert(key.clone()) {
             continue;
         }
-        let contact = link(d, "contacts")
-            .and_then(|id| Some((id.clone(), *people.get(&id)?)))
+        let mut linked = BTreeSet::new();
+        let mut cards = link(d, "contacts")
+            .into_iter()
+            .chain(
+                list(&d["_embedded"]["contacts"])
+                    .iter()
+                    .filter_map(|r| id(&r["id"])),
+            )
+            .filter(|key| linked.insert(key.clone()))
+            .filter_map(|id| Some((id.clone(), *people.get(&id)?)))
             .map(|(id, v)| ContactCard {
                 id,
                 name: text(&v["name"]),
@@ -321,11 +329,18 @@ pub fn pipeline(
                 position: field(v, "POSITION"),
                 company: link(v, "companies"),
             });
+        let contact = cards.next();
+        let contacts: Vec<_> = cards.collect();
         let company = link(d, "companies");
         let mut companies = vec![];
         for key in company
             .iter()
-            .chain(contact.iter().filter_map(|p| p.company.as_ref()))
+            .chain(
+                contact
+                    .iter()
+                    .chain(&contacts)
+                    .filter_map(|p| p.company.as_ref()),
+            )
             .collect::<BTreeSet<_>>()
         {
             if let Some(v) = firms.get(key) {
@@ -386,6 +401,7 @@ pub fn pipeline(
             companies,
             notes: messages,
             extra: Some(Box::new(RemoteDeal {
+                contacts,
                 history: history(events.remove(&key).unwrap_or_default(), &stages, d, &stage),
                 description: text(&d["description"]),
                 source: text(&d["source"]),

@@ -4,8 +4,8 @@ const sr: Record<string, string> = {
   'Проверьте тип и значения пользовательских полей': 'Proverite tip i vrednosti dodatnih polja',
   'Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.':
     'Prenesite poslove sa kontaktima i firmama. Proverite plan i podudaranja pre upisa.',
-  'Переносятся сделки, основной контакт, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.':
-    'Prenose se poslovi, glavni kontakt, firme, tekstualne beleške i zadaci poslova. Prilozi i zapisi bez poslova nisu uključeni. Veza traje jedan sat.',
+  'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.':
+    'Prenose se poslovi, povezani kontakti, firme, tekstualne beleške i zadaci poslova. Prilozi i zapisi bez poslova nisu uključeni. Veza traje jedan sat.',
   'Проверьте адрес и данные подключения': 'Proverite adresu i podatke za povezivanje',
   'Проверьте права доступа и данные подключения': 'Proverite prava pristupa i podatke za povezivanje',
   'Проверьте объём выгрузки. Выберите меньше воронок': 'Izvoz je prevelik. Izaberite manje prodajnih levaka',

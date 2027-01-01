@@ -3,6 +3,7 @@ use super::*;
 use sqlx_postgres::PgConnection;
 use std::collections::HashSet;
 
+mod editor;
 type Rule = (i64, String, String);
 
 async fn rules(db: &mut PgConnection, stage: i64) -> Result<Vec<Rule>> {
@@ -17,10 +18,16 @@ pub(super) async fn enter(
     author: Option<i64>,
 ) -> Result<()> {
     let start = rules(db, stage).await?;
-    run(db, id, start, author).await
+    run(db, id, start, author).await.map(|_| ())
 }
 
-async fn run(db: &mut PgConnection, id: i64, start: Vec<Rule>, author: Option<i64>) -> Result<()> {
+async fn run(
+    db: &mut PgConnection,
+    id: i64,
+    start: Vec<Rule>,
+    author: Option<i64>,
+) -> Result<bool> {
+    let mut fired = false;
     let now = SystemTime::now();
     let mut stack = start.into_iter().map(|r| (r, 0)).collect::<Vec<_>>();
     while let Some(((rule, action, raw), depth)) = stack.pop() {
@@ -114,13 +121,14 @@ async fn run(db: &mut PgConnection, id: i64, start: Vec<Rule>, author: Option<i6
             .bind(message)
             .execute(&mut *db)
             .await?;
+        fired = true;
         query("INSERT INTO stage_trigger_runs(trigger_id,deal_id) VALUES($1,$2)")
             .bind(rule)
             .bind(id)
             .execute(&mut *db)
             .await?;
     }
-    Ok(())
+    Ok(fired)
 }
 
 impl Accounts {

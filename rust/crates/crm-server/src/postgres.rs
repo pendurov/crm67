@@ -370,6 +370,30 @@ async fn dispatch(
             db.update_report_config(h, b).await?;
             return Ok(ok(json!({"ok":true})));
         }
+        (&Method::GET, ["pipelines", id, area @ ("automations" | "triggers")]) => {
+            return Ok(ok(req
+                .pipeline_rules(
+                    id.parse().map_err(|_| "Проверьте номер")?,
+                    *area == "automations",
+                )
+                .await?));
+        }
+        (&Method::POST, ["stages", id, "triggers"] | ["triggers", id, "apply"])
+        | (&Method::PATCH | &Method::DELETE, ["triggers", id])
+        | (&Method::PUT | &Method::DELETE, ["stages", id, "automation"]) => {
+            drop(req);
+            let op = match parts.get(2) {
+                Some(&"triggers") => "create",
+                Some(&"automation") => "automation",
+                Some(&"apply") => "apply",
+                _ => "edit",
+            };
+            return Ok(reply(
+                if op == "create" { 201 } else { 200 },
+                db.edit_rule(h, m, id.parse().map_err(|_| "Проверьте номер")?, op, b)
+                    .await?,
+            ));
+        }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req
                 .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))

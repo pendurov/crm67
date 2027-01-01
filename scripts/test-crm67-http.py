@@ -122,6 +122,17 @@ with tempfile.TemporaryDirectory() as work:
         assert call("loss-reasons/order",dict(ids=ids),"PUT")[0]["id"]==reason
         assert call(f"loss-reasons/{reason}",dict(name="Closed",hidden=True),"PATCH")["reason"]["hidden"]==1
         call(f"loss-reasons/{reason}",method="DELETE")
+        call("stages/1/triggers",dict(action="stage",config={"stage_id":1}),status=400)
+        rule=call("stages/1/triggers",dict(action="tag",config={"tags":"auto"}),status=201)["id"]
+        assert call(f"triggers/{rule}/apply",{})=={"total":1,"done":1}
+        assert call("deals/facets?pipeline_id=1")["tags"]==[["auto",1]]
+        call(f"triggers/{rule}",dict(action="tag",event="idle",idle_days=5,config={"tags":"idle"}),"PATCH")
+        assert call("pipelines/1/triggers")[0]["idle_days"]==5
+        call("stages/1/automation",dict(task_title="Follow up",due_days=1),"PUT")
+        assert call("pipelines/1/automations")[0]["task_title"]=="Follow up"
+        call("stages/1/automation",method="DELETE")
+        call(f"triggers/{rule}",method="DELETE")
+        assert not call("pipelines/1/triggers")
         assert not call("me/donate-reminder")["due"]
         call("me/share-reminder/seen", {})
         fid = json.loads(transfer(f"deal/{deal}", b"attachment", 201))["id"]

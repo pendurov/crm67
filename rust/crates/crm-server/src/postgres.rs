@@ -155,6 +155,19 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         }
     };
     let path = parts.uri.path().trim_end_matches('/');
+    if let Some(token) = path.strip_prefix("/api/public/forms/")
+        && !token.contains('/')
+        && matches!(method, Method::GET | Method::POST)
+    {
+        let ip = parts
+            .extensions
+            .get::<std::net::SocketAddr>()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_default();
+        let post = method == Method::POST;
+        let result = app.db.public_form(token, &ip, post.then_some(&data)).await;
+        return respond(result.map(|v| reply(if post { 201 } else { 200 }, v)));
+    }
     let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect();
@@ -182,6 +195,8 @@ fn respond(result: Result<Response>) -> Response {
                 | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
+                "Слишком много отправок" => error(429, &msg),
+                "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
                 "Email уже используется" => error(409, &msg),
                 "Запись не найдена" | "Задача не найдена" => {
@@ -304,6 +319,19 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::GET | &Method::POST, ["pipelines", raw, "forms"]) => {
+            let pipe = raw.parse().map_err(|_| "Проверьте воронку")?;
+            if m == Method::GET {
+                return Ok(ok(req.forms(pipe).await?));
+            }
+            drop(req);
+            return Ok(reply(201, db.edit_form(h, Some(pipe), None, b).await?));
+        }
+        (&Method::PATCH, ["forms", raw]) => {
+            let id = raw.parse().map_err(|_| "Проверьте форму")?;
+            drop(req);
+            return Ok(ok(db.edit_form(h, None, Some(id), b).await?));
+        }
         (&Method::GET, ["reports", "settings"]) => {
             let pipe = q
                 .get("pipeline_id")

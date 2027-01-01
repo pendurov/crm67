@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Звонки и сообщения подключений (мостик к телефонии и мессенджерам).
 //! Приём событий мостика — bridge.rs, привязка к сделке — resolve.rs, автоответ — autoreply.rs.
 //! Почта: mail.rs (письма мостика) и mail_files.rs (их вложения).
@@ -15,29 +16,10 @@ use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
 use regex::Regex;
 use rusqlite::{Connection, OptionalExtension, Result};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
+
 use std::sync::LazyLock;
 
-// HMAC-SHA256 (RFC 2104) без отдельного крейта: ключ разговора и подпись вебхука.
-pub fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut key = [0u8; 64];
-    if secret.len() > 64 {
-        key[..32].copy_from_slice(&Sha256::digest(secret));
-    } else {
-        key[..secret.len()].copy_from_slice(secret);
-    }
-    let pad = |byte: u8| key.map(|k| k ^ byte);
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(0x5c))
-        .chain_update(inner)
-        .finalize()
-        .into()
-}
-
+pub use crate::auth::hmac_sha256;
 // peerPhones: телефоны собеседника. У telegram и email без «+» номера нет;
 // суффикс мостика WhatsApp («79161234567@c.us») к номеру не относится.
 pub(crate) fn peer_phones(channel: Option<&str>, peer: &str) -> Vec<String> {

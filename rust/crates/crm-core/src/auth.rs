@@ -520,3 +520,37 @@ pub fn url_token() -> Result<String> {
     use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
     Ok(BASE64_URL_SAFE_NO_PAD.encode(manage::random::<32>()?))
 }
+
+// HMAC-SHA256 (RFC 2104) без отдельного крейта: ключ разговора и подпись вебхука.
+pub fn hmac_sha256(secret: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut key = [0u8; 64];
+    if secret.len() > 64 {
+        key[..32].copy_from_slice(&Sha256::digest(secret));
+    } else {
+        key[..secret.len()].copy_from_slice(secret);
+    }
+    let pad = |byte: u8| key.map(|k| k ^ byte);
+    let inner = Sha256::new()
+        .chain_update(pad(0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(pad(0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+pub fn form_signature(secret: &str, token: &str, ts: &str) -> String {
+    manage::hex(&hmac_sha256(secret.as_bytes(), format!("{token}.{ts}").as_bytes())[..16])
+}
+
+pub fn form_age(secret: &str, token: &str, stamp: &str, now: i64) -> Option<i64> {
+    let (ts, mac) = stamp.split_once('.')?;
+    if ts.len() != 13 || !ts.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let expected = form_signature(secret, token, ts);
+    let valid: bool = subtle::ConstantTimeEq::ct_eq(mac.as_bytes(), expected.as_bytes()).into();
+    valid.then(|| now - ts.parse::<i64>().unwrap_or_default())
+}

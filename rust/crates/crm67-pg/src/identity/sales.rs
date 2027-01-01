@@ -520,3 +520,5 @@ mod settings;
 mod views;
 
 mod duplicates;
+
+mod forms;

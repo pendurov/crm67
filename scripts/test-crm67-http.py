@@ -199,6 +199,25 @@ with tempfile.TemporaryDirectory() as work:
         call(f"companies/{twin}",dict(name="Updated"),"PATCH")
         call(undo,{},status=409)
         assert call(f"companies/{twin}")["name"] == "Updated"
+        form_path = "pipelines/1/forms"
+        form = call(form_path, dict(title="Site"),status=201)
+        assert call(form_path)[0]["token"] == form["token"]
+        public = "public/forms/"+form["token"]
+        owner, cookie = cookie, ""
+        stamp = call(public)["stamp"]
+        assert "id" not in call(public,dict(website_hidden="spam"),status=201)
+        payload = dict(stamp=stamp,email="Visitor@example.test",message="Request")
+        lead = call(public,payload,status=201)["id"]
+        assert call(public,payload,status=201)["id"] == lead
+        cookie = owner
+        row = call("inbox")[0]
+        assert row["id"] == lead and row["repeats"] == 1 and "2 секунд" in row["suspicious"]
+        assert any(n["id"]=="suspicious" for n in call("notifications"))
+        call(f"inbox/{lead}/not-spam",{})
+        call(f"inbox/{lead}/reject",{})
+        call("forms/"+str(form["id"]),dict(title="Site",active=False),"PATCH")
+        call(public,status=404)
+        call(public,payload,status=404)
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

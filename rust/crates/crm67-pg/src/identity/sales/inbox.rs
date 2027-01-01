@@ -2,7 +2,7 @@
 use super::*;
 use crm_core::sales_values as values;
 
-fn field<'a>(b: &'a Value, key: &str, max: usize) -> Result<&'a str> {
+pub(super) fn field<'a>(b: &'a Value, key: &str, max: usize) -> Result<&'a str> {
     let s = match b.get(key) {
         None => "",
         Some(v) => v.as_str().ok_or("Проверьте поля заявки")?.trim(),

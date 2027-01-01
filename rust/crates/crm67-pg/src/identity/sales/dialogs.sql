@@ -1,6 +1,9 @@
 -- CRM 67 — изменённая версия today CRM, 2027-01-01.
 SELECT to_jsonb(x)::text FROM (
- SELECT t.place||':'||t.conv_key AS id,t.conv_key AS thread,t.channel,i.name AS channel_title,
+ SELECT t.place||':'||t.conv_key AS id,t.conv_key AS thread,t.channel,
+ CASE WHEN i.hosted_id IS NULL THEN i.name ELSE
+   (SELECT ch->>'title' FROM jsonb_array_elements(i.channels_json) ch WHERE ch->>'code'=t.channel LIMIT 1)
+ END AS channel_title,
  d.id AS deal_id,l.id AS lead_id,r.id AS chat_id,d.name AS deal_name,l.title AS lead_title,
  coalesce(s.pipeline_id,l.pipeline_id,r.pipeline_id) AS pipeline_id,d.stage_id,s.name AS stage_name,
  s.color AS stage_color,d.owner_id,u.name AS owner_name,

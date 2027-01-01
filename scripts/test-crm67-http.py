@@ -1011,7 +1011,9 @@ with tempfile.TemporaryDirectory() as work:
             leads.add(call("v1/messages",incoming,status=201,**ht_auth)["inbox_lead_id"])
         assert len(leads)==9
         call(f"deals/{moving}/messages",dict(channel="telegram",to="ht:42",text="unrelated"),status=400)
-        thread=next(v["thread"] for v in call("chats?channel=telegram") if v["last_id"]==got["id"])
+        dialog=next(v for v in call("chats?channel=telegram") if v["last_id"]==got["id"])
+        assert dialog["channel_title"]=="Telegram"
+        thread=dialog["thread"]
         answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Hello via Helpteo"),status=201)
         for _ in range(100):
             sent_ht=[(h,raw) for h,raw in deliveries if json.loads(raw)["data"].get("text")=="Hello via Helpteo"]

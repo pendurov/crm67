@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: звонки и переписка из подключений на экране. Здесь только расчёты
 // без React: какие записи ленты собираются в окно переписки, подписи звонков, время, галочки. Вёрстка —
 // src/CommsCall.tsx и src/CommsThread.tsx. Сторож — tests/comms-view.test.js
@@ -19,6 +20,11 @@ const CHANNEL_TITLES: Partial<Record<string, string>> = {
   whatsapp: 'WhatsApp',
   telegram: 'Telegram',
   max: 'MAX',
+  website: t('Сайт'),
+  wwchat: 'WWChat',
+  avito: 'Avito',
+  facebook: 'Facebook',
+  instagram: 'Instagram',
   vk: 'VK',
   viber: 'Viber',
   sms: 'SMS',

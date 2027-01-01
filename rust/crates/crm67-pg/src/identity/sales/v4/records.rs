@@ -125,6 +125,9 @@ fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
 
 fn present(area: &str, r: &Value, with: &[&str]) -> Value {
     match area {
+        "events" => {
+            json!({"id":r["event_id"],"type":r["event_type"],"entity_id":r["entity_id"],"entity_type":"lead","created_by":r["created_by"],"created_at":r["created"],"account_id":1,"value_before":r["value_before"],"value_after":r["value_after"],"_links":{"self":{"href":format!("/api/v4/events/{}",r["event_id"].as_str().unwrap_or_default())}}})
+        }
         "history" => {
             let label = match r["entity_type"].as_str() {
                 Some("leads") => "lead",
@@ -171,7 +174,7 @@ impl Request {
             }
         };
         let page = get("page", 1)?;
-        let limit = get("limit", 50)?.min(250);
+        let limit = get("limit", 50)?.min(if path == ["events"] { 100 } else { 250 });
         let offset = (page - 1)
             .checked_mul(limit)
             .filter(|v| *v <= i32::MAX as i64)
@@ -221,6 +224,7 @@ impl Request {
         }
         let source = match area {
             "history" => include_str!("history.sql"),
+            "events" => include_str!("events.sql"),
             "leads" => DEALS,
             "contacts" => "SELECT * FROM contacts",
             "companies" => "SELECT * FROM companies",
@@ -290,7 +294,9 @@ impl Request {
             );
         }
         let mut filters = std::collections::BTreeMap::<String, Vec<String>>::new();
-        let mut order = if area == "history" {
+        let mut order = if area == "events" {
+            "x.created_at DESC,x.event_id DESC"
+        } else if area == "history" {
             "x.created_at DESC,x.entity_type,x.id DESC"
         } else {
             "x.id"
@@ -314,6 +320,10 @@ impl Request {
                     continue;
                 }
                 "filter[state]" if area == "unsorted" => continue,
+                "filter[entity]" if area == "events" && v == "lead" => continue,
+                "filter[type]" if area == "events" => "x.event_type",
+                "filter[entity_id]" if area == "events" => "x.entity_id",
+                "filter[pipeline_id]" if area == "events" => "x.pipeline_id",
                 "filter[id]" => "x.id",
                 "filter[responsible_user_id]" if cards || area == "tasks" => {
                     "coalesce(x.owner_id::text,'unassigned')"
@@ -368,6 +378,12 @@ impl Request {
                         _ => return Err(BAD.into()),
                     };
                     order = format!("{by} {v},x.id {v}");
+                    if area == "events" {
+                        order.push_str(",x.event_id")
+                    }
+                    if area == "history" {
+                        order.push_str(",x.entity_type")
+                    }
                     continue;
                 }
                 _ => {

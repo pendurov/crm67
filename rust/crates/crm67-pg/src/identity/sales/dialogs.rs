@@ -187,3 +187,58 @@ impl Request {
             .collect::<serde_json::Result<_>>()?)
     }
 }
+
+impl Accounts {
+    pub async fn link_conversation(
+        &self,
+        h: &HeaderMap,
+        deal: i64,
+        thread: &str,
+        contact: i64,
+    ) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route =
+            Declaration::need(&[DEALS_EDIT, SEE_NOTES, SEE_CONTACT_DETAILS]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/deals", "local", &route)
+            .await?;
+        r.require_visible(Kind::Deal, deal).await?;
+        r.require_visible(Kind::Contact, contact).await?;
+        let actor = r.user().ok_or("Нет прав")?.id;
+        let name: String = query_scalar(
+            "SELECT c.name FROM deal_contacts dc JOIN contacts c ON c.id=dc.contact_id
+            WHERE dc.deal_id=$1 AND dc.contact_id=$2 AND c.deleted_at IS NULL FOR SHARE OF dc,c",
+        )
+        .bind(deal)
+        .bind(contact)
+        .fetch_optional(&mut *r.tx)
+        .await?
+        .ok_or("Проверьте контакт сделки")?;
+        let (last,title):(i64,String)=query_as("SELECT c.id,coalesce((SELECT ch->>'title' FROM jsonb_array_elements(l.channels_json) ch WHERE ch->>'code'=c.channel LIMIT 1),c.channel)
+            FROM deal_communications c JOIN integration_links l ON l.id=c.integration_id
+            WHERE c.deal_id=$1 AND c.conv_key=$2 AND c.kind='message' AND c.source='integration' AND c.channel IS NOT NULL AND c.peer<>''
+            ORDER BY c.id DESC LIMIT 1 FOR UPDATE OF c")
+            .bind(deal).bind(thread).fetch_optional(&mut *r.tx).await?.ok_or("Переписка не найдена")?;
+        query("INSERT INTO channel_peers(integration_id,channel,peer,contact_id)
+            SELECT DISTINCT integration_id,channel,peer,$3::bigint FROM deal_communications
+            WHERE deal_id=$1 AND conv_key=$2 AND kind='message' AND source='integration' AND integration_id IS NOT NULL AND channel IS NOT NULL AND peer<>''
+            ON CONFLICT(integration_id,channel,peer) DO UPDATE SET contact_id=excluded.contact_id")
+            .bind(deal).bind(thread).bind(contact).execute(&mut *r.tx).await?;
+        let changed=query("UPDATE deal_communications SET contact_id=$3 WHERE deal_id=$1 AND conv_key=$2 AND integration_id IS NOT NULL")
+            .bind(deal).bind(thread).bind(contact).execute(&mut *r.tx).await?.rows_affected();
+        query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
+            .bind(deal)
+            .bind(actor)
+            .bind(format!("Переписка {title} привязана к контакту: {name}"))
+            .execute(&mut *r.tx)
+            .await?;
+        query("SELECT pg_notify('crm67_communications',$1)")
+            .bind(json!({"what":"status","communication_id":last}).to_string())
+            .execute(&mut *r.tx)
+            .await?;
+        r.tx.commit().await?;
+        Ok(json!({"ok":true,"changed":changed}))
+    }
+}

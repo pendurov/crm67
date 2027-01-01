@@ -765,6 +765,12 @@ with tempfile.TemporaryDirectory() as work:
         assert profile["call"] and profile["channels"][0]["code"]=="helpdesk"
         message=call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="Reply"),status=201)
         assert message["status"]=="pending"
+        person=call("contacts",dict(name="Bridge client"))["id"]
+        bind=f"deals/{moving}/conversations/{message['thread']}/link-contact"
+        call(bind,dict(contact_id=person),status=400)
+        call(f"deals/{moving}/contacts",dict(contact_id=person),status=201)
+        assert call(bind,dict(contact_id=person))["changed"]>=3
+        assert next(m for m in call(f"deals/{moving}")["communications"] if m["id"]==attached["id"])["contact_id"]==person
         thread=call("chats?q=Sender&channel=helpdesk")[0]["thread"]
         answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Thanks"),status=201)
         assert answer["inbox_lead_id"]==got["inbox_lead_id"]

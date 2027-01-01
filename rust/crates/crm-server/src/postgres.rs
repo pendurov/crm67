@@ -520,6 +520,17 @@ async fn dispatch(
                 )
                 .await?));
         }
+        (&Method::POST, ["deals", id, "conversations", thread, "link-contact"]) => {
+            drop(req);
+            return Ok(ok(db
+                .link_conversation(
+                    h,
+                    id.parse().map_err(|_| "Проверьте сделку")?,
+                    thread,
+                    b["contact_id"].as_i64().ok_or("Проверьте контакт")?,
+                )
+                .await?));
+        }
         (&Method::POST, ["deals", id, "communications", cid, "retry"]) => {
             drop(req);
             return Ok(ok(db

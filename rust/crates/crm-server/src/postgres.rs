@@ -293,6 +293,7 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
+                "Шаг пинга — от 1 до 30 рабочих дней" => error(400, &msg),
                 "Слишком много отправок" => error(429, &msg),
                 "Сообщение не найдено" | "Переписка не найдена" | "Форма не найдена" => {
                     error(404, &msg)
@@ -420,7 +421,12 @@ async fn dispatch(
         || (m == Method::PUT
             && matches!(
                 resource,
-                "me/theme" | "me/lang" | "me/skin" | "me/report-prefs" | "me/entity-columns"
+                "me/ping-days"
+                    | "me/theme"
+                    | "me/lang"
+                    | "me/skin"
+                    | "me/report-prefs"
+                    | "me/entity-columns"
             ))
     {
         drop(req);

@@ -112,6 +112,11 @@ with tempfile.TemporaryDirectory() as work:
         assert call("tag-colors") == {}
         call("me/theme", dict(theme="light"), "PUT")
         assert call("me")["theme"] == "light"
+        for days in [1,30,3]:
+            assert call("me/ping-days",dict(days=days),"PUT")=={"days":days}
+            assert call("me")["ping_days"]==days
+        for days in [0,31,1.5,"2"]:
+            call("me/ping-days",dict(days=days),"PUT",status=400)
         call("me/presence", {})
         assert call("settings", dict(name="Test CRM"), "PATCH")["name"] == "Test CRM"
         call("settings", dict(currency="invalid"), "PATCH", status=400)

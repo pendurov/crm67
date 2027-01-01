@@ -202,6 +202,17 @@ impl Accounts {
             query("INSERT INTO report_prefs(user_id,state_json) VALUES($1,$2::jsonb) ON CONFLICT(user_id) DO UPDATE SET state_json=excluded.state_json")
             .bind(me).bind(b["state"].to_string()).execute(&mut *req.tx).await?;
             json!({"ok":true})
+        } else if resource == "me/ping-days" {
+            let days = b["days"]
+                .as_f64()
+                .filter(|n| n.fract() == 0. && (1.0..=30.0).contains(n))
+                .ok_or("Шаг пинга — от 1 до 30 рабочих дней")? as i64;
+            query("UPDATE users SET ping_days=$1 WHERE id=$2")
+                .bind(days)
+                .bind(me)
+                .execute(&mut *req.tx)
+                .await?;
+            json!({"days":days})
         } else if resource == "me/presence" {
             query("INSERT INTO user_presence(user_id,minute) VALUES($1,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')) ON CONFLICT DO NOTHING").bind(me).execute(&mut *req.tx).await?;
             json!({"ok":true})

@@ -46,3 +46,5 @@ pub mod sales_values {
     pub use crate::shared::{fields::field_options, pipelines::NEW_STAGES};
     pub use crate::sql::duplicates::{company, dup_keys, inn, inn_field, person as person_key};
 }
+
+pub mod view_filter;

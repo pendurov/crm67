@@ -65,6 +65,20 @@ with tempfile.TemporaryDirectory() as work:
         for path in ["pipelines", "pipeline-groups", "pipeline-favorites", "users", "user-groups",
                      "custom-fields", "me/deal-filters", "stages?pipeline_id=1", "tasks", "inbox"]:
             assert isinstance(call(path), list)
+        assert call("pipeline-favorites/1", {}, "PUT") == [1]
+        assert call("pipeline-favorites", dict(ids=[1]), "PUT") == [1]
+        call("pipeline-favorites", dict(ids=[1,1]), "PUT", status=400)
+        assert call("pipeline-favorites/1", method="DELETE") == []
+        report = call("me/reports", dict(name="Day", tab="day", filters={"mine":True}), status=201)
+        saved = "me/reports/" + str(report["id"])
+        assert call(saved, dict(name="Today"), "PATCH")["filters"]["mine"]
+        call("me/reports", dict(name="Today", tab="day", filters={}), status=409)
+        criteria = dict.fromkeys("preset name owner source tag priceFrom priceTo createdFrom createdTo".split(), "")
+        criteria["stageIds"] = []
+        item = call("me/deal-filters", dict(name="Test", filter=criteria))
+        assert call("me/deal-filters", dict(name="test", filter=criteria))["id"] == item["id"]
+        call("me/deal-filters/" + str(item["id"]), method="DELETE")
+        assert call("me/deal-filters") == []
         assert call("settings")["currency"] == "RUB"
         assert call("tag-colors") == {}
         call("me/theme", dict(theme="light"), "PUT")
@@ -203,6 +217,8 @@ with tempfile.TemporaryDirectory() as work:
         assert next(row for row in call("users") if row["id"] == uid)["group_name"] == "Service"
         owner = cookie
         call("login", employee)
+        assert call("me/reports") == []
+        call(saved, method="DELETE", status=404)
         assert call("me")["role_id"] == role
         assert not call("deals")
         call(report, status=403)
@@ -214,6 +230,8 @@ with tempfile.TemporaryDirectory() as work:
         transfer(f"deal/{deal}", b"denied", 403)
         staff = cookie
         cookie = owner
+        assert call("me/reports")[0]["name"] == "Today"
+        call(saved, method="DELETE")
         changes = dict(name="Updated", rights=["tasks.edit"], pipeline_scope="assigned", deal_scope="own")
         edited = call(f"roles/{role}", changes, "PATCH")
         assert edited["users"] == 1 and "tasks.edit" in edited["rights"]

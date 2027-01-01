@@ -189,6 +189,7 @@ fn respond(result: Result<Response>) -> Response {
                 }
                 "Нельзя удалить эту роль"
                 | "Не больше пяти действующих ключей"
+                | "Название уже занято"
                 | "Название отдела занято"
                 | "Название роли занято"
                 | "У роли есть сотрудники"
@@ -302,6 +303,36 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::POST, ["me", area @ ("reports" | "deal-filters")])
+        | (&Method::PATCH | &Method::DELETE, ["me", area @ ("reports" | "deal-filters"), _]) => {
+            drop(req);
+            let id = parts
+                .get(2)
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Проверьте номер")?;
+            let value = db
+                .saved_view(h, *area == "reports", id, m == Method::DELETE, b)
+                .await?;
+            return Ok(reply(
+                if m == Method::POST && *area == "reports" {
+                    201
+                } else {
+                    200
+                },
+                value,
+            ));
+        }
+        (&Method::PUT, ["pipeline-favorites"])
+        | (&Method::PUT | &Method::DELETE, ["pipeline-favorites", _]) => {
+            drop(req);
+            let id = parts
+                .get(1)
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Проверьте номер")?;
+            return Ok(ok(db.favorites(h, id, m == Method::DELETE, b).await?));
+        }
         (&Method::PATCH, ["settings"]) => {
             drop(req);
             return Ok(ok(db.update_settings(h, b).await?));

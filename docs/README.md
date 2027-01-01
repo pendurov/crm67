@@ -32,7 +32,7 @@ CRM 67 работает на 67hosting и хранит данные в PostgreSQ
 - [Интеграции](admin/integrations.md): ключи API, вебхуки, API v4
 - [ИИ-агенты и MCP](admin/mcp.md): публичный адрес, HTTPS, правила Caddy и Nginx
 - [Данные](admin/data.md): импорт и выгрузка CSV, переезд из ОМА, загрузка из таблицы
-- [Переезд из другой CRM](admin/migration.md) — выгрузка amoCRM в CSV
+- [Переезд из другой CRM](admin/migration.md) — прямое подключение amoCRM и Битрикс24, импорт CSV из amoCRM
 - [Загрузка таблиц через агента](admin/loaders.md) — права, проверка плана и откат
 - [Безопасность](admin/security.md)
 - [Бан после неудачных входов](admin/fail2ban.md): fail2ban, TRUST_PROXY, цепочка DOCKER-USER

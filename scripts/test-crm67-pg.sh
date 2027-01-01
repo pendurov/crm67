@@ -8,7 +8,6 @@ if grep -Ei '^(rusqlite|libsqlite3-sys|sqlx-sqlite) ' <<<"$deps"; then
     echo "SQLite found in the default runtime dependency tree" >&2
     exit 1
 fi
-cargo build --locked -q -p crm67-pg --features import
 bin="${CARGO_TARGET_DIR:-target}/debug/crm67-pg"
 tmp=$(mktemp -d /tmp/crm67-pg.XXXXXXXX)
 cleanup() {
@@ -18,12 +17,28 @@ cleanup() {
     rm -r -- "$tmp"
 }
 trap cleanup EXIT
-unset PGHOSTADDR PGSERVICE PGOPTIONS
+unset PGHOSTADDR PGSERVICE PGOPTIONS CRM67_OWNER_EMAIL CRM67_OWNER_PASSWORD_FILE CRM67_IMPORTED_TEST_URL
+unset UPLOAD_DIR COOKIE_SECURE CRM67_IDLE_RULES
 export PGHOST="$tmp" PGUSER=crm67_test PGPORT=5432 PGDATABASE=postgres
 initdb -U "$PGUSER" -A trust -E UTF8 --no-locale -D "$tmp/db" >/dev/null
 pg_ctl -D "$tmp/db" -o "-h '' -k $tmp -p $PGPORT" -l "$tmp/server.log" -w start >/dev/null
 export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
+test_runtime() {
+    createdb signal_test
+    CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
+    createdb http_test
+    export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
+    cargo build --locked -q -p crm-server
+    POSTGRES_USER="$PGUSER" CRM67_PG_PASSWORD=1234567890abcdef1234567890abcdef sh ../deploy/crm67-init.sh
+    [[ $(sql "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname='crm67'") == f ]]
+    python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server" "postgres://crm67@localhost/crm67?host=$tmp"
+}
+if [[ ${1:-} == --runtime-only ]]; then
+    test_runtime
+    exit 0
+fi
+cargo build --locked -q -p crm67-pg --features import
 "$bin" migrate
 "$bin" migrate
 [[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 5 ]]
@@ -111,14 +126,7 @@ before=$(cksum "$tmp/sales.db")
 [[ $(sql "SELECT title FROM inbox_leads") == Lead ]]
 if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
 export CRM67_IMPORTED_TEST_URL="$CRM67_DATABASE_URL"
-createdb signal_test
-CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
-createdb http_test
-export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
-cargo build --locked -q -p crm-server
-POSTGRES_USER="$PGUSER" CRM67_PG_PASSWORD=1234567890abcdef1234567890abcdef sh ../deploy/crm67-init.sh
-[[ $(sql "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname='crm67'") == f ]]
-python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server" "postgres://crm67@localhost/crm67?host=$tmp"
+test_runtime
 (
     export PGDATABASE=full_cli CRM67_DATABASE_URL="$CRM67_IMPORTED_TEST_URL"
     server="$(dirname "$bin")/today-crm-server"

@@ -426,6 +426,7 @@ with tempfile.TemporaryDirectory() as work:
         cookie = owner
         call("users/1/disable", {}, status=403)
         api_keys = "integrations/keys"
+        call(f"deals/{deal}/communications", dict(kind="call",direction="incoming",body="More"))
         sync = call(api_keys,dict(name="V4",scopes=["crm:read","fields:write"]),status=201)
         sync_headers = {"Authorization":"Bearer "+sync["token"]}
         writer = call(api_keys, dict(name="Site",scopes=["leads:write"]),status=201)
@@ -464,6 +465,13 @@ with tempfile.TemporaryDirectory() as work:
         assert call("v4/today/report/compare?pipeline_id=1&"+period,**sync_headers)["metrics"]
         assert call("v4/today/reaction?pipeline_id=1&"+period,**sync_headers)["total"]["leads"]==3
         assert call("v4/today/stage_times?pipeline_id=1&"+period,**sync_headers)["_embedded"]["stages"]
+        feed_path=f"v4/today/communications?filter[lead_id]={deal}&limit=1"
+        feed=call(feed_path,**sync_headers)
+        assert feed["_embedded"]["communications"][0]["text"]=="More"
+        token=feed["_page"]["next_cursor"]
+        assert call(feed_path+"&cursor="+token,**sync_headers)["_embedded"]["communications"][0]["text"]=="Text"
+        call(feed_path+"&cursor="+token+"&filter[kind]=email",status=400,**sync_headers)
+        assert len(call(f"v4/leads/{deal}?with=communications",**sync_headers)["_embedded"]["communications"])==2
         events=call(f"v4/events?filter[entity_id][]={deal}&filter[type][]=sale_field_changed",**sync_headers)["_embedded"]["events"]
         assert events[0]["value_after"][0]["sale_field_value"]["sale"]==450
         assert call("v4/events?filter[type][]=lead_status_changed",**sync_headers)["_embedded"]["events"][0]["entity_type"]=="lead"

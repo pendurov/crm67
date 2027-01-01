@@ -3,6 +3,7 @@
 //! Do not run global SQL for sessions or personal tokens.
 use super::*;
 mod aggregate;
+mod communications;
 mod fields;
 mod records;
 mod report;
@@ -63,6 +64,7 @@ impl Accounts {
             .trim_start_matches("/api/v4/")
             .split('/')
             .collect::<Vec<_>>();
+        let mut next = None;
         let out = if write {
             let (area, id) = match parts.as_slice() {
                 [area] => (*area, None),
@@ -78,10 +80,49 @@ impl Accounts {
                 .execute(&mut *r.tx)
                 .await?;
             v
+        } else if matches!(parts.as_slice(), ["today" | "opencrm", "communications"]) {
+            let (out, continuation) = r.communication_feed(key, path, q).await?;
+            next = continuation;
+            out
+        } else if matches!(parts.as_slice(),["leads",n] if n.parse::<i64>().is_ok())
+            && q.iter()
+                .any(|(k, v)| k == "with" && v.split(',').any(|s| s == "communications"))
+        {
+            let mut basic = q.to_vec();
+            for (k, v) in &mut basic {
+                if k == "with" {
+                    *v = v
+                        .split(',')
+                        .filter(|s| *s != "communications")
+                        .collect::<Vec<_>>()
+                        .join(",")
+                }
+            }
+            let (status, mut data) = r.v4_read(&parts, &basic).await?;
+            let ((_, feed), _) = r
+                .communication_feed(
+                    key,
+                    "/api/v4/today/communications",
+                    &[
+                        ("filter[lead_id]".into(), parts[1].to_owned()),
+                        ("limit".into(), "30".into()),
+                    ],
+                )
+                .await?;
+            data["_embedded"]["communications"] = feed["_embedded"]
+                .get("communications")
+                .cloned()
+                .unwrap_or(json!([]));
+            data["_embedded"]["communications_next_before_id"] =
+                feed["_page"]["next_before_id"].clone();
+            (status, data)
         } else {
             r.v4_read(&parts, q).await?
         };
         r.tx.commit().await?;
+        if let Some(cursor) = next {
+            query("WITH expired AS (DELETE FROM crm67_cursors WHERE expires_at<=now()) INSERT INTO crm67_cursors(token_hash,key_id,filter_hash,message_id) VALUES($1,$2,$3,$4)").bind(auth::hash(&cursor.token)).bind(key).bind(cursor.filter).bind(cursor.id).execute(&self.pool).await?;
+        }
         if !write {
             query("UPDATE api_keys SET last_used_at=now() WHERE id=$1 AND revoked_at IS NULL AND (last_used_at IS NULL OR last_used_at<now()-interval '1 minute')").bind(key).execute(&self.pool).await?;
         }

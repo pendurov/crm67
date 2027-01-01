@@ -1,9 +1,10 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Задания переезда и отчёт о них.
 //!
 //! Токен источника живёт только в migration_jobs.token. Его читает одна функция token(),
 //! в Job его нет, поэтому в ответ, журнал и отчёт он попасть не может. Стирается при
 //! конце, отмене, входе в перенос и через 24 часа без дела.
-use super::view::bitrix;
+pub use super::view::{Job,EDITABLE};
 use super::{SQL_TIME, js, list, now, number, trim, truthy};
 use rusqlite::{Connection, OptionalExtension, Result, params_from_iter};
 use serde_json::{Map, Value, json};
@@ -17,24 +18,8 @@ pub const LIVE: &[&str] = &[
     "paused_auth",
 ];
 pub const FINISHED: &[&str] = &["done", "failed", "cancelled"];
-/// Пока задание здесь, можно менять настройки и спрашивать число сделок.
-pub const EDITABLE: &[&str] = &["connected", "planned", "failed_export"];
 const STALE_MS: i64 = 24 * 3600 * 1000;
 const COLUMNS: &str = "id,owner_id,account_url,account_name,status,settings_json,progress_json,report_json,error,created_at,exported_at,finished_at,seen_at,updated_at";
-
-#[derive(Clone)]
-pub struct Job {
-    pub id: i64,
-    pub owner: Option<i64>,
-    pub url: String,
-    pub name: String,
-    pub status: String,
-    pub settings: Value,
-    pub progress: Value,
-    pub report: Value,
-    pub error: String,
-    pub(crate) times: Map<String, Value>,
-}
 
 // Пустая или испорченная колонка — пустой объект.
 fn parse(text: Option<String>) -> Value {
@@ -63,36 +48,7 @@ impl Job {
             times,
         })
     }
-    pub fn is(&self, statuses: &[&str]) -> bool {
-        statuses.contains(&self.status.as_str())
-    }
-    pub fn csv(&self) -> bool {
-        self.url.starts_with(super::csv::ACCOUNT_PREFIX)
-    }
-    pub fn bitrix(&self) -> bool {
-        bitrix(&self.url)
-    }
-    pub fn source(&self) -> &'static str {
-        if self.bitrix() {
-            "Битрикс24"
-        } else {
-            "ОМА"
-        }
-    }
-    /// Ход воронки или выгрузки «без сделок».
-    pub fn entry(&self, key: &str) -> &Value {
-        entry(&self.progress, key)
-    }
 }
-
-fn entry<'v>(progress: &'v Value, key: &str) -> &'v Value {
-    if key == "loose" {
-        &progress["loose"]
-    } else {
-        &progress["pipelines"][key]
-    }
-}
-
 // ── чтение ──
 
 fn select(db: &Connection, tail: &str) -> Result<Option<Job>> {

@@ -1,6 +1,58 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Задание переезда для экрана. Опрос идёт раз
 //! в три секунды, поэтому список склеек отдаётся числом, а обзор источника — только до переноса.
-use super::{cut, jobs::Job, list};
+use crate::{import_input::sheet::cut, records::values::js};
+use serde_json::Map;
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], Vec::as_slice)
+}
+/// Пока задание здесь, можно менять настройки и спрашивать число сделок.
+pub const EDITABLE: &[&str] = &["connected", "planned", "failed_export"];
+#[derive(Clone)]
+pub struct Job {
+    pub id: i64,
+    pub owner: Option<i64>,
+    pub url: String,
+    pub name: String,
+    pub status: String,
+    pub settings: Value,
+    pub progress: Value,
+    pub report: Value,
+    pub error: String,
+    pub times: Map<String, Value>,
+}
+
+impl Job {
+    pub fn is(&self, statuses: &[&str]) -> bool {
+        statuses.contains(&self.status.as_str())
+    }
+    pub fn csv(&self) -> bool {
+        self.url.starts_with("amo-csv:")
+    }
+    pub fn bitrix(&self) -> bool {
+        bitrix(&self.url)
+    }
+    pub fn source(&self) -> &'static str {
+        if self.bitrix() {
+            "Битрикс24"
+        } else {
+            "ОМА"
+        }
+    }
+    /// Ход воронки или выгрузки «без сделок».
+    pub fn entry(&self, key: &str) -> &Value {
+        progress_entry(&self.progress, key)
+    }
+}
+
+fn progress_entry<'v>(progress: &'v Value, key: &str) -> &'v Value {
+    if key == "loose" {
+        &progress["loose"]
+    } else {
+        &progress["pipelines"][key]
+    }
+}
+
 use serde_json::{Value, json};
 
 fn text(v: &Value) -> &str {
@@ -36,14 +88,14 @@ pub fn slim(job: &Job) -> Value {
         brief.push(pick(p, &["id", "name", "archive", "targetName"]));
         let mut item = json!({"id": p["id"], "name": text(&p["name"]), "archive": p["archive"] == true, "targetName": p["targetName"]});
         if let (Value::Object(item), Value::Object(fields)) =
-            (&mut item, entry(job.entry(&super::js(&p["id"]))))
+            (&mut item, entry(job.entry(&js(&p["id"]))))
         {
             item.extend(fields);
         }
         pipes.push(item);
     }
     out["phase"] = progress["phase"].clone();
-    out["overview"] = if job.is(super::jobs::EDITABLE) {
+    out["overview"] = if job.is(EDITABLE) {
         progress["overview"].clone()
     } else {
         Value::Null

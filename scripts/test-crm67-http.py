@@ -444,6 +444,7 @@ with tempfile.TemporaryDirectory() as work:
         call("reports/compare?pipeline_ids=1&"+period,status=403)
         call("integrations/webhooks",status=403)
         call("maintenance",status=403)
+        call("migration",status=403)
         call("trash/expiring",status=403)
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
@@ -699,12 +700,27 @@ with tempfile.TemporaryDirectory() as work:
             assert call(path)[0]["text"]=="Updated"
             call(path_id,method="DELETE")
             assert not call(path)
+        assert call("migration") is None
+        call("migration/report",status=404)
         assert call("maintenance")["now"]["db_bytes"]>0
         subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
-            "INSERT INTO migration_jobs(owner_id,status) VALUES (1,'done'); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
+            "INSERT INTO migration_jobs(owner_id,status,token,report_json) VALUES (1,'done','source-secret',jsonb_build_object('totals',42)); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
         assert any(t["name"]=="Expired" for t in call("trash/expiring"))
         assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
+        job=call("migration")
+        report=call("migration/report")
+        assert job["status"]=="done" and job["hasReport"] and report["report"]["totals"]==42
+        assert "source-secret" not in json.dumps([job,report])
+        call("migration/plan",status=404)
         call("migration/seen",{})
+        assert call("migration")["seenAt"]
+        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            """INSERT INTO migration_jobs(owner_id,status,account_url,progress_json)
+               VALUES (1,'planned','amo-csv:test','{"plan":{"merges":[1]},"overview":{"pipelines":[{"id":7,"deals":5}]}}')"""],check=True)
+        assert call("migration")["plan"]["mergeCount"]==1
+        assert call("migration/report")==report
+        assert call("migration/plan")["merges"]==[1]
+        assert call("migration/pipelines/7/count")==dict(id=7,count=5)
         assert not any(n["id"]=="migration" for n in call("notifications"))
         extra=call("stages",dict(name="Temporary",pipeline_id=1,position=0))["id"]
         moving=call("deals",dict(name="Temporary",stage_id=extra,owner_id=1))["id"]

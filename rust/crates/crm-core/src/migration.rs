@@ -18,7 +18,7 @@ mod phones;
 mod plan;
 mod run;
 mod verify;
-pub mod view;
+pub use crate::migration_view as view;
 
 pub use plan::{PlanJob, PlanPipeline, compute as compute_plan};
 pub use run::{LoadJob, Loaded, Target, ids, load};

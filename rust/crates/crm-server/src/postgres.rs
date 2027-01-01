@@ -852,6 +852,12 @@ async fn dispatch(
                     .await?,
             ));
         }
+        (&Method::GET, ["migration", rest @ ..]) => {
+            if h.contains_key(axum::http::header::AUTHORIZATION) {
+                return Err("Нет прав".into());
+            }
+            return Ok(ok(req.migration_view(rest).await?));
+        }
         (&Method::GET, ["maintenance"]) => {
             let mut stats = req.maintenance_stats().await?;
             let (total, free) = upload_disk();

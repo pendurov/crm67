@@ -15,6 +15,63 @@ impl Request {
             can(u, SETTINGS_MAINTENANCE) && u.deal_scope == "all" && u.pipeline_ids.is_none()
         })
     }
+    pub async fn migration_view(&mut self, route: &[&str]) -> Result<Value> {
+        use crm_core::migration_view::{self as view, Job};
+        if !self.maintenance_access() || self.user().is_none_or(|u| u.role_kind != "owner") {
+            return Err("Нет прав".into());
+        }
+        let report = matches!(route, ["report"]);
+        let raw:Option<String>=query_scalar("SELECT row_to_json(m)::text FROM (
+            SELECT id,owner_id,account_url,account_name,status,settings_json,progress_json,report_json,error,created_at,exported_at,finished_at,seen_at,updated_at
+            FROM migration_jobs WHERE status IN ('done','failed','cancelled') OR (NOT $1 AND
+            (status<>'failed_export' OR updated_at>to_char(now() AT TIME ZONE 'UTC'-interval '24 hours','YYYY-MM-DD HH24:MI:SS')))
+            ORDER BY CASE WHEN status IN ('done','failed','cancelled') THEN 2 WHEN status='failed_export' THEN 1 ELSE 0 END,id DESC LIMIT 1
+        ) m").bind(report).fetch_optional(&mut *self.tx).await?;
+        let missing = "Запись не найдена";
+        let Some(raw) = raw else {
+            return if route.is_empty() {
+                Ok(Value::Null)
+            } else {
+                Err(missing.into())
+            };
+        };
+        let mut v: Value = serde_json::from_str(&raw)?;
+        let times = ["created", "exported", "finished", "seen", "updated"]
+            .into_iter()
+            .map(|k| (format!("{k}At"), v[format!("{k}_at")].take()))
+            .collect();
+        fn text(v: &Value) -> &str {
+            v.as_str().unwrap_or_default()
+        }
+        let job = Job {
+            id: v["id"].as_i64().ok_or(missing)?,
+            owner: v["owner_id"].as_i64(),
+            url: text(&v["account_url"]).into(),
+            name: text(&v["account_name"]).into(),
+            status: text(&v["status"]).into(),
+            settings: v["settings_json"].take(),
+            progress: v["progress_json"].take(),
+            report: v["report_json"].take(),
+            error: text(&v["error"]).into(),
+            times,
+        };
+        match route {
+            [] => Ok(view::slim(&job)),
+            ["report"] => Ok(view::report(&job)),
+            ["plan"] if !job.progress["plan"].is_null() => Ok(job.progress["plan"].clone()),
+            ["pipelines", id, "count"] if job.csv() && job.is(view::EDITABLE) => {
+                let id = id.parse::<i64>().ok().filter(|x| *x > 0).ok_or(missing)?;
+                let pipe = job.progress["overview"]["pipelines"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|p| p["id"] == id)
+                    .ok_or(missing)?;
+                Ok(json!({"id":id,"count":pipe["deals"].as_i64().unwrap_or_default()}))
+            }
+            _ => Err(missing.into()),
+        }
+    }
     pub async fn maintenance_stats(&mut self) -> Result<Value> {
         if !self.maintenance_access() {
             return Err("Нет прав".into());
@@ -73,7 +130,14 @@ impl Accounts {
         let mut r = self
             .request(h, &Method::POST, "/api/migration/seen", "local", &route)
             .await?;
-        let me = r.user().ok_or("Нет прав")?.id;
+        if !r.maintenance_access() {
+            return Err("Нет прав".into());
+        }
+        let me = r
+            .user()
+            .filter(|u| u.role_kind == "owner")
+            .ok_or("Нет прав")?
+            .id;
         query("UPDATE migration_jobs SET seen_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') WHERE owner_id=$1 AND status='done' AND seen_at IS NULL").bind(me).execute(&mut *r.tx).await?;
         r.tx.commit().await?;
         Ok(json!({"ok":true}))

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Клиент входящего вебхука облачного Битрикс24. Вебхук — это
 //! и адрес, и секрет, поэтому он не попадает ни в тексты ошибок, ни в выгрузку: из ответов он
 //! вычищается. Разрешены только методы чтения из READ. Переходов у API нет, файлы — только со
@@ -189,7 +190,9 @@ impl BitrixClient {
         let now = self.net.pace.now();
         let at = {
             let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
-            slots.retain(|_, at| *at > now);
+            // В тестах у порталов независимые виртуальные часы. Время одного
+            // портала не может истечь для очереди другого теста.
+            slots.retain(|base, at| *at > now || (cfg!(test) && base != &self.base));
             let at = slots.get(&self.base).copied().unwrap_or(now);
             slots.insert(self.base.clone(), at + SLOT);
             at

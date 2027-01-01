@@ -1,5 +1,9 @@
 """Run only against the disposable cluster created by test-crm67-pg.sh."""
 import base64
+import hashlib
+import hmac
+import http.server
+import threading
 import http.client
 import json
 import os
@@ -43,9 +47,19 @@ def transfer(path, data=None, status=200, name="Test%20file.txt"):
     return content
 
 
+deliveries = []
+class Receiver(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        deliveries.append((self.headers, data))
+        self.send_response(503 if len(deliveries)==1 else 204)
+        self.end_headers()
+
+receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
+threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_WEBHOOKS="1", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -199,6 +213,23 @@ with tempfile.TemporaryDirectory() as work:
         call(f"companies/{twin}",dict(name="Updated"),"PATCH")
         call(undo,{},status=409)
         assert call(f"companies/{twin}")["name"] == "Updated"
+        hooks = "integrations/webhooks"
+        settings_hook = dict(url=f"http://127.0.0.1:{receiver.server_port}/hook",name="Test",events=["lead.created","deal.stage_changed"])
+        call(hooks,dict(settings_hook,url="http://192.168.1.1/"),status=400)
+        created_hook = call(hooks,settings_hook,status=201)
+        hook_path = hooks + "/" + str(created_hook["id"])
+        assert "secret" not in call(hooks)[0]
+        call(hook_path+"/test",{},status=202)
+        for _ in range(100):
+            if len(deliveries)>=2: break
+            time.sleep(.1)
+        assert len(deliveries)==2
+        headers, data = deliveries[1]
+        signed = headers["x-today-crm-timestamp"].encode()+b"."+data
+        assert headers["x-today-crm-signature"]=="sha256="+hmac.new(created_hook["secret"].encode(),signed,hashlib.sha256).hexdigest()
+        assert json.loads(data)["type"]=="test.ping"
+        assert deliveries[0][0]["x-today-crm-delivery"]==headers["x-today-crm-delivery"]
+        assert call(hook_path+"/deliveries")[0]["attempts"]==2
         form_path = "pipelines/1/forms"
         form = call(form_path, dict(title="Site"),status=201)
         assert call(form_path)[0]["token"] == form["token"]
@@ -218,6 +249,13 @@ with tempfile.TemporaryDirectory() as work:
         call("forms/"+str(form["id"]),dict(title="Site",active=False),"PATCH")
         call(public,status=404)
         call(public,payload,status=404)
+        assert call(hook_path+"/deliveries")[0]["event_type"] == "lead.created"
+        call(hook_path,dict(active=False),"PATCH")
+        assert call(hook_path+"/rotate-secret",{})["secret"] != created_hook["secret"]
+        call(hook_path,method="DELETE")
+        assert call(hooks)==[]
+        receiver.shutdown()
+        receiver.server_close()
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

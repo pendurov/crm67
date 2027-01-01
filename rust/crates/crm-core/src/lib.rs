@@ -50,3 +50,5 @@ pub mod sales_values {
 pub mod view_filter;
 
 pub mod report_values;
+
+pub mod egress;

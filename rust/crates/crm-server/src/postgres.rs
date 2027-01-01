@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 mod files;
+mod webhooks;
 struct App {
     db: Accounts,
     files: Arc<crate::files::Files>,
@@ -39,6 +40,9 @@ pub fn router(db: Accounts) -> Router {
                 }
             }
         });
+    }
+    if std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1") {
+        tokio::spawn(webhooks::run(Arc::downgrade(&app)));
     }
     Router::new().fallback(answer).with_state(app)
 }
@@ -318,6 +322,11 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
+    if let ["integrations", "keys" | "webhooks", ..] = parts.as_slice() {
+        drop(req);
+        let (status, data) = db.integration(h, m, &parts[1..], b).await?;
+        return Ok(reply(status, data));
+    }
     match (m, parts.as_slice()) {
         (&Method::GET | &Method::POST, ["pipelines", raw, "forms"]) => {
             let pipe = raw.parse().map_err(|_| "Проверьте воронку")?;

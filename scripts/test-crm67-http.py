@@ -34,7 +34,7 @@ def call(path, body=None, method=None, status=200, **headers):
     if res.getheader("Set-Cookie"):
         cookie = res.getheader("Set-Cookie").split(";")[0]
     conn.close()
-    return json.loads(content)
+    return json.loads(content) if status!=204 else None
 
 
 def transfer(path, data=None, status=200, name="Test%20file.txt"):
@@ -446,6 +446,20 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["custom_fields"][0]["value"]=="B"
         cookie=""
         assert call(f"v4/leads/{deal}",update_field("A"),"PATCH",**sync_headers)["id"]==deal
+        card4=call(f"v4/leads/{deal}?with=contacts",**sync_headers)
+        assert card4["_embedded"]["contacts"][0]["id"]==contact
+        assert card4["custom_fields_values"][0]["values"][0]["value"]=="A"
+        page4=call(f"v4/leads?limit=1&with_total=1&filter[id][]={deal}&filter[id][]={quick}&order[id]=asc",**sync_headers)
+        assert page4["_total_items"]==2 and page4["_embedded"]["leads"][0]["id"]==deal
+        assert call(page4["_links"]["next"]["href"].removeprefix("/api/"),**sync_headers)["_embedded"]["leads"][0]["id"]==quick
+        call("v4/leads?filter[id][]=987654321",**sync_headers,status=204)
+        assert call(f"v4/contacts/{contact}?with=leads",**sync_headers)["_embedded"]["leads"]
+        call(f"v4/companies/{company}",status=404,**sync_headers)
+        assert call(f"v4/companies/{twin}",**sync_headers)["id"]==twin
+        assert call(f"v4/companies/{twin}/notes",**sync_headers)["_embedded"]["notes"]
+        assert call(f"v4/leads/{deal}/notes",**sync_headers)["_embedded"]["notes"]
+        assert call("v4/tasks?with=checklist",**sync_headers)["_embedded"]["tasks"]
+        assert call("v4/leads/unsorted?filter[state]=all",**sync_headers)["_total_items"]>=1
         call("v4/leads",[update_field("B")],"PATCH",**sync_headers)
         call("v1/deals",**write_headers,status=403)
         call("v1/leads",dict(pipeline_id=1),**read_headers,status=403)

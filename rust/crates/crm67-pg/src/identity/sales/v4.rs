@@ -3,6 +3,7 @@
 //! Do not run global SQL for sessions or personal tokens.
 use super::*;
 mod fields;
+mod records;
 const BAD: &str = "Проверьте параметры API v4";
 const MISSING: &str = "Запись не найдена";
 type Reply = (u16, Value);
@@ -176,7 +177,7 @@ impl Request {
                         .collect(),
                 ));
             }
-            _ => return Err(MISSING.into()),
+            _ => return self.records(path, q).await,
         };
         if q.iter().any(|(k, _)| k.starts_with("filter")) {
             return Err(BAD.into());

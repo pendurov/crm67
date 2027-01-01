@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Рассылки по перепискам мессенджеров: отбор получателей
 //! и такт очереди.
 //! Маршруты — records/mailings.rs. В очереди хранится ключ разговора, но не
@@ -307,46 +308,14 @@ pub(crate) fn describe(
     p.present_all(Kind::Deal, details)
 }
 
-// Москва, UTC+3. Интервал может пересекать полночь, правая граница не включена.
-fn next_window(mailing: &Value, now: i64) -> i64 {
-    let local = (now + 3 * 3_600_000).rem_euclid(DAY);
-    let time = |key: &str| {
-        let value = mailing[key].as_str().unwrap_or_default();
-        let part = |range: std::ops::Range<usize>| {
-            value
-                .get(range)
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0)
-        };
-        part(0..2) * 3_600_000 + part(3..value.len().max(3)) * 60_000
-    };
-    let (from, to) = (time("start_time"), time("end_time"));
-    let inside = if from < to {
-        local >= from && local < to
-    } else {
-        local >= from || local < to
-    };
-    if inside {
-        now
-    } else {
-        now + (from - local + DAY).rem_euclid(DAY)
-    }
-}
+use crate::mailing::{next_window,jitter};
 
-// Date.parse(status_at.replace(' ', 'T') + 'Z'): мостик отмечается временем CRM.
 fn status_ms(at: &str) -> Option<f64> {
     static ISO: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]+))?)?(Z)$").unwrap()
     });
     let text = format!("{}Z", at.replacen(' ', "T", 1));
     iso_ms(&ISO.captures(&text)?)
-}
-
-// Math.random() в паузе между отправками: до 10 секунд сверху.
-fn jitter() -> i64 {
-    let mut bytes = [0u8; 8];
-    let _ = getrandom::fill(&mut bytes);
-    (u64::from_le_bytes(bytes) % 10_001) as i64
 }
 
 /// Отправленное тактом: событие вебхука и событие ждущим вкладкам.

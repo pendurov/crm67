@@ -24,7 +24,7 @@ impl Edit {
     }
     async fn role(&mut self, role: i64) -> Result<Role> {
         let row=query("SELECT kind,rights_json::text AS rights,deal_scope,pipeline_scope FROM roles WHERE id=$1 FOR SHARE")
-            .bind(role).fetch_one(&mut *self.tx).await?;
+            .bind(role).fetch_optional(&mut *self.tx).await?.ok_or("Запись не найдена")?;
         Ok(Role::from_row(
             role,
             row.try_get("kind")?,
@@ -80,6 +80,21 @@ impl Accounts {
         deals: Scope,
         assigned: bool,
     ) -> Result<i64> {
+        let row = self
+            .save_staff_role(h, None, name, rights, deals, assigned)
+            .await?;
+        row["id"].as_i64().ok_or_else(|| "Нет номера роли".into())
+    }
+
+    pub async fn save_staff_role(
+        &self,
+        h: &HeaderMap,
+        id: Option<i64>,
+        name: &str,
+        rights: &[Right],
+        deals: Scope,
+        assigned: bool,
+    ) -> Result<serde_json::Value> {
         let name = name.trim_matches(crm_core::space);
         let scope = match deals {
             Scope::Own => "own",
@@ -93,18 +108,89 @@ impl Accounts {
             return Err("Недопустимая роль".into());
         }
         let mut edit = self.owner(h).await?;
-        let id = query_scalar(
-            "INSERT INTO roles(name,kind,rights_json,deal_scope,pipeline_scope)
-            VALUES($1,'staff',$2::jsonb,$3,$4) RETURNING id",
+        let codes = serde_json::to_string(role.rights())?;
+        if query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT FROM roles WHERE name=$1 AND id IS DISTINCT FROM $2)",
         )
         .bind(name)
-        .bind(serde_json::to_string(role.rights())?)
-        .bind(scope)
-        .bind(pipes)
+        .bind(id)
         .fetch_one(&mut *edit.tx)
+        .await?
+        {
+            return Err("Название роли занято".into());
+        }
+        let (id, event) = if let Some(id) = id {
+            let old = edit.role(id).await?;
+            if old.owner() || old.guest() {
+                return Err("Нет прав".into());
+            }
+            query("UPDATE roles SET name=$1,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6 AND kind='staff'")
+                .bind(name).bind(&codes).bind(scope).bind(pipes).bind(now()).bind(id).execute(&mut *edit.tx).await?;
+            (
+                id,
+                format!("изменена роль, видимость {scope}, воронки {pipes}, права {codes}"),
+            )
+        } else {
+            let id=query_scalar("INSERT INTO roles(name,kind,rights_json,deal_scope,pipeline_scope) VALUES($1,'staff',$2::jsonb,$3,$4) RETURNING id")
+                .bind(name).bind(&codes).bind(scope).bind(pipes).fetch_one(&mut *edit.tx).await?;
+            (id, "создана роль".to_string())
+        };
+        let row:String=query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'builtin',builtin,'name',name,'rights',rights_json,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope,'users',(SELECT count(*) FROM users WHERE role_id=r.id))::text FROM roles r WHERE id=$1")
+            .bind(id).fetch_one(&mut *edit.tx).await?;
+        edit.finish("role", id, name, &event).await?;
+        Ok(serde_json::from_str(&row)?)
+    }
+
+    pub async fn remove_role(&self, h: &HeaderMap, id: i64, target: Option<i64>) -> Result<i64> {
+        let mut edit = self.owner(h).await?;
+        let (name, builtin, kind): (String, Option<String>, String) =
+            query_as("SELECT name,builtin,kind FROM roles WHERE id=$1 FOR UPDATE")
+                .bind(id)
+                .fetch_optional(&mut *edit.tx)
+                .await?
+                .ok_or("Запись не найдена")?;
+        if builtin.is_some() || kind != "staff" {
+            return Err("Нельзя удалить эту роль".into());
+        }
+        if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM invites WHERE role_id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>$2)")
+            .bind(id).bind(now()/1000).fetch_one(&mut *edit.tx).await?{
+            return Err("Есть действующие приглашения".into())
+        }
+        let count: i64 = query_scalar("SELECT count(*) FROM users WHERE role_id=$1")
+            .bind(id)
+            .fetch_one(&mut *edit.tx)
+            .await?;
+        if let Some(to) = target {
+            let dest = edit.role(to).await?;
+            if to == id || dest.owner() || !dest.may_replace(&edit.role(id).await?) {
+                return Err("Проверьте роль для перевода".into());
+            }
+            query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) SELECT 'user',id,name,$1,$2 FROM users WHERE role_id=$3")
+                .bind(edit.actor).bind(format!("удалена роль «{name}», назначена роль {to}")).bind(id).execute(&mut *edit.tx).await?;
+            query("UPDATE users SET role_id=$1 WHERE role_id=$2")
+                .bind(to)
+                .bind(id)
+                .execute(&mut *edit.tx)
+                .await?;
+        } else if count > 0 {
+            return Err("У роли есть сотрудники".into());
+        }
+        query("DELETE FROM invites WHERE role_id=$1")
+            .bind(id)
+            .execute(&mut *edit.tx)
+            .await?;
+        query("DELETE FROM roles WHERE id=$1")
+            .bind(id)
+            .execute(&mut *edit.tx)
+            .await?;
+        edit.finish(
+            "role",
+            id,
+            &name,
+            &format!("удалена роль, переведено сотрудников {count}"),
+        )
         .await?;
-        edit.finish("role", id, name, "создана роль").await?;
-        Ok(id)
+        Ok(count)
     }
 
     pub async fn create_staff(&self, h: &HeaderMap, staff: Staff<'_>) -> Result<i64> {

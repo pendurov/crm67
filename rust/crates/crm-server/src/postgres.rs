@@ -164,12 +164,17 @@ fn respond(result: Result<Response>) -> Response {
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
-                "Задача выполнена"
+                "Нельзя удалить эту роль"
+                | "Название роли занято"
+                | "У роли есть сотрудники"
+                | "Есть действующие приглашения"
+                | "Задача выполнена"
                 | "Заявка уже обработана"
                 | "Запись с такими реквизитами уже существует" => {
                     error(409, &msg)
                 }
-                _ if msg == "Ответственный недоступен"
+                _ if msg == "Недопустимая роль"
+                    || msg == "Ответственный недоступен"
                     || msg.starts_with("Проверьте ")
                     || msg.starts_with("Укажите ") =>
                 {
@@ -272,7 +277,7 @@ async fn dispatch(
         }
         if m != Method::GET {
             drop(req);
-            return admin(db, h, m, &parts, b).await;
+            return admin(db, h, m, &parts, b, q).await;
         }
         if resource == "rights" {
             return Ok(ok(Value::Array(crm_core::access::catalog::RIGHTS.iter().map(|r|json!({"code":r.code,"guest":r.guest,"title":r.title,"section":r.section,"short":r.short})).collect())));
@@ -545,6 +550,7 @@ async fn admin(
     m: &Method,
     parts: &[&str],
     b: &Value,
+    q: &HashMap<String, String>,
 ) -> Result<Response> {
     use crm_core::access::catalog::Right;
     use crm67_pg::identity::Staff;
@@ -589,7 +595,14 @@ async fn admin(
             };
             Ok(ok(json!({"id":id})))
         }
-        (&Method::POST, ["roles"]) if field("kind") == "staff" => {
+        (&Method::DELETE, ["roles", id]) => {
+            let to = q.get("move_to").map(|v| number(v)).transpose()?;
+            let moved = db.remove_role(h, number(id)?, to).await?;
+            Ok(ok(json!({"ok":true,"moved":moved})))
+        }
+        (&Method::POST, ["roles"]) | (&Method::PATCH, ["roles", _])
+            if field("kind") == "staff" || (m == Method::PATCH && b.get("kind").is_none()) =>
+        {
             let rights = b["rights"]
                 .as_array()
                 .ok_or("Проверьте права")?
@@ -605,12 +618,10 @@ async fn admin(
                 "all" => false,
                 _ => return Err("Проверьте воронки".into()),
             };
-            let id = db
-                .create_staff_role(h, name, &rights, scope, assigned)
-                .await?;
-            Ok(ok(
-                json!({"id":id,"name":name,"kind":"staff","rights":rights,"deal_scope":scope,"pipeline_scope":field("pipeline_scope"),"builtin":null,"users":0}),
-            ))
+            let id = parts.get(1).map(|v| number(v)).transpose()?;
+            Ok(ok(db
+                .save_staff_role(h, id, name, &rights, scope, assigned)
+                .await?))
         }
         _ => Ok(error(
             501,

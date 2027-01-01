@@ -199,6 +199,19 @@ with tempfile.TemporaryDirectory() as work:
         transfer(f"deal/{deal}", b"denied", 403)
         staff = cookie
         cookie = owner
+        changes = dict(name="Updated", rights=["tasks.edit"], pipeline_scope="assigned", deal_scope="own")
+        edited = call(f"roles/{role}", changes, "PATCH")
+        assert edited["users"] == 1 and "tasks.edit" in edited["rights"]
+        call(f"roles/{role}", method="DELETE", status=409)
+        builtin = next(r["id"] for r in call("roles") if r["kind"] == "owner")
+        call(f"roles/{builtin}", changes | {"name": "Blocked"}, "PATCH", status=403)
+        call(f"roles/{builtin}", method="DELETE", status=409)
+        replacement = call("roles", changes | {"kind":"staff", "name":"New"})["id"]
+        assert call(f"roles/{role}?move_to={replacement}", method="DELETE")["moved"] == 1
+        assert len(call(f"access-history?type=role&id={role}")) >= 3
+        cookie = staff
+        assert call("me")["role_id"] == replacement
+        cookie = owner
         call(f"users/{uid}/disable", {})
         cookie = staff
         call("me", status=401)

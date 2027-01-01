@@ -851,6 +851,12 @@ with tempfile.TemporaryDirectory() as work:
         call(bind,dict(contact_id=person),status=400)
         call(f"deals/{moving}/contacts",dict(contact_id=person),status=201)
         assert call(bind,dict(contact_id=person))["changed"]>=3
+        preference=f"deals/{moving}/mailing-contact?thread={message['thread']}"
+        assert call(preference)["contact_id"]==person
+        call(preference,dict(contact_id=contact,blocked=True),"PUT",status=409)
+        for blocked in [True,False]:
+            assert call(preference,dict(contact_id=person,blocked=blocked),"PUT")["blocked"]==blocked
+            assert call(preference)["blocked"]==blocked
         assert next(m for m in call(f"deals/{moving}")["communications"] if m["id"]==attached["id"])["contact_id"]==person
         thread=call("chats?q=Sender&channel=helpdesk")[0]["thread"]
         answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Thanks"),status=201)

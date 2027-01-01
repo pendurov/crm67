@@ -311,6 +311,7 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 }
                 "Приглашение не действует" => error(404, &msg),
                 "Повторить можно только неотправленное сообщение"
+                | "Контакт переписки изменился"
                 | "Список воронок изменился"
                 | "Список сделок изменился"
                 | "Выберите этап для переноса сделок"
@@ -558,6 +559,17 @@ async fn dispatch(
                     id.parse().map_err(|_| "Проверьте сделку")?,
                     cid.parse().map_err(|_| "Проверьте номер")?,
                     b,
+                )
+                .await?));
+        }
+        (&Method::GET | &Method::PUT, ["deals", id, "mailing-contact"]) => {
+            drop(req);
+            return Ok(ok(db
+                .mailing_contact(
+                    h,
+                    id.parse().map_err(|_| "Проверьте сделку")?,
+                    q.get("thread").map_or("", String::as_str),
+                    (m == Method::PUT).then_some(b),
                 )
                 .await?));
         }

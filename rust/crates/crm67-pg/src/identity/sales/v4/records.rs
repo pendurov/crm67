@@ -215,7 +215,7 @@ impl Request {
             !matches!(
                 (area, *s),
                 ("tasks", "checklist")
-                    | ("leads", "loss_reason" | "contacts")
+                    | ("leads", "loss_reason" | "contacts" | "stage_times")
                     | ("contacts" | "companies", "leads")
                     | ("tasks" | "leads" | "companies" | "contacts", "only_deleted")
             )
@@ -525,6 +525,41 @@ impl Request {
             let row: Value = serde_json::from_str(&text)?;
             n = row["full_count"].clone();
             rows.push(present(area, &row, &with))
+        }
+        if area == "leads" && with.contains(&"stage_times") {
+            let settings = self.report_options().await?;
+            let mut positions = std::collections::BTreeMap::new();
+            for (i, row) in rows.iter_mut().enumerate() {
+                positions.insert(row["id"].as_i64().ok_or(BAD)?, i);
+                row["_embedded"]["stage_times"] = json!([]);
+                row["_embedded"]["stage_path"] = json!([]);
+            }
+            let visits: Vec<(i64, String)> = query_as(include_str!("lead_path.sql"))
+                .bind(positions.keys().copied().collect::<Vec<_>>())
+                .bind(settings.to_string())
+                .fetch_all(&mut *self.tx)
+                .await?;
+            let mut seen = std::collections::BTreeMap::new();
+            for (lead, raw) in visits {
+                let step: Value = serde_json::from_str(&raw)?;
+                let status = step["status_id"].as_i64().ok_or(BAD)?;
+                let embedded = &mut rows[positions[&lead]]["_embedded"];
+                let totals = embedded["stage_times"].as_array_mut().ok_or(BAD)?;
+                let index=*seen.entry((lead,status)).or_insert_with(||{
+                    totals.push(json!({"status_id":status,"pipeline_id":step["pipeline_id"],"name":step["name"],"first_entered_at":step["entered_at"],"seconds":0,"business_seconds":0,"visits":0}));
+                    totals.len()-1
+                });
+                let total = &mut totals[index];
+                for key in ["seconds", "business_seconds", "visits"] {
+                    let n = if key == "visits" {
+                        1
+                    } else {
+                        step[key].as_i64().ok_or(BAD)?
+                    };
+                    total[key] = json!(total[key].as_i64().ok_or(BAD)? + n);
+                }
+                embedded["stage_path"].as_array_mut().ok_or(BAD)?.push(step);
+            }
         }
         if exact.is_some() {
             return Ok((200, rows.remove(0)));

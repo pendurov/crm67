@@ -608,6 +608,17 @@ with tempfile.TemporaryDirectory() as work:
         card4=call(f"v4/leads/{deal}?with=contacts",**sync_headers)
         assert card4["_embedded"]["contacts"][0]["id"]==contact
         assert card4["custom_fields_values"][0]["values"][0]["value"]=="A"
+        assert "stage_path" not in card4["_embedded"]
+        timing=call(f"v4/leads/{deal}?with=contacts,stage_times",**filter_headers)
+        steps=timing["_embedded"]["stage_path"]
+        times=timing["_embedded"]["stage_times"]
+        assert steps and steps[-1]["left_at"] is None and steps[-1]["next_status_id"] is None
+        assert steps[-1]["entered_at"]==timing["status_entered_at"]
+        assert sum(t["visits"] for t in times)==len(steps)
+        assert all(0<=t["business_seconds"]<=t["seconds"] for t in steps)
+        assert all(a["left_at"]==b["entered_at"] and a["next_status_id"]==b["status_id"] for a,b in zip(steps,steps[1:]))
+        detail=call(f"v4/leads?filter[id]={deal}&with=stage_times",**filter_headers)["_embedded"]["leads"][0]
+        assert [x["status_id"] for x in detail["_embedded"]["stage_path"]]==[x["status_id"] for x in steps]
         stage4=card4["status_id"]
         call(f"v4/contacts?filter[id]={contact}&filter[preset]=no_deals",**filter_headers,status=204)
         call("v4/companies?filter[id]=999999&filter[preset]=overdue",**filter_headers,status=204)
@@ -664,6 +675,9 @@ with tempfile.TemporaryDirectory() as work:
         call(f"v1/deals/{deal}/stage",dict(stage_id=stage),"PATCH",status=400,**read_headers)
         assert not call(f"v1/deals/{deal}/stage",dict(stage_id=1),"PATCH",**read_headers)["unchanged"]
         assert call(f"v1/deals/{deal}/stage",dict(stage_id=1),"PATCH",**read_headers)["unchanged"]
+        again=call(f"v4/leads/{deal}?with=stage_times",**filter_headers)["_embedded"]
+        assert again["stage_path"][-1]["status_id"]==1
+        assert next(t["visits"] for t in again["stage_times"] if t["status_id"]==1)>=2
         cookie = owner
         call(api_keys+"/"+str(reader["id"]),method="DELETE")
         call("v1/deals",**read_headers,status=401)

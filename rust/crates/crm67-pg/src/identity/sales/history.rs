@@ -205,9 +205,10 @@ impl Accounts {
         Ok(result)
     }
 
-    pub async fn mark_deal_seen(
+    pub async fn mark_seen(
         &self,
         h: &HeaderMap,
+        area: &str,
         deal: i64,
         key: &str,
         through: i64,
@@ -215,11 +216,16 @@ impl Accounts {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
         }
-        let route = Declaration::need(&[SEE_NOTES, SEE_CONTACT_DETAILS]).with_handler(());
+        let route = Declaration::need(&[SEE_NOTES]).with_handler(());
         let mut r = self
             .request(h, &Method::POST, "/api/deals", "local", &route)
             .await?;
-        r.require_visible(Kind::Deal, deal).await?;
+        let column = if area == "deals" {
+            r.require_visible(Kind::Deal, deal).await?;
+            "deal_id"
+        } else {
+            r.dialog_scope(area, deal).await?
+        };
         if key.len() != 22
             || !key
                 .bytes()
@@ -227,13 +233,13 @@ impl Accounts {
         {
             return Err("Проверьте ключ переписки".into());
         }
-        let count:Option<i64>=query_scalar("WITH messages AS (
-          SELECT id FROM deal_communications WHERE deal_id=$1 AND conv_key=$2 AND kind IN ('message','email')
+        let count:Option<i64>=query_scalar(&format!("WITH messages AS (
+          SELECT id FROM deal_communications WHERE {column}=$1 AND conv_key=$2 AND (kind='message' OR ('{column}'='deal_id' AND kind='email'))
             AND source='integration' AND integration_id IS NOT NULL AND id<=$3
         ), marked AS (
           UPDATE deal_communications SET seen_at=$4 WHERE direction='incoming' AND seen_at IS NULL
             AND id IN (SELECT id FROM messages) AND EXISTS(SELECT FROM messages WHERE id=$3) RETURNING id
-        ) SELECT (SELECT count(*) FROM marked) WHERE EXISTS(SELECT FROM messages WHERE id=$3)")
+        ) SELECT (SELECT count(*) FROM marked) WHERE EXISTS(SELECT FROM messages WHERE id=$3)"))
         .bind(deal).bind(key).bind(through).bind(crm_core::sales_values::now_iso()).fetch_optional(&mut *r.tx).await?;
         let seen = count.ok_or("Запись не найдена")?;
         r.tx.commit().await?;

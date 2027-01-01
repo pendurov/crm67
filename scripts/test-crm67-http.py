@@ -662,6 +662,11 @@ with tempfile.TemporaryDirectory() as work:
             SELECT {moving},'message','incoming','test','integration',link.id,'test','peer','{thread}'
             FROM link CROSS JOIN generate_series(1,2) RETURNING id"""],text=True)
         first,last=sorted(map(int,messages.split()))
+        assert call("me")["chats"]
+        assert call("chats?tab=mine&channel=test")[0]["unseen"]==2
+        assert call("chats?tab=waiting")[0]["last_id"]==last
+        assert call("chats?before="+str(last))==[]
+        call("chats?before=0",status=400)
         seen=f"deals/{moving}/conversations/{thread}/seen"
         assert call(seen,dict(through_id=first))["seen"]==1
         assert call(seen,dict(through_id=first))["seen"]==0
@@ -674,6 +679,23 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"pipelines/{clone}/card-layout")==dict(layout,pipeline_id=clone)
         assert call(f"stages?pipeline_id={clone}")[0]["name"]==preview["stage"]
         assert call(f"pipelines/{clone}/copy-preview")["count"]==preview["count"]
+        assert call("chats")[0]["unseen"]==0
+        roomkey="zyxwvutsrqponmlkjihgfe"
+        room,msg=map(int,subprocess.check_output(["psql","-XAtq","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            f"""WITH room AS (INSERT INTO chat_rooms(conv_key,peer_key,pipeline_id,title,contact_name,source)
+                VALUES('{roomkey}','p',1,'Room','Sender','Test') RETURNING id)
+            INSERT INTO deal_communications(chat_id,kind,direction,body,source,integration_id,channel,peer,conv_key)
+            SELECT room.id,'message','incoming','hello','integration',c.integration_id,'test','peer','{roomkey}'
+            FROM room,deal_communications c WHERE c.id={first} RETURNING chat_id,id"""],text=True).strip().split("|"))
+        assert call("chats?q=Sender")[0]["chat_id"]==room
+        assert call(f"chats/{room}/communications")[0]["body"]=="hello"
+        call(f"chats/{room}/lead",dict(thread=thread),status=404)
+        lead=call(f"chats/{room}/lead",dict(thread=roomkey),status=201)["id"]
+        call(f"chats/{room}/communications",status=404)
+        assert call(f"inbox/{lead}/communications")[0]["id"]==msg
+        assert call("chats?q=Sender")[0]["lead_id"]==lead
+        assert call(f"inbox/{lead}/conversations/{roomkey}/seen",dict(through_id=msg))["seen"]==1
+        assert call("chats?q=Sender")[0]["unseen"]==0
         assert call("colors/used")
         subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
             """INSERT INTO companies(name) SELECT '=CSV '||i FROM generate_series(1,205) i"""],check=True)

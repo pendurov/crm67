@@ -345,10 +345,10 @@ async fn dispatch(
         };
         let mut session = HeaderMap::new();
         session.insert(header::COOKIE, format!("today_session={token}").parse()?);
-        let req = db
+        let mut req = db
             .request(&session, &Method::GET, "/api/me", "local", &read)
             .await?;
-        return Ok(cookie(ok(req.profile()?), &token));
+        return Ok(cookie(ok(req.profile().await?), &token));
     }
     if m == Method::POST && resource == "logout" {
         db.logout(h).await?;
@@ -506,11 +506,55 @@ async fn dispatch(
                 )
                 .await?));
         }
-        (&Method::POST, ["deals", id, "conversations", key, "seen"]) => {
+        (&Method::GET, ["chats"]) => {
+            let (items, next) = req.dialogs(q).await?;
+            let mut res = ok(Value::Array(items));
+            if let Some(next) = next {
+                res.headers_mut()
+                    .insert("x-next-before", next.to_string().parse()?);
+            }
+            return Ok(res);
+        }
+        (&Method::GET, [area @ ("chats" | "inbox"), id, "communications"]) => {
+            let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
+            let offset = number("offset").unwrap_or(0).max(0);
+            let (items, total) = req
+                .dialog_page(
+                    area,
+                    id.parse().map_err(|_| "Проверьте номер")?,
+                    offset,
+                    number("limit").unwrap_or(100),
+                )
+                .await?;
+            return page(items, total, Some(offset));
+        }
+        (&Method::POST, ["chats", id, "lead"]) => {
+            drop(req);
+            return Ok(reply(
+                201,
+                db.chat_lead(
+                    h,
+                    id.parse().map_err(|_| "Проверьте номер")?,
+                    field("thread"),
+                )
+                .await?,
+            ));
+        }
+        (
+            &Method::POST,
+            [
+                area @ ("deals" | "chats" | "inbox"),
+                id,
+                "conversations",
+                key,
+                "seen",
+            ],
+        ) => {
             drop(req);
             return Ok(ok(db
-                .mark_deal_seen(
+                .mark_seen(
                     h,
+                    area,
                     id.parse().map_err(|_| "Проверьте сделку")?,
                     key,
                     b["through_id"]
@@ -1027,7 +1071,7 @@ async fn dispatch(
             }
             // The SQLite updater cannot install releases in PostgreSQL mode.
             "updates/badge" => return Ok(ok(json!({"available":false,"due":false}))),
-            "me" => return Ok(ok(req.profile()?)),
+            "me" => return Ok(ok(req.profile().await?)),
             "deals/board" => {
                 return Ok(ok(req
                     .board(

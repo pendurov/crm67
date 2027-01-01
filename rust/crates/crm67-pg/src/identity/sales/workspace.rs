@@ -2,9 +2,9 @@
 use super::*;
 
 impl Request {
-    pub fn profile(&self) -> Result<Value> {
+    pub async fn profile(&mut self) -> Result<Value> {
         let mut v = serde_json::to_value(self.user().ok_or("Нужен вход")?)?;
-        v["chats"] = json!(false);
+        v["chats"]=json!(can(self.user().ok_or("Нет прав")?,SEE_NOTES) && query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM comms_chats) OR EXISTS(SELECT FROM integration_links WHERE kind='messaging' AND active=1)").fetch_one(&mut *self.tx).await?);
         v["comms"] = json!({"call":false,"channels":[],"mail":[]});
         Ok(v)
     }

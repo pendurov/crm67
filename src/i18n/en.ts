@@ -1,6 +1,8 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: английский интерфейс. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const en: Record<string, string> = {
+  'Ответственные за новые сделки получат доступ ко всей воронке в пределах своей роли. Проверьте назначения перед переносом.':
+    'Owners of new deals will gain access to the entire pipeline within the limits of their role. Review assignments before importing.',
   'Проверьте тип и значения пользовательских полей': 'Check the types and values of your custom fields',
   'Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.':
     'Import deals with their contacts and companies. Review the plan and matches before importing.',

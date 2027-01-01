@@ -561,6 +561,7 @@ function UsersStep({ ctl }: { ctl: Editing }) {
             : t('Кому в CRM достанутся записи каждого сотрудника ОМА.')
       }
     >
+      <p>{t('Ответственные за новые сделки получат доступ ко всей воронке в пределах своей роли. Проверьте назначения перед переносом.')}</p>
       <ul className="migration-list">
         {job.overview.users.map(u => {
           const d = draft.users[u.id];

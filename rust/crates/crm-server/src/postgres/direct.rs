@@ -281,10 +281,25 @@ async fn direct_postgres() -> Result<()> {
         .unwrap();
     let mut h = HeaderMap::new();
     h.insert("cookie", format!("today_session={token}").parse()?);
+    let role = db
+        .create_staff_role(&h, "Assigned", &[], crm_core::access::Scope::Own, true)
+        .await?;
+    let manager = db
+        .create_staff(
+            &h,
+            crm67_pg::identity::Staff {
+                name: "Manager",
+                email: "manager@test.example",
+                password: "example-pass".into(),
+                group_id: None,
+                role_id: role,
+                pipelines: &[],
+            },
+        )
+        .await?;
     let portal = "https://crm67.amocrm.ru";
     let overview = json!({"direct":true,"account":{"name":"Demo"},"pipelines":[{"id":73,"name":"Remote sales"}],"users":[{"id":"52","name":"Admin"}]});
-    let settings =
-        json!({"pipelines":[{"id":73}],"users":{"52":{"mode":"me"}},"files":"none","loose":false});
+    let settings = json!({"pipelines":[{"id":73}],"users":{"52":{"mode":"user","userId":manager}},"files":"none","loose":false});
     for n in [1, 0] {
         db.remote_source(&h, portal, overview.clone()).await?;
         let plan = "/api/migration/plan";
@@ -356,6 +371,18 @@ async fn direct_postgres() -> Result<()> {
             )
             .await?;
         assert_eq!(view["status"], "done");
+        let read = Declaration::signed_in().with_handler(());
+        let view = db
+            .request(&h, &Method::GET, "/api/migration/report", "local", &read)
+            .await?
+            .migration_view(&["report"])
+            .await?;
+        let opened = &view["report"]["pipelines"][0]["opened"];
+        assert_eq!(opened.as_array().map(Vec::len), Some(n), "{view}");
+        if n == 1 {
+            assert_eq!(opened[0]["userId"], manager);
+            db.assign(&h, manager, role, &[]).await?;
+        }
     }
     let bitrix = "https://crm67.bitrix24.ru";
     let hook = "https://crm67.bitrix24.ru/rest/7/test_token_67/";

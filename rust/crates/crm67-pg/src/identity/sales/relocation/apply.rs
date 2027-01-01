@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 use super::*;
 use crm_core::import_input::sheet::{cut, lower};
 type ImportedFields = BTreeMap<(String, String), Value>;
@@ -521,7 +521,31 @@ impl Request {
                 .iter()
                 .filter(|v| v["pipeline"] == p["id"])
                 .collect::<Vec<_>>();
-            let item = json!({"merges":matched,"name":pipe.name,"state":"done","pipelineId":pipeline,"crmName":target["name"],"dealsReused":skipped,
+            // Only owners of deals added by this job. Replaying a skipped deal
+            // must not undo a later manual revocation.
+            let added:Vec<i64>=query_scalar("INSERT INTO user_pipelines(user_id,pipeline_id)
+                SELECT DISTINCT u.id,$2 FROM migration_map m
+                JOIN deals d ON d.id=m.crm_id JOIN stages s ON s.id=d.stage_id
+                JOIN users u ON u.id=d.owner_id JOIN roles r ON r.id=u.role_id
+                WHERE m.job_id=$1 AND m.kind='deal' AND s.pipeline_id=$2
+                AND r.pipeline_scope='assigned' AND r.kind<>'guest'
+                AND u.disabled_at IS NULL AND (u.access_until IS NULL OR u.access_until>extract(epoch FROM now()))
+                ORDER BY u.id ON CONFLICT DO NOTHING RETURNING user_id")
+                .bind(job).bind(pipeline).fetch_all(&mut *self.tx).await?;
+            let mut opened = vec![];
+            for user in added {
+                let source = if pipe.key.contains(".bitrix24.") {
+                    "Битрикс24"
+                } else {
+                    "ОМА"
+                };
+                query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event)
+                    SELECT 'user',u.id,u.name,$1,u.name || ': воронки: + ' || p.name || ' (перенос из ' || $4::text || ')'
+                    FROM users u CROSS JOIN pipelines p WHERE u.id=$2 AND p.id=$3")
+                    .bind(me).bind(user).bind(pipeline).bind(source).execute(&mut *self.tx).await?;
+                opened.push(json!({"userId":user,"pipelineId":pipeline}));
+            }
+            let item = json!({"opened":opened,"merges":matched,"name":pipe.name,"state":"done","pipelineId":pipeline,"crmName":target["name"],"dealsReused":skipped,
                 "verify":{"rows":[{"what":"Сделки","amo":pipe.deals.len(),"crm":count,"skipped":skipped,"ok":true}]}});
             progress[p["id"].to_string()] = item.clone();
             entries.push(item);

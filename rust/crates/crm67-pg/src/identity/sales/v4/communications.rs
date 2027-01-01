@@ -98,7 +98,8 @@ impl Request {
  "SELECT jsonb_build_object('id',c.id,'kind',c.kind,'direction',c.direction,'channel',nullif(c.channel,''),'status',c.status,
  'created_at',floor(extract(epoch FROM crm67_due(c.created_at))),'duration_sec',c.duration_sec,'subject',nullif(c.subject,''),'text',c.body,
  'peer',nullif(c.peer,''),'error',nullif(c.error_text,''),'has_recording',coalesce(c.recording_url,'')<>'',
- 'files',ARRAY(SELECT jsonb_build_object('name',a.filename,'mime',a.mime_type,'size',a.byte_size)
+ 'files',ARRAY(SELECT jsonb_build_object('name',v->'name','mime',v->'mime','size',v->'size') FROM jsonb_array_elements(c.external_files_json) v
+ UNION ALL SELECT jsonb_build_object('name',a.filename,'mime',a.mime_type,'size',a.byte_size)
  FROM jsonb_array_elements_text(c.attachments_json) f JOIN attachments a ON a.id=f.value::bigint
  WHERE a.entity_type='deal' AND a.entity_id=c.deal_id),
  'is_important',c.important=1,'created_by',coalesce(c.user_id,0),'reply_to_id',c.reply_to_id,

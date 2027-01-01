@@ -18,6 +18,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 mod export;
 mod files;
 mod live;
+mod media;
 mod webhooks;
 struct App {
     live: Arc<live::Live>,
@@ -160,6 +161,11 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
             || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site"))
     {
         return error(403, "Недопустимый источник запроса");
+    }
+    if method == Method::GET
+        && let Some(path) = parts.uri.path().strip_prefix("/api/communications/")
+    {
+        return respond(media::get(&app.db, &h, path).await);
     }
     if method == Method::GET
         && let Some(id) = parts.uri.path().strip_prefix("/api/public/comms-files/")

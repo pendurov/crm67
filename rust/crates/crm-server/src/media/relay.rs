@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Запрос к сервису записей и вложений.
 //! Адрес проверяется при каждом запросе, имя резолвится, и соединение идёт ровно на
 //! проверенный публичный адрес (hooks::resolve). Перенаправлений нет. Ответ идёт потоком
@@ -34,7 +35,7 @@ pub const RETRY_AFTER: &str = "5";
 pub const UNAVAILABLE: &str = "Сервис не отдал файл";
 pub const LATE: &str = "Сервис не ответил вовремя";
 
-static TLS: LazyLock<Option<TlsConnector>> = LazyLock::new(crate::hooks::tls);
+static TLS: LazyLock<Option<TlsConnector>> = LazyLock::new(super::hooks::tls);
 
 pub enum Refused {
     // Сервис или его DNS не ответили вовремя: 504.
@@ -105,7 +106,7 @@ pub struct Upstream {
 // GET к сервису по проверенному адресу, ответ — после заголовков.
 pub async fn open(raw: &str, range: Option<&str>) -> Result<Upstream, Refused> {
     use Refused::*;
-    if !crm_core::outbound::media_url(raw) {
+    if !crm_core::egress::media_url(raw) {
         return Err(Unavailable);
     }
     let url = url::Url::parse(raw).map_err(|_| Unavailable)?;
@@ -114,7 +115,7 @@ pub async fn open(raw: &str, range: Option<&str>) -> Result<Upstream, Refused> {
     let port = url.port().unwrap_or(if https { 443 } else { 80 });
     let address = timeout(
         OUTBOUND,
-        crate::hooks::resolve(&host, port, crm_core::outbound::media_host),
+        super::hooks::resolve(&host, port, crm_core::egress::media_host),
     )
     .await
     .map_err(|_| Late)?

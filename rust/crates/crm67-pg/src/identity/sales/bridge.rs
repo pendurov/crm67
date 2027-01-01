@@ -99,10 +99,34 @@ impl Request {
             255,
         )?;
         let body = text(b, if call { "comment" } else { "text" }, 10000)?;
-        if peer.is_empty()
-            || (!call && body.is_empty())
-            || b["attachments"].as_array().is_some_and(|a| !a.is_empty())
-        {
+        let mut files = vec![];
+        if !b["attachments"].is_null() {
+            for item in b["attachments"]
+                .as_array()
+                .filter(|v| v.len() <= 20)
+                .ok_or(BAD)?
+            {
+                let url = text(item, "url", 4096)?;
+                if call || !crm_core::egress::media_url(url) {
+                    return Err(BAD.into());
+                }
+                let size = &item["size"];
+                if !size.is_null()
+                    && !size
+                        .as_i64()
+                        .is_some_and(|v| (0..=9_007_199_254_740_991).contains(&v))
+                {
+                    return Err(BAD.into());
+                }
+                files.push(json!({"url":url,"name":text(item,"name",255)?,"mime":text(item,"mime",127)?,"size":size}));
+            }
+        }
+        let recording = match text(b, "recording_url", 4096)? {
+            "" => None,
+            url if call && crm_core::egress::media_url(url) => Some(url),
+            _ => return Err(BAD.into()),
+        };
+        if peer.is_empty() || (!call && body.is_empty() && files.is_empty()) {
             return Err(BAD.into());
         }
         let creation = text(b, if call { "started_at" } else { "sent_at" }, 64)?;
@@ -133,7 +157,7 @@ impl Request {
             if old["kind"]!=kind || old["direction"]!=dir || old["peer"]!=peer || (!call && old["channel"]!=channel){return Err(BAD.into())}
             let mid=old["id"].as_i64().ok_or(BAD)?;
             if call{
-                query("UPDATE deal_communications SET status=coalesce($2,status),duration_sec=coalesce($3,duration_sec) WHERE id=$1").bind(mid).bind(status).bind(duration).execute(&mut *self.tx).await?;
+                query("UPDATE deal_communications SET status=coalesce($2,status),duration_sec=coalesce($3,duration_sec),recording_url=coalesce($4,recording_url) WHERE id=$1").bind(mid).bind(status).bind(duration).bind(recording).execute(&mut *self.tx).await?;
             }else if dir=="outgoing" && !b["status"].is_null(){self.bridge_status(id,mid,b).await?;}
             return Ok((200,location(&old)))
         }
@@ -185,9 +209,9 @@ impl Request {
         } else {
             None
         };
-        let mid:i64=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,chat_id,kind,direction,body,source,integration_id,external_id,channel,peer,contact_id,status,duration_sec,seen_at,conv_key,created_at)
-           VALUES($1,$2,$3,$4,$5,$6,'integration',$7,$8,$9,$10,$11,$12,$13,$14,$15,coalesce($16,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))) RETURNING id")
-           .bind(deal).bind(lead).bind(chat).bind(kind).bind(dir).bind(body).bind(id).bind(ext).bind(channel).bind(peer).bind(contact).bind(status).bind(duration).bind(seen).bind(conv).bind(at).fetch_one(&mut *self.tx).await?;
+        let mid:i64=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,chat_id,kind,direction,body,source,integration_id,external_id,channel,peer,contact_id,status,duration_sec,seen_at,conv_key,recording_url,external_files_json,created_at)
+           VALUES($1,$2,$3,$4,$5,$6,'integration',$7,$8,$9,$10,$11,$12,$13,$14,$15,$17,$18::jsonb,coalesce($16,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))) RETURNING id")
+           .bind(deal).bind(lead).bind(chat).bind(kind).bind(dir).bind(body).bind(id).bind(ext).bind(channel).bind(peer).bind(contact).bind(status).bind(duration).bind(seen).bind(conv).bind(at).bind(recording).bind(json!(files).to_string()).fetch_one(&mut *self.tx).await?;
         if !call
             && dir == "incoming"
             && b["history"] != true

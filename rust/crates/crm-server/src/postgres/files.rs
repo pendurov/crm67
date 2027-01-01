@@ -122,12 +122,7 @@ pub(super) async fn serve(
         let disposition = if inline {
             "inline".into()
         } else {
-            format!(
-                "attachment; filename*=UTF-8''{}",
-                url::form_urlencoded::byte_serialize(name.as_bytes())
-                    .collect::<String>()
-                    .replace('+', "%20")
-            )
+            super::media::attachment(&name)
         };
         Ok((
             [

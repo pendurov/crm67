@@ -55,6 +55,15 @@ def transfer(path, data=None, status=200, name="Test%20file.txt"):
 
 deliveries = []
 class Receiver(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path in ("/sample","/photo")
+        payload=png if self.path=="/photo" else b"sample"
+        self.send_response(200)
+        self.send_header("Content-Type","audio/mpeg")
+        self.send_header("Content-Length",str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
         deliveries.append((self.headers, data))
@@ -65,7 +74,7 @@ receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -760,7 +769,10 @@ with tempfile.TemporaryDirectory() as work:
         assert any(e["communication_id"]==got["id"] and e["inbox_lead_id"]==got["inbox_lead_id"] and e["what"]=="new" for e in events), events
         assert got["inbox_lead_id"] and call("v1/messages",incoming,**hook_auth)==got
         assert call("chats?channel=helpdesk")[0]["last_id"]==got["id"]
-        attached=call("v1/messages",dict(incoming,external_id="new",deal_id=moving),status=201,**hook_auth)
+        media_url=f"http://127.0.0.1:{receiver.server_port}/sample"
+        file=dict(url=media_url,name="sample.mp3",mime="audio/mpeg",size=6)
+        call("v1/messages",dict(incoming,external_id="bad",attachments=[dict(file,url="http://192.168.1.1/private")]),status=400,**hook_auth)
+        attached=call("v1/messages",dict(incoming,external_id="new",deal_id=moving,attachments=[file]),status=201,**hook_auth)
         assert attached["deal_id"]==moving
         sent=call("v1/messages",dict(incoming,external_id="out",deal_id=moving,direction="outgoing"),status=201,**hook_auth)
         patch=f"v1/messages/{sent['id']}"
@@ -771,7 +783,30 @@ with tempfile.TemporaryDirectory() as work:
         missed=dict(external_id="missed",direction="incoming",status="missed",deal_id=moving)
         missed["from"]="+79991234567"
         saved=call("v1/calls",missed,status=201,**voice_auth)
-        assert call("v1/calls",missed,**voice_auth)==saved
+        assert call("v1/calls",dict(missed,recording_url=media_url),**voice_auth)==saved
+        rows={m["id"]:m for m in call(f"deals/{moving}")["communications"]}
+        assert rows[saved["id"]]["has_recording"] and media_url not in json.dumps(rows)
+        assert rows[attached["id"]]["external_files"]==[dict(n=0,name="sample.mp3",mime="audio/mpeg",size=6)]
+        for media_path in (f"communications/{saved['id']}/recording",f"communications/{attached['id']}/files/0"):
+            call(media_path,status=401,Cookie="")
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            conn.request("GET","/api/"+media_path,headers={"Cookie":cookie})
+            res=conn.getresponse()
+            content=res.read()
+            assert res.status==200 and content==b"sample" and res.getheader("Content-Type")=="audio/mpeg",(res.status,content)
+            conn.close()
+        call(f"communications/{attached['id']}/files/1",status=404)
+        feed=call(f"v4/today/communications?filter[lead_id]={moving}",**sync_headers)["_embedded"]["communications"]
+        assert next(m for m in feed if m["id"]==attached["id"])["files"]==[dict(name="sample.mp3",mime="audio/mpeg",size=6)]
+        image=dict(name="sample.png",url=media_url.replace("/sample","/photo"),mime="image/png",size=len(png))
+        photo=call("v1/messages",dict(incoming,external_id="picture",deal_id=moving,attachments=[image],text=""),status=201,**hook_auth)
+        for _ in range(2):
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            conn.request("GET",f"/api/communications/{photo['id']}/files/0/preview",headers={"Cookie":cookie})
+            res=conn.getresponse()
+            jpeg=res.read()
+            assert res.status==200 and jpeg.startswith(bytes.fromhex("ffd8")), (res.status,jpeg[:100])
+            conn.close()
         assert len([t for t in call("tasks") if t["deal_id"]==moving and t["title"]=="Перезвонить"])==1
         profile=call("me")["comms"]
         assert profile["call"] and profile["channels"][0]["code"]=="helpdesk"

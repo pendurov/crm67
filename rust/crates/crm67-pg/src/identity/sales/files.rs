@@ -225,3 +225,68 @@ impl Accounts {
             .bind(message).bind(file).fetch_optional(&self.pool).await?.ok_or(missing)?)
     }
 }
+
+pub(super) fn external_view(row: &mut Value, allowed: bool) {
+    let raw = row
+        .as_object_mut()
+        .and_then(|v| v.remove("external_files_json"))
+        .unwrap_or_default();
+    row["external_files"] = Value::Array(
+        raw.as_array()
+            .filter(|_| allowed)
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .map(|(n, f)| json!({"n":n,"name":f["name"],"mime":f["mime"],"size":f["size"]}))
+            .collect(),
+    );
+}
+
+impl Accounts {
+    pub async fn communication_media(
+        &self,
+        h: &HeaderMap,
+        id: i64,
+        index: Option<i32>,
+    ) -> Result<(i64, String, String, String)> {
+        let missing = "Запись не найдена";
+        let route = Declaration::need(&[SEE_NOTES, SEE_CONTACT_DETAILS]).with_handler(());
+        let mut r = self
+            .request(h, &Method::GET, "/api/communications", "local", &route)
+            .await?;
+        if let Err(e) = &r.authentication().outcome {
+            return Err(if e.status == 401 {
+                "Нужен вход"
+            } else {
+                "Нет прав"
+            }
+            .into());
+        }
+        let u = r.user().ok_or("Нет прав")?;
+        if index.is_some() && !can(u, SEE_FILES) {
+            return Err(missing.into());
+        }
+        let actor = u.id;
+        let (deal,lead,chat,url,name,mime):(Option<i64>,Option<i64>,Option<i64>,Option<String>,String,String)=query_as(
+            "SELECT deal_id,inbox_lead_id,chat_id, CASE WHEN $2::int IS NULL THEN recording_url ELSE external_files_json->$2->>'url' END,
+            coalesce(external_files_json->$2->>'name',''),coalesce(external_files_json->$2->>'mime','')
+            FROM deal_communications WHERE id=$1")
+            .bind(id).bind(index).fetch_optional(&mut *r.tx).await?.ok_or(missing)?;
+        if let Some(d) = deal {
+            r.require_visible(Kind::Deal, d).await?;
+        } else if let Some(l) = lead {
+            r.dialog_scope("inbox", l).await?;
+        } else if let Some(c) = chat {
+            r.dialog_scope("chats", c).await?;
+        } else {
+            return Err(missing.into());
+        }
+        Ok((
+            actor,
+            url.filter(|s| crm_core::egress::media_url(s))
+                .ok_or(missing)?,
+            name,
+            mime.to_lowercase(),
+        ))
+    }
+}

@@ -447,6 +447,7 @@ mod filters;
 mod history;
 mod inbox;
 mod links;
+mod notices;
 mod options;
 mod tags;
 mod tasks;

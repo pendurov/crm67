@@ -289,6 +289,7 @@ impl Request {
                         out.push(json!({"id":"suspicious","title":"Подозрительные заявки","text":"Проверьте заявки во входящих.","count":n}))
                     }
                 }
+                out.extend(self.admin_notices().await?);
                 Ok(Value::Array(out))
             }
             _ => Err("Проверьте настройку".into()),

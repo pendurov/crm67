@@ -380,6 +380,8 @@ with tempfile.TemporaryDirectory() as work:
         call("report-rows?"+more,status=403)
         call("reports/compare?pipeline_ids=1&"+period,status=403)
         call("integrations/webhooks",status=403)
+        call("maintenance",status=403)
+        call("trash/expiring",status=403)
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
@@ -541,6 +543,13 @@ with tempfile.TemporaryDirectory() as work:
             assert call(path)[0]["text"]=="Updated"
             call(path_id,method="DELETE")
             assert not call(path)
+        assert call("maintenance")["now"]["db_bytes"]>0
+        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            "INSERT INTO migration_jobs(owner_id,status) VALUES (1,'done'); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
+        assert any(t["name"]=="Expired" for t in call("trash/expiring"))
+        assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
+        call("migration/seen",{})
+        assert not any(n["id"]=="migration" for n in call("notifications"))
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { AccountSettings, Maintenance, ExpiringItem, Notification } from './types/api.ts';
 import type { Api } from './api.ts';
 type SettingsProps = { api: Api; onError: (error: unknown) => void };
@@ -80,7 +81,7 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                   <tr>
                     <th>{t('Запись')}</th>
                     <th>{t('В корзине с')}</th>
-                    <th>{t('Удалится')}</th>
+                    {!notice.review_only && <th>{t('Удалится')}</th>}
                     <th aria-label={t('Действия')} />
                   </tr>
                 </thead>
@@ -93,30 +94,41 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                           <small>{item.kind_label}</small> {item.name}
                         </td>
                         <td>{day(item.deleted_at)}</td>
-                        <td>
-                          {item.days_left > 0
-                            ? t('{0}, через {1} дн.', { 0: day(item.purge_at), 1: item.days_left })
-                            : t('этой ночью')}
-                        </td>
+                        {!notice.review_only && (
+                          <td>
+                            {item.days_left > 0
+                              ? t('{0}, через {1} дн.', { 0: day(item.purge_at), 1: item.days_left })
+                              : t('этой ночью')}
+                          </td>
+                        )}
                         <td>
                           <div className="notice-actions">
                             <button className="btn btn-sm" disabled={busy} onClick={() => restore(item)}>
                               <Undo size="sm" /> {t('Восстановить')}
                             </button>
-                            {confirm === key ? (
-                              <>
-                                <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => purge([item])}>
-                                  {t('Удалить навсегда')}
+                            {!notice.review_only &&
+                              (confirm === key ? (
+                                <>
+                                  <button
+                                    className="btn btn-sm btn-danger"
+                                    disabled={busy}
+                                    onClick={() => purge([item])}
+                                  >
+                                    {t('Удалить навсегда')}
+                                  </button>
+                                  <button className="btn btn-sm btn-ghost" onClick={() => setConfirm(null)}>
+                                    {t('Отмена')}
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  className="btn btn-sm btn-ghost"
+                                  disabled={busy}
+                                  onClick={() => setConfirm(key)}
+                                >
+                                  <Delete size="sm" /> {t('Удалить сейчас')}
                                 </button>
-                                <button className="btn btn-sm btn-ghost" onClick={() => setConfirm(null)}>
-                                  {t('Отмена')}
-                                </button>
-                              </>
-                            ) : (
-                              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setConfirm(key)}>
-                                <Delete size="sm" /> {t('Удалить сейчас')}
-                              </button>
-                            )}
+                              ))}
                           </div>
                         </td>
                       </tr>
@@ -124,7 +136,7 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                   })}
                 </tbody>
               </table>
-              {items.length > 1 && (
+              {!notice.review_only && items.length > 1 && (
                 <div className="notice-footer">
                   {confirm === 'all' ? (
                     <>
@@ -197,9 +209,11 @@ function DiskCard({ now }: { now: Maintenance['now'] }) {
         <div>
           <h2>{title}</h2>
           <p>
-            {company
-              ? t('В лимит входят база, файлы и временные данные. Резервные копии хранятся отдельно.')
-              : t('Место на диске, где лежат база, файлы и копии базы.')}
+            {now.uploads_disk
+              ? t('Место на диске с вложениями CRM. База PostgreSQL может находиться на другом сервере.')
+              : company
+                ? t('В лимит входят база, файлы и временные данные. Резервные копии хранятся отдельно.')
+                : t('Место на диске, где лежат база, файлы и копии базы.')}
           </p>
         </div>
       </div>
@@ -255,10 +269,10 @@ function CompressCard({
   api,
   onError,
   reload,
-}: SettingsProps & { compress: Maintenance['compress']; reload: () => Promise<unknown> }) {
+}: SettingsProps & { compress: NonNullable<Maintenance['compress']>; reload: () => Promise<unknown> }) {
   const [busy, setBusy] = useState(false);
   const { settings, last, running, next } = compress;
-  const save = async (patch: Partial<Maintenance['compress']['settings']>) => {
+  const save = async (patch: Partial<NonNullable<Maintenance['compress']>['settings']>) => {
     setBusy(true);
     try {
       await api('/maintenance/compress', { method: 'PUT', body: { ...settings, ...patch } });
@@ -457,9 +471,13 @@ export function MaintenanceSettings({ api, onError }: SettingsProps) {
           <div>
             <h2>{t('Обслуживание')}</h2>
             <p>
-              {t(
-                'CRM каждую ночь в 03:00 по Москве удаляет из корзины записи старше 100 дней, убирает файлы без записей и приводит в порядок базу.',
-              )}
+              {data.postgresql
+                ? t(
+                    'Показаны размер базы PostgreSQL и суммарный размер вложений. Автоматическое удаление из корзины отключено.',
+                  )
+                : t(
+                    'CRM каждую ночь в 03:00 по Москве удаляет из корзины записи старше 100 дней, убирает файлы без записей и приводит в порядок базу.',
+                  )}
             </p>
           </div>
         </div>
@@ -471,24 +489,28 @@ export function MaintenanceSettings({ api, onError }: SettingsProps) {
           <span>{t('Файлы')}</span>
           <span className="settings-readonly">{size(data.now.uploads_bytes)}</span>
         </div>
-        <div className="settings-form-row">
-          <span>{t('Последний прогон')}</span>
-          <span className="settings-readonly">
-            {last
-              ? t('{0}: из корзины удалено {1}, файлов в карантин {2}, удалено из карантина {3}', {
-                  0: new Date(last.at).toLocaleString(intlLocale()),
-                  1: purged,
-                  2: last.files.quarantined,
-                  3: last.files.removed,
-                })
-              : t('ещё не было')}
-          </span>
-        </div>
-        <div className="settings-save">
-          <button className="btn" disabled={busy} onClick={run}>
-            {busy ? t('Идёт…') : t('Запустить сейчас')}
-          </button>
-        </div>
+        {!data.postgresql && (
+          <>
+            <div className="settings-form-row">
+              <span>{t('Последний прогон')}</span>
+              <span className="settings-readonly">
+                {last
+                  ? t('{0}: из корзины удалено {1}, файлов в карантин {2}, удалено из карантина {3}', {
+                      0: new Date(last.at).toLocaleString(intlLocale()),
+                      1: purged,
+                      2: last.files.quarantined,
+                      3: last.files.removed,
+                    })
+                  : t('ещё не было')}
+              </span>
+            </div>
+            <div className="settings-save">
+              <button className="btn" disabled={busy} onClick={run}>
+                {busy ? t('Идёт…') : t('Запустить сейчас')}
+              </button>
+            </div>
+          </>
+        )}
       </section>
       {data.compress && <CompressCard compress={data.compress} api={api} onError={onError} reload={load} />}
     </div>

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { DealFilterState } from '../deal-filter-chips.ts';
 // apiPage собирает одну страницу из тела ответа и заголовков X-Total-Count, X-Next-Offset и X-Next-Before.
 export type Page<T> = {
@@ -657,6 +658,7 @@ export type WebhookDelivery = {
 };
 
 export type Notification = {
+  review_only?: boolean;
   id: 'migration' | 'trash' | 'disk' | 'suspicious';
   title: string;
   text: string;
@@ -673,9 +675,17 @@ export type ExpiringItem = {
   days_left: number;
 };
 export type Maintenance = {
-  now: { disk_total: number; disk_free: number; company_disk?: boolean; db_bytes: number; uploads_bytes: number };
+  postgresql?: boolean;
+  now: {
+    uploads_disk?: boolean;
+    disk_total: number;
+    disk_free: number;
+    company_disk?: boolean;
+    db_bytes: number;
+    uploads_bytes: number;
+  };
   last: { at: string; purged: Record<string, number>; files: { quarantined: number; removed: number } } | null;
-  compress: {
+  compress: null | {
     settings: { enabled: boolean; day: number; hour: number };
     last: { at: string; files: number; saved_bytes: number } | null;
     running: boolean;

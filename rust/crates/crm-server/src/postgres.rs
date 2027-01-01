@@ -61,6 +61,20 @@ fn reply(status: u16, v: Value) -> Response {
 fn error(status: u16, s: &str) -> Response {
     reply(status, json!({"error":s}))
 }
+fn upload_disk() -> (u64, u64) {
+    #[cfg(unix)]
+    if let Some(path) = crm_core::maintenance::upload_dir()
+        && let Ok(stat) = rustix::fs::statfs(path)
+    {
+        let block = stat.f_bsize as u64;
+        return (
+            stat.f_blocks.saturating_mul(block),
+            stat.f_bavail.saturating_mul(block),
+        );
+    }
+    (0, 0)
+}
+
 fn page(items: Vec<Value>, total: i64, offset: Option<i64>) -> Result<Response> {
     let next = offset
         .unwrap_or(0)
@@ -547,6 +561,35 @@ async fn dispatch(
                     .await?,
             ));
         }
+        (&Method::GET, ["maintenance"]) => {
+            let mut stats = req.maintenance_stats().await?;
+            let (total, free) = upload_disk();
+            stats["now"]["disk_total"] = json!(total);
+            stats["now"]["disk_free"] = json!(free);
+            return Ok(ok(stats));
+        }
+        (&Method::GET, ["trash", "expiring"]) => return Ok(ok(req.old_trash().await?)),
+        (&Method::GET, ["notifications"]) => {
+            let mut notices = req.preferences(resource).await?;
+            if req.maintenance_access() {
+                let (total, free) = upload_disk();
+                if total > 0 && free <= total / 10 {
+                    let level = if free == 0 {
+                        100
+                    } else if free <= total / 20 {
+                        95
+                    } else {
+                        90
+                    };
+                    notices.as_array_mut().ok_or("Уведомления")?.push(json!({"id":"disk","title":"На диске вложений мало места","text":"Проверьте свободное место на томе файлов CRM.","count":1,"level":level}));
+                }
+            }
+            return Ok(ok(notices));
+        }
+        (&Method::POST, ["migration", "seen"]) => {
+            drop(req);
+            return Ok(ok(db.migration_seen(h).await?));
+        }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req
                 .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))
@@ -876,7 +919,7 @@ async fn dispatch(
             }
             "tasks/facets" => return Ok(ok(req.task_facets().await?)),
             "me/custom-skin" | "me/report-prefs" | "deals/next-number" | "settings"
-            | "deal-field-order" | "deal-fields-shown" | "tag-colors" | "notifications" => {
+            | "deal-field-order" | "deal-fields-shown" | "tag-colors" => {
                 return Ok(ok(req.preferences(resource).await?));
             }
             // The SQLite updater cannot install releases in PostgreSQL mode.

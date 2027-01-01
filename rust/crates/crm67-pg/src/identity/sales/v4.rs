@@ -2,6 +2,7 @@
 //! The global integration key and employee credentials have different visibility.
 //! Do not run global SQL for sessions or personal tokens.
 use super::*;
+mod aggregate;
 mod fields;
 mod records;
 const BAD: &str = "Проверьте параметры API v4";

@@ -125,6 +125,14 @@ fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
 
 fn present(area: &str, r: &Value, with: &[&str]) -> Value {
     match area {
+        "history" => {
+            let label = match r["entity_type"].as_str() {
+                Some("leads") => "lead",
+                Some("contacts") => "contact",
+                _ => "company",
+            };
+            json!({"id":format!("{}:{}",label,r["id"]),"entity_type":label,"entity_id":r["entity_id"],"entity_name":r["entity_name"],"pipeline_id":r["pipeline_id"],"created_by":r["created_by"],"created_at":r["created"],"text":r["event"]})
+        }
         "tasks" => {
             let done = !r["completed_at"].is_null();
             let mut v = json!({"id":r["id"],"created_by":r["created_by"],"updated_by":r["created_by"],"created_at":r["created"],"updated_at":r["modified"],
@@ -174,7 +182,13 @@ impl Request {
             .collect::<Vec<_>>();
         let mut exact = None;
         let mut parent = None;
+        let aggregate = matches!(path, ["today" | "opencrm", "aggregate"]);
         let area = match path {
+            ["today" | "opencrm", "history"] => "history",
+            ["today" | "opencrm", "aggregate"] => match arg("entity") {
+                s @ ("leads" | "contacts" | "companies" | "tasks" | "unsorted") => s,
+                _ => return Err(BAD.into()),
+            },
             ["leads", "unsorted"] => "unsorted",
             [a, "notes"] | [a, _, "notes"] => {
                 kind(a)?;
@@ -206,6 +220,7 @@ impl Request {
             return Err(BAD.into());
         }
         let source = match area {
+            "history" => include_str!("history.sql"),
             "leads" => DEALS,
             "contacts" => "SELECT * FROM contacts",
             "companies" => "SELECT * FROM companies",
@@ -275,20 +290,42 @@ impl Request {
             );
         }
         let mut filters = std::collections::BTreeMap::<String, Vec<String>>::new();
-        let mut order = "x.id".to_owned();
+        let mut order = if area == "history" {
+            "x.created_at DESC,x.entity_type,x.id DESC"
+        } else {
+            "x.id"
+        }
+        .to_owned();
         for (key, v) in args {
             let k = key.strip_suffix("[]").unwrap_or(key);
             let col = match k {
                 "page" | "limit" | "with_total" | "with" => continue,
+                "entity" | "group_by" | "tz_offset" if aggregate => continue,
+                "filter[preset]" if area == "leads" => {
+                    conditions.push(
+                        match v.as_str() {
+                            "won" => "x.stage_kind='won'",
+                            "lost" => "x.stage_kind='lost'",
+                            "open" => "x.stage_kind='active'",
+                            _ => return Err(BAD.into()),
+                        }
+                        .into(),
+                    );
+                    continue;
+                }
                 "filter[state]" if area == "unsorted" => continue,
                 "filter[id]" => "x.id",
                 "filter[responsible_user_id]" if cards || area == "tasks" => {
                     "coalesce(x.owner_id::text,'unassigned')"
                 }
-                "filter[pipeline_id]" if matches!(area, "leads" | "unsorted") => "x.pipeline_id",
+                "filter[pipeline_id]" if matches!(area, "leads" | "unsorted" | "history") => {
+                    "x.pipeline_id"
+                }
                 "filter[status_id]" if area == "leads" => "x.stage_id",
-                "filter[entity_id]" if matches!(area, "tasks" | "notes") => "x.entity_id",
-                "filter[entity_type]" if area == "tasks" => "x.entity_type",
+                "filter[entity_id]" if matches!(area, "tasks" | "notes" | "history") => {
+                    "x.entity_id"
+                }
+                "filter[entity_type]" if matches!(area, "tasks" | "history") => "x.entity_type",
                 "filter[is_completed]" if area == "tasks" => {
                     conditions.push(
                         match v.as_str() {
@@ -310,6 +347,7 @@ impl Request {
                         "tasks" => "x.title",
                         "leads" => "x.name,x.source,x.tags,x.id",
                         "notes" => "x.body",
+                        "history" => "x.event",
                         "unsorted" => {
                             "x.title,x.contact_name,x.company_name,x.phone,x.email,x.message"
                         }
@@ -365,13 +403,28 @@ impl Request {
         }
         let mut data = json!(filters);
         data["query"] = json!(arg("query"));
-        let total = area == "unsorted" || arg("with_total") == "1";
+        let total = matches!(area, "unsorted" | "history") || arg("with_total") == "1";
         let count = if total {
             "count(*) OVER()"
         } else {
             "0::bigint"
         };
         let predicate = conditions.join(" AND ");
+        if aggregate {
+            let sql = super::aggregate::grouped_sql(area, source, &predicate, args)?;
+            let raw: String = query_scalar(&sql)
+                .bind(data.to_string())
+                .bind(exact)
+                .bind(limit)
+                .bind(offset)
+                .bind(entity)
+                .bind(parent)
+                .fetch_one(&mut *self.tx)
+                .await?;
+            let mut result: Value = serde_json::from_str(&raw)?;
+            result["_page"] = json!(page);
+            return Ok((200, result));
+        }
         let sql=format!("WITH args AS (SELECT $1::text,$5::text,$6::bigint)
  SELECT to_jsonb(t)::text FROM (SELECT x.*,{extra},{count} full_count FROM ({source}) x WHERE {predicate} ORDER BY {order} LIMIT $3 OFFSET $4) t");
         let raw: Vec<String> = query_scalar(&sql)

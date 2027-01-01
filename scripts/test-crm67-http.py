@@ -460,6 +460,10 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"v4/leads/{deal}/notes",**sync_headers)["_embedded"]["notes"]
         assert call("v4/tasks?with=checklist",**sync_headers)["_embedded"]["tasks"]
         assert call("v4/leads/unsorted?filter[state]=all",**sync_headers)["_total_items"]>=1
+        report4=call(f"v4/today/aggregate?entity=leads&group_by[]=pipeline_id&group_by[]=created_month&filter[id][]={deal}",**sync_headers)
+        assert report4["_total"]["count"]==1 and report4["_total"]["price_sum"]==450
+        assert report4["_embedded"]["groups"][0]["keys"]["pipeline_id"]==1
+        assert call(f"v4/opencrm/history?filter[entity_type]=leads&filter[entity_id][]={deal}",**sync_headers)["_embedded"]["history"][0]["entity_id"]==deal
         call("v4/leads",[update_field("B")],"PATCH",**sync_headers)
         call("v1/deals",**write_headers,status=403)
         call("v1/leads",dict(pipeline_id=1),**read_headers,status=403)

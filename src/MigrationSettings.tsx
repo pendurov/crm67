@@ -57,7 +57,7 @@ type Editing = Omit<Active, 'setDraft'> & {
 // есть (POST /api/migration/csv), числа сделок приходят в обзоре, контактов без сделок и файлов у выгрузки нет.
 
 export const POLL_MS = 3000;
-export const TOKEN_HELP_URL = 'https://github.com/today-crm-official/today-crm/blob/main/docs/admin/migration.md';
+export const TOKEN_HELP_URL = 'https://github.com/pendurov/crm67/blob/main/docs/admin/migration.md';
 // предел файла выгрузки — как у сервера (rust/crates/crm-core/src/migration/csv.rs, MAX_BYTES): больше не отправляем вовсе
 export const CSV_MAX_BYTES = 20 * 1024 * 1024;
 const isCsv = (job: MigrationJob | null) => job?.source === 'amo_csv';

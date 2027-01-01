@@ -44,7 +44,7 @@ def transfer(path, data=None, status=200, name="Test%20file.txt"):
 
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -232,6 +232,23 @@ with tempfile.TemporaryDirectory() as work:
         call("me", status=401)
         cookie = owner
         call("users/1/disable", {}, status=403)
+        guest_role = next(r["id"] for r in call("roles") if r["kind"] == "guest")
+        invite = dict(role_id=guest_role, pipeline_ids=[1], access={"days": 7}, note="Test")
+        call("invites", invite | {"role_id":builtin}, status=400)
+        link = call("invites", invite)
+        assert set(call(link["path"][1:])) == {"account"}
+        assert link["token"] not in json.dumps(call("invites"))
+        call("invites/" + str(link["id"]), method="DELETE")
+        call(link["path"][1:], status=404)
+        path = call("invites", invite)["path"][1:]
+        guest = dict(name="Guest", email="guest@example.test", password="Example-guest-123")
+        cookie = ""
+        assert call(path, guest)["role_kind"] == "guest"
+        assert [p["id"] for p in call("pipelines")] == [1]
+        call(path, guest, status=404)
+        call("invites", status=403)
+        cookie = owner
+        assert {r["status"] for r in call("invites")} == {"accepted","revoked"}
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

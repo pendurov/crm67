@@ -161,6 +161,8 @@ fn respond(result: Result<Response>) -> Response {
                 | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
+                "Приглашение не действует" => error(404, &msg),
+                "Email уже используется" => error(409, &msg),
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
@@ -203,17 +205,28 @@ async fn dispatch(
             json!({"setup":db.needs_setup().await?,"database":"postgresql"}),
         ));
     }
-    if m == Method::POST && matches!(resource, "setup" | "login") {
-        let email = field("email");
-        if resource == "setup" {
-            if !db.needs_setup().await? {
-                return Ok(error(409, "Владелец уже создан"));
+    let invite = resource.strip_prefix("invite/");
+    if m == Method::GET
+        && let Some(token) = invite
+    {
+        return Ok(ok(db.invite_account(token).await?));
+    }
+    if m == Method::POST && (invite.is_some() || matches!(resource, "setup" | "login")) {
+        let token = if let Some(token) = invite {
+            db.accept_invite(token, b).await?
+        } else {
+            let email = field("email");
+            if resource == "setup" {
+                if !db.needs_setup().await? {
+                    return Ok(error(409, "Владелец уже создан"));
+                }
+                db.setup(field("name"), email, field("password").into())
+                    .await?;
             }
-            db.setup(field("name"), email, field("password").into())
-                .await?;
-        }
-        let Some(token) = db.login(email, field("password").into()).await? else {
-            return Ok(error(401, "Вход отклонён"));
+            let Some(token) = db.login(email, field("password").into()).await? else {
+                return Ok(error(401, "Вход отклонён"));
+            };
+            token
         };
         let mut session = HeaderMap::new();
         session.insert(header::COOKIE, format!("today_session={token}").parse()?);
@@ -270,7 +283,7 @@ async fn dispatch(
     }
     if matches!(
         parts.first(),
-        Some(&"roles" | &"rights" | &"access-history")
+        Some(&"roles" | &"rights" | &"access-history" | &"invites")
     ) || (matches!(parts.first(), Some(&"users" | &"user-groups")) && m != Method::GET)
     {
         if req.user().is_none_or(|u| u.role_kind != "owner") {
@@ -279,6 +292,9 @@ async fn dispatch(
         if m != Method::GET {
             drop(req);
             return admin(db, h, m, &parts, b, q).await;
+        }
+        if resource == "invites" {
+            return Ok(ok(req.invites().await?));
         }
         if resource == "rights" {
             return Ok(ok(Value::Array(crm_core::access::catalog::RIGHTS.iter().map(|r|json!({"code":r.code,"guest":r.guest,"title":r.title,"section":r.section,"short":r.short})).collect())));
@@ -559,6 +575,11 @@ async fn admin(
     let number = |raw: &str| raw.parse::<i64>().map_err(|_| "Проверьте номер");
     let name = field("name");
     match (m, parts) {
+        (&Method::POST, ["invites"]) => Ok(ok(db.create_invite(h, b).await?)),
+        (&Method::DELETE, ["invites", id]) => {
+            db.revoke_invite(h, number(id)?).await?;
+            Ok(ok(json!({"ok":true})))
+        }
         (&Method::POST, ["user-groups"]) | (&Method::PATCH, ["user-groups", _]) => {
             let id = parts.get(1).map(|v| number(v)).transpose()?;
             let saved = db.save_group(h, id, name).await?;

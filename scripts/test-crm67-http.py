@@ -58,6 +58,13 @@ with tempfile.TemporaryDirectory() as work:
         call(f"deals/{deal}", dict(price=450), "PATCH")
         assert call("deals/board?pipeline_id=1")["amount"] == 450
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
+        assert not call("me/donate-reminder")["due"]
+        call("me/share-reminder/seen", {})
+        call(f"deals/{deal}/notes", dict(body="Hello"))
+        call(f"deals/{deal}/communications", dict(kind="call", direction="incoming", body="Text"))
+        card = call(f"deals/{deal}")
+        assert card["notes"][0]["body"] == "Hello"
+        assert card["communications"][0]["body"] == "Text"
         task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True))["id"]
         assert call("tasks")[0]["id"] == task
         assert call("tasks/counts?important=1&owners=1")["overdue"] == 1

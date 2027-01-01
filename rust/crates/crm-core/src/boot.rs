@@ -1,8 +1,10 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Общий снимок для права, видимости справочника и его содержимого.
 mod fields;
 mod people;
 mod pipelines;
 mod reminders;
+pub use reminders::donation_due;
 mod settings;
 pub(crate) use fields::{Columns, valid_keys};
 pub(crate) use settings::colors;

@@ -191,6 +191,23 @@ async fn dispatch(
     let after = number("after").unwrap_or(0);
     if m == Method::POST {
         match parts.as_slice() {
+            ["me", key @ ("donate-reminder" | "share-reminder"), "seen"] => {
+                drop(req);
+                db.mark_reminder(h, *key == "donate-reminder").await?;
+                return Ok(ok(json!({"ok":true})));
+            }
+            ["deals", id, key @ ("notes" | "communications")] => {
+                drop(req);
+                let n = db
+                    .add_entry(
+                        h,
+                        id.parse().map_err(|_| "Проверьте номер")?,
+                        *key == "notes",
+                        b,
+                    )
+                    .await?;
+                return Ok(ok(json!({"id":n})));
+            }
             ["inbox"] => {
                 drop(req);
                 return Ok(ok(db.lead(h, None, "create", b).await?));
@@ -224,6 +241,9 @@ async fn dispatch(
                     )
                     .await?
                 )));
+            }
+            "me/donate-reminder" | "me/share-reminder" => {
+                return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
             "me" => return Ok(ok(req.profile()?)),
             "deals/board" => {
@@ -279,7 +299,7 @@ async fn dispatch(
         && let Some(kind) = kind
     {
         return Ok(if let Some(id) = id {
-            match req.sales_card(kind, id).await? {
+            match req.detail(kind, id).await? {
                 Some(v) => ok(v),
                 None => error(404, "Запись не найдена"),
             }

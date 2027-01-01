@@ -5,6 +5,7 @@ pub mod access;
 pub mod api;
 pub mod auth;
 mod boot;
+pub use boot::donation_due;
 pub mod db;
 mod deals;
 mod entities;

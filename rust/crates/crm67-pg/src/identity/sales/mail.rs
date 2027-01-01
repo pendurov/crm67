@@ -1,6 +1,7 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use crm_core::{letters, peers};
+type ParentLetter = (i64, Option<i64>, Option<i64>, Option<i64>, Option<String>);
 const BAD: &str = "Проверьте письмо";
 const OFF: &str = "Ящик недоступен";
 pub(super) fn present(v: &mut Value, details: bool) {
@@ -71,7 +72,7 @@ return Ok((200,receipt(id,d,a)))
                 .cloned()
                 .collect();
             if !refs.is_empty() {
-                let found:Option<(i64,Option<i64>,Option<i64>,Option<i64>,Option<String>)>=query_as("SELECT c.id,c.deal_id,c.inbox_lead_id,c.contact_id,c.thread_key FROM deal_communications c
+                let found:Option<ParentLetter>=query_as("SELECT c.id,c.deal_id,c.inbox_lead_id,c.contact_id,c.thread_key FROM deal_communications c
  LEFT JOIN deals d ON d.id=c.deal_id AND d.deleted_at IS NULL LEFT JOIN stages s ON s.id=d.stage_id
  LEFT JOIN inbox_leads a ON a.id=c.inbox_lead_id AND a.status='pending'
  WHERE c.integration_id=$1 AND c.kind='email' AND (s.pipeline_id=$2 OR a.pipeline_id=$2)

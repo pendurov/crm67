@@ -29,12 +29,27 @@ pub(super) async fn handle(
     if !list && (m != Method::POST || parts.len() != 1) {
         return Err(MISSING.into());
     }
+    apply(db, m, parts, b, &manifest()?).await
+}
+
+fn manifest() -> Result<Vec<Value>> {
     let entries: Vec<Value> = match std::env::var("CRM67_CONNECTIONS_FILE") {
         Ok(path) => {
             serde_json::from_slice(&std::fs::read(path).map_err(|_| BAD)?).map_err(|_| BAD)?
         }
         Err(_) => vec![],
     };
+    Ok(entries)
+}
+
+async fn apply(
+    db: &mut PgConnection,
+    m: &Method,
+    parts: &[&str],
+    b: &Value,
+    entries: &[Value],
+) -> Result<Value> {
+    let list = m == Method::GET;
     if !list {
         query("SELECT pg_advisory_xact_lock(670015)")
             .execute(&mut *db)
@@ -43,7 +58,7 @@ pub(super) async fn handle(
     let mut result = vec![];
     let mut ids = std::collections::HashSet::new();
     let mut tokens = std::collections::HashSet::new();
-    for item in &entries {
+    for item in entries {
         let id = item["id"].as_str().ok_or(BAD)?;
         let token = item["token"].as_str().ok_or(BAD)?;
         let secret = item["secret"].as_str().ok_or(BAD)?;
@@ -54,7 +69,7 @@ pub(super) async fn handle(
             || !ids.insert(id)
             || !token.strip_prefix("tcrm_").is_some_and(credential)
             || !credential(secret)
-            || !tokens.insert(token.trim_start_matches("tcrm_"))
+            || !tokens.insert(&token[5..])
             || !tokens.insert(secret)
         {
             return Err(BAD.into());
@@ -110,7 +125,7 @@ pub(super) async fn handle(
                 .await?;
             return Ok(json!({"ok":true}));
         }
-        let config = json!({"name":name,"kind":kind,"channels":channels,"url":item["url"],"mailbox":name,"personal":b["personal"],"owner_id":b["owner_id"],"inbox_unknown":b["inbox_unknown"],"pipeline_id":b["pipeline_id"],"active":true});
+        let config = json!({"name":name,"kind":kind,"channels":channels,"url":item["url"],"mailbox":name,"personal":b["personal"].as_bool().unwrap_or(false),"owner_id":b["owner_id"],"inbox_unknown":b["inbox_unknown"].as_bool().unwrap_or(true),"pipeline_id":b["pipeline_id"],"active":true});
         let saved = if let Some((link, _)) = old {
             links::configure(db, &Method::PATCH, &[&link.to_string()], &config, Some(id)).await?
         } else {
@@ -136,4 +151,51 @@ pub(super) async fn handle(
         return Err(MISSING.into());
     }
     Ok(json!(result))
+}
+
+impl Accounts {
+    // Соблюдаем выбор администратора при перезапуске. Новый ящик требует выбора доступа.
+    pub async fn sync_hosted(&self) -> Result<()> {
+        let entries = manifest()?;
+        let mut tx = self.pool.begin().await?;
+        query("SELECT pg_advisory_xact_lock(670015)")
+            .execute(&mut *tx)
+            .await?;
+        let list = apply(&mut tx, &Method::GET, &[], &Value::Null, &entries).await?;
+        let mut active = Vec::new();
+        if std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1") {
+            for service in list.as_array().ok_or(BAD)? {
+                let id = service["id"].as_str().ok_or(BAD)?;
+                let mut config = service["state"].clone();
+                if service["provider"] == "helpteo" {
+                    if service["channels"] == json!([]) {
+                        continue;
+                    }
+                    if config.is_null() {
+                        let pipe:Option<i64>=query_scalar("SELECT id FROM pipelines WHERE archived_at IS NULL ORDER BY id LIMIT 1").fetch_optional(&mut *tx).await?;
+                        let Some(pipe) = pipe else { continue };
+                        config = json!({"pipeline_id":pipe,"active":true});
+                    }
+                }
+                if config["active"] != true {
+                    continue;
+                }
+                if !query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM pipelines WHERE archived_at IS NULL AND id=$1)",
+                )
+                .bind(config["pipeline_id"].as_i64())
+                .fetch_one(&mut *tx)
+                .await?
+                {
+                    continue;
+                }
+                if config["personal"]==true && !query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND u.disabled_at IS NULL AND r.kind<>'guest' AND (u.access_until IS NULL OR u.access_until>extract(epoch FROM now())))").bind(config["owner_id"].as_i64()).fetch_one(&mut *tx).await?{continue}
+                apply(&mut tx, &Method::POST, &[id], &config, &entries).await?;
+                active.push(id.to_owned());
+            }
+        }
+        query("WITH disabled AS (UPDATE integration_links SET active=0 WHERE hosted_id IS NOT NULL AND NOT hosted_id=ANY($1) RETURNING webhook_endpoint_id) UPDATE webhook_endpoints SET active=0 WHERE id IN (SELECT webhook_endpoint_id FROM disabled)").bind(active).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }

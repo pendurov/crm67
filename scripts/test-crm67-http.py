@@ -73,6 +73,8 @@ class Receiver(http.server.BaseHTTPRequestHandler):
 receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
+    with open(os.path.join(work,"connections.json"),"w") as f:
+        json.dump([],f)
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
                               env=dict(os.environ, CRM67_CONNECTIONS_FILE=os.path.join(work,"connections.json"), CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_MAILINGS="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_COMMS_MEDIA_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
@@ -1040,6 +1042,10 @@ if len(sys.argv) > 2:
         owner = dict(email="owner@example.test", password="Initial-owner-123")
         env = dict(os.environ, CRM67_DATABASE_URL=sys.argv[2], HOST="127.0.0.1",
                    PORT=str(port), CRM67_OWNER_EMAIL=owner["email"], CRM67_OWNER_PASSWORD_FILE=secret)
+        config=os.path.join(work,"hosted.json")
+        env.update(CRM67_CONNECTIONS_FILE=config,CRM67_WEBHOOKS="1")
+        with open(config,"w") as f:
+            json.dump([dict(ht,url="https://api.helpteo.example.test/hook"),dict(mail67,url="https://mail.example.test/hook")],f)
         for password in [owner["password"], "Must-not-overwrite-123"]:
             with open(secret, "w", encoding="utf-8") as f:
                 f.write(password + "\n")
@@ -1055,6 +1061,10 @@ if len(sys.argv) > 2:
                 else:
                     raise TimeoutError("bootstrap")
                 assert call("login", owner)["role_kind"] == "owner"
+                services=call("integrations/hosted")
+                assert services[0]["state"]["active"]==(password==owner["password"]) and services[1]["state"] is None
+                if password==owner["password"]:
+                    call("integrations/hosted/project",dict(active=False))
                 call("logout", {})
             finally:
                 server.terminate()

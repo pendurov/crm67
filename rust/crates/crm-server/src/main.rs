@@ -81,6 +81,10 @@ async fn work(connections: &GracefulShutdown) -> Result<()> {
         .map_err(|_| "PostgreSQL недоступен или схема не подготовлена")?;
     crm_core::maintenance::create_upload_dir()?;
     postgres::bootstrap(&accounts).await?;
+    accounts
+        .sync_hosted()
+        .await
+        .map_err(|_| "Проверьте подключения CRM 67 и файл CRM67_CONNECTIONS_FILE")?;
     let listener = TcpListener::bind((host, port)).await?;
     println!("CRM 67 PostgreSQL http://{}", listener.local_addr()?);
     front::serve_router(listener, postgres::router(accounts), connections).await?;

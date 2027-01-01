@@ -227,7 +227,7 @@ async fn dispatch(
     let resource = path.strip_prefix("/api/").unwrap_or("");
     let read = Declaration::signed_in().with_handler(());
     let field = |k: &str| b[k].as_str().unwrap_or_default();
-    if m == Method::GET && resource == "status" {
+    if matches!(*m, Method::GET | Method::HEAD) && resource == "status" {
         return Ok(ok(
             json!({"setup":db.needs_setup().await?,"database":"postgresql"}),
         ));

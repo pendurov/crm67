@@ -1,71 +1,65 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
-mod body;
-mod budget;
-mod child;
-mod cli;
-mod copy;
+//! CRM 67 serves PostgreSQL exclusively. Snapshot conversion runs in a separate process.
 mod files;
-mod front;
-mod gate;
-mod heavy;
-mod hooks;
-mod import;
-mod jobs;
-mod leads;
-mod mcp;
-mod media;
-mod migration;
-mod native;
+#[path = "cli/health.rs"]
+mod health;
 #[cfg(test)]
 mod node_answers;
-mod picture;
+pub mod picture;
 mod postgres;
-mod queue;
-mod search;
-mod search_worker;
-mod telegram;
-mod updates;
-
-use crm_core::rate::Limiter;
-use front::{Access, Front};
+pub mod budget {
+    use std::io;
+    const MIB: usize = 1024 * 1024;
+    include!("budget/image.rs");
+    #[cfg(test)]
+    pub use heap::peak;
+}
+mod front {
+    #[path = "socket.rs"]
+    mod socket;
+    use axum::{
+        Router,
+        http::{StatusCode, header},
+    };
+    use hyper::{server::conn::http1, service::service_fn};
+    use hyper_util::{
+        rt::{TokioIo, TokioTimer},
+        server::graceful::GracefulShutdown,
+    };
+    use socket::Delivery;
+    use std::{io, time::Duration};
+    use tokio::net::TcpListener;
+    use tower_service::Service;
+    const MAX_HEADERS: usize = 2000;
+    include!("front/http.rs");
+}
+mod native {
+    use axum::{body::Body, http::HeaderMap, response::Response};
+    use crm_core::{auth::JsonResponse, error};
+    use url::{Position, Url};
+    include!("native/site.rs");
+    include!("native/reply.rs");
+    pub mod upload {
+        use super::{JsonResponse, error};
+        use crate::picture;
+        use crm_core::{room, uploads};
+        use std::{
+            io::Write as _,
+            os::unix::fs::OpenOptionsExt,
+            path::{Path, PathBuf},
+        };
+        const SERVER_ERROR: &str = "Ошибка сервера";
+        include!("native/upload_io.rs");
+    }
+}
 use hyper_util::server::graceful::GracefulShutdown;
 use std::{env, process::ExitCode, time::Duration};
 use tokio::{
     net::TcpListener,
-    process::Command,
     signal::unix::{SignalKind, signal},
-    time::{Instant, sleep, timeout},
+    time::timeout,
 };
-
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-// Папка загрузок и схема базы до первого запроса. Обновление старой базы идёт отдельным процессом: память, занятая
-// им, возвращается системе, а остановка сервера не ждёт конца — каждый шаг транзакция, следующий запуск продолжит.
-async fn prepare() -> Result<()> {
-    crm_core::maintenance::create_upload_dir()?;
-    let status = Command::new(env::current_exe()?)
-        .arg("--schema")
-        .arg(crm_core::db::file_path())
-        .kill_on_drop(true)
-        .status()
-        .await?;
-    if !status.success() {
-        return Err("База не подготовлена".into());
-    }
-    Ok(())
-}
-
-// Опоздавший таймер значит, что поток занят: тяжёлым запросам пора отказывать.
-async fn watch_lag(queue: queue::Queue) {
-    let tick = Duration::from_millis(250);
-    loop {
-        let start = Instant::now();
-        sleep(tick).await;
-        if start.elapsed() > tick + Duration::from_secs(1) {
-            queue.lag();
-        }
-    }
-}
 
 async fn work(connections: &GracefulShutdown) -> Result<()> {
     let host = env::var("HOST").unwrap_or_default();
@@ -75,39 +69,18 @@ async fn work(connections: &GracefulShutdown) -> Result<()> {
         "" | "0" => 3001,
         value => value.parse::<u16>()?,
     };
-    let access = match env::var("TRUST_PROXY").unwrap_or_default().trim() {
-        "" | "0" => Access::Direct,
-        value if value.parse::<u32>().is_ok_and(|n| n > 0) => Access::Proxied(value.parse()?),
-        _ => return Err("TRUST_PROXY должен быть числом прокси перед CRM".into()),
-    };
-    if env::var_os("CRM67_DATABASE_URL").is_some() {
-        let accounts = crm67_pg::identity::Accounts::connect(&env::var("CRM67_DATABASE_URL")?)
-            .await
-            .map_err(|_| "PostgreSQL недоступен или схема не подготовлена")?;
-        crm_core::maintenance::create_upload_dir()?;
-        postgres::bootstrap(&accounts).await?;
-        let listener = TcpListener::bind((host, port)).await?;
-        println!("CRM 67 PostgreSQL http://{}", listener.local_addr()?);
-        return Ok(front::serve_router(listener, postgres::router(accounts), connections).await?);
-    }
-    prepare().await?;
-    let portal = telegram::Portal::from_env()?;
-    let listener = TcpListener::bind((host, port)).await?;
-    let limit = Limiter::from_env();
-    let gate = gate::Gate::default();
-    let queue = queue::Queue::new();
-    if limit.enabled() {
-        tokio::spawn(watch_lag(queue.clone()));
-    }
-    let native = native::Native::open(limit, gate.clone(), queue, portal)
+    let url = env::var("CRM67_DATABASE_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or("Для запуска CRM 67 укажите CRM67_DATABASE_URL с адресом PostgreSQL")?;
+    let accounts = crm67_pg::identity::Accounts::connect(&url)
         .await
-        .map_err(|e| format!("База не открылась: {e}"))?;
-    if hooks::enabled() {
-        hooks::start(native.writer(), gate);
-    }
-    native.spawn_jobs();
-    println!("today CRM (Rust): http://{}", listener.local_addr()?);
-    front::serve(listener, Front::new(access, native), connections).await?;
+        .map_err(|_| "PostgreSQL недоступен или схема не подготовлена")?;
+    crm_core::maintenance::create_upload_dir()?;
+    postgres::bootstrap(&accounts).await?;
+    let listener = TcpListener::bind((host, port)).await?;
+    println!("CRM 67 PostgreSQL http://{}", listener.local_addr()?);
+    front::serve_router(listener, postgres::router(accounts), connections).await?;
     Ok(())
 }
 
@@ -135,51 +108,24 @@ async fn serve_main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-// Режим --schema: готовит базу и выходит.
-fn schema() -> Result<()> {
-    let path = env::args_os()
-        .nth(2)
-        .ok_or("Укажите файл базы: --schema <путь>")?;
-    for note in crm_core::schema::run(path.as_ref())? {
-        println!("today-crm: {note}");
-    }
-    Ok(())
-}
-
 fn main() -> ExitCode {
-    if env::var_os("CRM67_DATABASE_URL").is_some()
-        && let Some(cmd) = env::args().nth(1)
-        && !matches!(
-            cmd.as_str(),
-            "--image" | "healthcheck" | "help" | "--help" | "-h"
-        )
-    {
-        eprintln!("Команда для SQLite недоступна в режиме PostgreSQL");
-        return ExitCode::FAILURE;
-    }
-    if let Some(
-        mode @ ("--heavy" | "--search-worker" | "--import" | "--copy" | "--migrate" | "--image"
-        | "--schema"),
-    ) = env::args().nth(1).as_deref()
-    {
-        let result = match mode {
-            "--search-worker" => search_worker::serve(),
-            "--import" => import::worker(),
-            "--copy" => copy::worker(),
-            "--migrate" => migration::runner::worker(),
-            "--image" => picture::worker(),
-            "--schema" => schema().inspect_err(|e| eprintln!("today-crm-server: {e}")),
-            _ => heavy::worker(),
-        };
-        return if result.is_ok() {
-            ExitCode::SUCCESS
-        } else {
+    let result = match env::args().nth(1).as_deref() {
+        None => return serve_main(),
+        Some("--image") => picture::worker(),
+        Some("healthcheck") => health::run(),
+        Some("help" | "--help" | "-h") => {
+            println!(
+                "CRM 67 PostgreSQL\nCRM67_DATABASE_URL required\ntoday-crm-server [healthcheck]"
+            );
+            return ExitCode::SUCCESS;
+        }
+        _ => Err("Неизвестная команда CRM 67. См. --help".into()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("today-crm-server: {e}");
             ExitCode::FAILURE
-        };
-    }
-    // Служебные команды словами: backup, healthcheck и другие (cli.rs).
-    match cli::run() {
-        cli::Next::Done(code) => code,
-        cli::Next::Serve => serve_main(),
+        }
     }
 }

@@ -1,3 +1,4 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
 [package]
 name = "crm-server"
 version = "0.1.0"
@@ -12,35 +13,58 @@ workspace = true
 name = "today-crm-server"
 path = "src/main.rs"
 
+[features]
+parity = [
+    "crm-core/legacy",
+    "dep:base64",
+    "dep:chrono",
+    "dep:icu_collator",
+    "dep:icu_locale_core",
+    "dep:indexmap",
+    "dep:rusqlite",
+    "dep:regex",
+    "dep:ryu-js",
+    "dep:serde",
+    "dep:sha1",
+    "dep:sha2",
+    "dep:webpki-roots",
+    "dep:tokio-rustls",
+]
+
+[[test]]
+name = "legacy"
+path = "src/legacy.rs"
+required-features = ["parity"]
+
 [dependencies]
 axum.workspace = true
-base64.workspace = true
-chrono.workspace = true
-crm-core = { workspace = true, features = ["legacy"] }
+base64 = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+crm-core.workspace = true
 crm67-pg = { path = "../crm67-pg" }
 futures-util.workspace = true
 getrandom.workspace = true
 httpdate.workspace = true
 hyper = { workspace = true, features = ["server", "http1", "client"] }
 hyper-util = { workspace = true, features = ["client-legacy", "http1", "server-graceful", "tokio"] }
-icu_collator.workspace = true
+icu_collator = { workspace = true, optional = true }
 zlib-rs.workspace = true
-icu_locale_core.workspace = true
-indexmap.workspace = true
+icu_locale_core = { workspace = true, optional = true }
+indexmap = { workspace = true, optional = true }
 libc.workspace = true
 percent-encoding.workspace = true
-rusqlite.workspace = true
+rusqlite = { workspace = true, optional = true }
 rustix.workspace = true
-regex.workspace = true
-ryu-js.workspace = true
-serde = { workspace = true, features = ["derive"] }
+regex = { workspace = true, optional = true }
+ryu-js = { workspace = true, optional = true }
+serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
-sha1.workspace = true
-sha2.workspace = true
+sha1 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 url.workspace = true
-webpki-roots.workspace = true
+webpki-roots = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "net", "process", "rt", "signal", "time"] }
-tokio-rustls.workspace = true
+tokio-rustls = { workspace = true, optional = true }
 tower-service.workspace = true
 
 [dev-dependencies]

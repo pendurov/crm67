@@ -3,6 +3,11 @@
 # Test in a disposable cluster with a private Unix socket and no TCP listener.
 set -euo pipefail
 cd "$(dirname "$0")/../rust"
+deps=$(cargo tree --locked --workspace -e normal,build --prefix none)
+if grep -Ei '^(rusqlite|libsqlite3-sys|sqlx-sqlite) ' <<<"$deps"; then
+    echo "SQLite found in the default runtime dependency tree" >&2
+    exit 1
+fi
 cargo build --locked -q -p crm67-pg --features import
 bin="${CARGO_TARGET_DIR:-target}/debug/crm67-pg"
 tmp=$(mktemp -d /tmp/crm67-pg.XXXXXXXX)
@@ -106,6 +111,8 @@ before=$(cksum "$tmp/sales.db")
 [[ $(sql "SELECT title FROM inbox_leads") == Lead ]]
 if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
 export CRM67_IMPORTED_TEST_URL="$CRM67_DATABASE_URL"
+createdb signal_test
+CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
 createdb http_test
 export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
 cargo build --locked -q -p crm-server

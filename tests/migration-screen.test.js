@@ -295,7 +295,8 @@ test('planned: места не хватает — кнопка «Перенес�
   draft.loose = false;
   draft.users = { 1: { pick: 'me' }, 2: { pick: 'me' } };
   const out = html(j, { draft });
-  assert.match(out, /Не хватает места на диске: нужно 5 ГБ, свободно 1 ГБ/);
+  assert.match(out, /Недостаточно места для переноса/);
+  assert.doesNotMatch(out, /5 ГБ|1 ГБ/);
   assert.match(out, /<button class="btn btn-primary" disabled="">Перенести<\/button>/);
 });
 

@@ -117,7 +117,7 @@ export const exclusiveOrderTest = test.extend({ orderLock: serverLock('order') }
 export const commsTest = test.extend({ commsLock: serverLock('comms') });
 
 // раздел настроек в меню по папкам: папка раскрывается, если раздел в свёрнутой; подпись может нести
-// красную цифру («Обновления · 1»)
+// красную цифру («Уведомления · 1»)
 const SETTINGS_FOLDER_OF = {
   'Общие настройки': 'Аккаунт',
   'Ключи API и MCP': 'Аккаунт',
@@ -131,8 +131,7 @@ const SETTINGS_FOLDER_OF = {
   'Переезд из другой CRM': 'Данные',
   Корзина: 'Данные',
   Уведомления: 'Система',
-  Обслуживание: 'Система',
-  Обновления: 'Система',
+  'О программе': 'Система',
 };
 export const settingsItem = (page, name) =>
   page

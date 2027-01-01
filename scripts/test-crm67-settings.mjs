@@ -1,0 +1,47 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+import { chromium, expect } from '@playwright/test';
+import { demo } from './lib/pg-demo.mjs';
+import { readFileSync } from 'node:fs';
+const { base, cookie, stop } = await demo('Владелец');
+let browser, page;
+try {
+  browser = await chromium.launch({ channel: process.env.CI ? undefined : 'chrome' });
+  page = await browser.newPage({ viewport: { width: 1440, height: 960 }, locale: 'ru-RU' });
+  const [name, value] = cookie.split('=');
+  await page.context().addCookies([{ name, value, url: base }]);
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('request', r => {
+    if (/\/api\/(updates|maintenance|backup|restore)\b/.test(r.url())) errors.push(r.url());
+  });
+  await page.goto(base + '/settings');
+  const button = name => page.getByRole('button', { name, exact: true });
+  const nav = page.locator('.settings-nav');
+  const show = async (folder, item) => {
+    const target = nav.getByRole('button', { name: item, exact: true });
+    if (!(await target.isVisible())) await nav.getByText(folder, { exact: true }).click();
+    await target.click();
+  };
+  await show('Система', 'О программе');
+  const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
+  await expect(page.getByText('Версия ' + version, { exact: true })).toBeVisible();
+  for (const label of ['Обновления', 'Обслуживание', 'Публичный адрес CRM', 'Диск сервера'])
+    await expect(page.getByText(label, { exact: true })).toHaveCount(0);
+  await show('Данные', 'Переезд из другой CRM');
+  await page.getByLabel('Файл выгрузки').setInputFiles('tests/fixtures/amo-csv/deals.csv');
+  await button('Загрузить').click();
+  await button('Построить план').click();
+  await button('Перенести').click();
+  await expect(page.getByText('Переезд закончен', { exact: true })).toBeVisible();
+  const report = await page.request.get(base + '/api/migration/report');
+  expect((await report.json()).report.totals.deals).toBe(6);
+  expect(errors).toEqual([]);
+  console.log('CRM 67 settings and CSV import OK');
+} catch (e) {
+  if (page) console.error((await page.locator('body').innerText()).slice(-1200));
+  throw e;
+} finally {
+  await browser?.close();
+  await stop();
+}

@@ -7,9 +7,6 @@ const PASSWORD = 'keys-screen-password';
 let mailNo = 0;
 const email = () => `keys-screen-${Date.now().toString(36)}${process.pid}${mailNo++}@example.test`;
 
-// Тест меняет «Публичный адрес CRM», по нему же строятся ссылки на файлы для мостика. Поэтому он идёт под замком
-// тестов мостика и возвращает адрес, даже если упал
-commsTest.afterEach(({ api }) => api.patch('/api/settings', { public_url: '' }));
 commsTest(
   'ключ MCP: выпуск, команда с ключом, запрос по ключу, отзыв, после перезагрузки ключ не виден',
   async ({ page, api, request }) => {
@@ -22,12 +19,6 @@ commsTest(
     const name = uniqueName('Менеджер');
     const address = email();
     await api.post('/api/users', { name, email: address, password: PASSWORD, role_id: role.id });
-    // администратор задаёт «Публичный адрес CRM» в «Обслуживании»: хвостовая / убирается
-    await page.goto('/settings');
-    await openSettingsSection(page, 'Обслуживание');
-    await page.getByLabel('Публичный адрес CRM').fill('https://crm.example.ru/');
-    await page.getByRole('button', { name: 'Сохранить', exact: true }).click();
-    await expect(page.getByLabel('Публичный адрес CRM')).toHaveValue('https://crm.example.ru');
     await page.context().clearCookies();
     expect((await page.request.post('/api/login', { data: { email: address, password: PASSWORD } })).ok()).toBeTruthy();
 
@@ -49,7 +40,7 @@ commsTest(
     const token = /Bearer (tcrm_\S+)$/.exec(line)?.[1];
     expect(token).toMatch(/^tcrm_/);
     expect(line).toBe(
-      `Подключи MCP-сервер today CRM. Адрес: https://crm.example.ru/api/mcp. Заголовок: Authorization: Bearer ${token}`,
+      `Подключи MCP-сервер today CRM. Адрес: ${new URL(page.url()).origin}/api/mcp. Заголовок: Authorization: Bearer ${token}`,
     );
     await expect(page.getByText('Вставьте строку в чат с агентом. Больше ничего делать не нужно.')).toBeVisible();
     await expect(page.getByText('Строку видно только сейчас', { exact: false })).toBeVisible();

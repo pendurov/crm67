@@ -52,6 +52,7 @@ today CRM выросла из открытого проекта [OpenCRM](https:
 (cd rust && cargo test --locked --workspace)
 bash scripts/test-crm67-pg.sh --runtime-only
 node scripts/test-crm67-demo.mjs  # после сборки сервера и интерфейса
+node scripts/test-crm67-settings.mjs  # настройки и импорт CSV в Chrome с временной PostgreSQL
 ```
 
 [Расширенные проверки миграции](docs/postgresql.md#проверка) запускаются отдельно.

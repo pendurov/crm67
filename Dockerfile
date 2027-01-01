@@ -106,12 +106,8 @@ COPY --from=build /app/dist ./dist
 # демо-записи звонков и фото переписки (deploy/demo/…, меньше 1 МБ) отдаются только в образе демо
 COPY deploy/demo ./deploy/demo
 COPY --from=crm-bin /today-crm-server /usr/local/bin/today-crm-server
-# прежние вызовы «node scripts/backup.mjs …» от обновлятора и из cron
-COPY deploy/image/node.sh /usr/local/bin/node
-RUN ln -s node /usr/local/bin/npm && today-crm-server help > /dev/null
-# /app/updater — общая папка с обновлятором (docs/UPDATES.md): том берёт хозяина отсюда, CRM кладёт туда заявку
-RUN mkdir -p /app/data /app/backups /app/updater && chown node:node /app/data /app/backups /app/updater
-# коммит выпуска — в «Настройки → Обновления» рядом с номером версии
+RUN today-crm-server help > /dev/null && mkdir -p /app/data && chown node:node /app/data
+# Идентификатор сборки для платформы
 ARG TODAY_CRM_COMMIT=
 ENV TODAY_CRM_COMMIT=${TODAY_CRM_COMMIT}
 USER node
@@ -136,10 +132,9 @@ HEALTHCHECK NONE
 ENTRYPOINT ["crm67-pg"]
 COPY --from=crm67-cli /crm67-pg /usr/local/bin/crm67-pg
 
-# CRM и коннектор Telegram в одном образе. Обновлятор перезапускает оба контейнера на образе CRM, и обновлятор выпуска
-# 0.4.1 умеет только так: с отдельным образом Telegram пропал бы после нажатия «Обновить». Node запускает
-# лишь команды коннектора (deploy/image/node.sh), сама CRM им не пользуется и памяти на него не тратит
+# Совместимость с исходным проектом, не входит в образ 67hosting.
 FROM crm AS bundle
+COPY deploy/image/node.sh /usr/local/bin/node
 COPY --from=telegram /usr/local/bin/node /usr/local/lib/today-crm/node
 COPY --from=telegram --chown=node:node /app/connectors ./connectors
 # /app/telegram-data — том коннектора: хозяина и права он берёт отсюда

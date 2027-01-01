@@ -15,6 +15,7 @@ const stages = () => read('Dockerfile').split(/^FROM /m);
 test('без указания цели собирается CRM без Node и исходников сервера', () => {
   assert.match(stages().at(-1), /^crm\s*$/);
   const crm = stages().find(stage => / AS crm$/m.test(stage.split('\n')[0]));
+  assert.doesNotMatch(crm, /\/app\/(?:backups|updater)|deploy\/image\/node\.sh/);
   assert.match(crm, /^debian:bookworm-slim@sha256:/);
   assert.doesNotMatch(crm, /^COPY .*[ /](?:node_modules|server|scripts|connectors)\b/m);
   // тома прежних установок принадлежат node с номером 1000

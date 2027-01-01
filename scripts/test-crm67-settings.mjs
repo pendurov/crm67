@@ -29,6 +29,24 @@ try {
   for (const label of ['Обновления', 'Обслуживание', 'Публичный адрес CRM', 'Диск сервера'])
     await expect(page.getByText(label, { exact: true })).toHaveCount(0);
   await show('Данные', 'Переезд из другой CRM');
+  const source = async label => {
+    await page.getByLabel('Источник данных').click();
+    await page.getByText(label, { exact: true }).click();
+  };
+  await source('ОМА');
+  await page.getByLabel('Адрес аккаунта ОМА').fill('https://invalid.example');
+  await page.getByLabel('Токен', { exact: true }).fill('test-access-token');
+  const refused = page.waitForResponse(r => r.url() === base + '/api/migration/connect');
+  await button('Подключиться').click();
+  expect((await refused).status()).toBe(400);
+  await source('Битрикс24 — экспериментально');
+  const hook = page.getByLabel('Адрес входящего вебхука');
+  await expect(hook).toHaveValue('');
+  await expect(hook).toHaveAttribute('type', 'password');
+  await hook.fill('https://invalid.example/rest/7/test/');
+  await source('ОМА');
+  await expect(page.getByLabel('Токен', { exact: true })).toHaveValue('');
+  await source('Выгрузка ОМА (CSV)');
   await page.getByLabel('Файл выгрузки').setInputFiles('tests/fixtures/amo-csv/deals.csv');
   await button('Загрузить').click();
   await button('Построить план').click();

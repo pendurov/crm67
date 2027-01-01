@@ -3,6 +3,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod csv_input;
 pub mod json;
 pub mod query;
 pub mod rate;

@@ -392,6 +392,16 @@ async fn dispatch(
         return Ok(reply(status, data));
     }
     match (m, parts.as_slice()) {
+        (
+            &Method::POST,
+            [
+                "import",
+                file @ ("deals.csv" | "contacts.csv" | "companies.csv"),
+            ],
+        ) => {
+            drop(req);
+            return Ok(ok(db.import_csv(h, file, b).await?));
+        }
         (&Method::GET, ["pipelines", raw, "copy-preview"])
         | (&Method::POST, ["pipelines", raw, "copy"]) => {
             let id = raw.parse().map_err(|_| "Проверьте воронку")?;

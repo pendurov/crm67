@@ -464,6 +464,7 @@ impl Accounts {
 
 mod bulk;
 mod copy;
+mod csv;
 mod filters;
 mod history;
 mod inbox;

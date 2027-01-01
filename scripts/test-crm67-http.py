@@ -401,6 +401,8 @@ with tempfile.TemporaryDirectory() as work:
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
+        call("import/deals.csv",dict(csv="name\nBad",pipeline_id=1),status=403)
+        call("import/companies.csv",dict(csv="name\nBad"),status=403)
         call("export/deals.csv",status=403)
         call("export/contacts.csv",status=403)
         call("pipelines/1/copy-preview",status=403)
@@ -654,6 +656,15 @@ with tempfile.TemporaryDirectory() as work:
         assert sum(row["name"].startswith("'=CSV ") for row in exported)==205
         assert any(row["id"]==str(contact) for row in call("export/contacts.csv"))
         assert any(row["id"]==str(moving) and row["stage_name"] for row in call("export/deals.csv"))
+        call("import/companies.csv",dict(csv='name\nRollback CSV\n"unfinished'),status=400)
+        assert not any(row["name"]=="Rollback CSV" for row in call("export/companies.csv"))
+        assert call("import/companies.csv",dict(csv="Название;Сайт\nCSV Co;https://csv.example"))["imported"]==1
+        assert call("import/contacts.csv",dict(csv="Имя;Компания;Почта\nTest Person;CSV Co;csv@example.org"))["imported"]==1
+        sheet='Сделка;Контакт;Компания;Бюджет ₽;Описание\nCSV test;Test Person;CSV Co;123,5;"one\ntwo"\nInvalid;;;oops;'
+        assert call("import/deals.csv",dict(csv=sheet,pipeline_id=1))==dict(imported=1,skipped=1)
+        sale=next(row for row in call("export/deals.csv") if row["name"]=="CSV test")
+        assert sale["price"]=="124" and sale["company_name"]=="CSV Co" and sale["contact_name"]=="Test Person"
+        assert sale["description"]=="one\ntwo"
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

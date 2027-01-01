@@ -1,6 +1,9 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: английский интерфейс. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const en: Record<string, string> = {
+  'Найдено несколько совпадений. Проверьте дубли перед переносом':
+    'Multiple matches found. Check duplicates before importing.',
+  'Проверьте название воронки, оно уже занято': 'This pipeline name is already in use.',
   'В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.':
     'Only emails linked to deals will appear in CRM. Staff with access to the deal conversation can read them.',
   'Воронка для обращений': 'Pipeline for inquiries',

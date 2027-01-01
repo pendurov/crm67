@@ -377,13 +377,13 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
           <span>{t('Источник данных')}</span>
           <Select
             aria-label={t('Источник данных')}
-            value={ctl.source ?? 'amo'}
+            value={ctl.source ?? 'amo_csv'}
             disabled={busy}
             onChange={e => ctl.setSource(e.target.value as Source)}
           >
-            <option value="amo">{t('ОМА')}</option>
+            <option value="amo" disabled>{t('ОМА')}</option>
             {/* экспериментально: на настоящих порталах переезд ещё не проверен */}
-            <option value="bitrix24">{t('Битрикс24 — экспериментально')}</option>
+            <option value="bitrix24" disabled>{t('Битрикс24 — экспериментально')}</option>
             {/* у аккаунта с истёкшей подпиской API закрыт (402), выгрузка сделок CSV — работает */}
             <option value="amo_csv">{t('Выгрузка ОМА (CSV)')}</option>
           </Select>
@@ -1155,7 +1155,7 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [roles, setRoles] = useState<Role[] | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
-  const [source, setSource] = useState<Source>('amo');
+  const [source, setSource] = useState<Source>('amo_csv');
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [file, setFile] = useState<File | null>(null);

@@ -51,6 +51,81 @@ fn card(name: &str, phones: &[(String, bool)], emails: &[String], user: i64) -> 
     body
 }
 
+struct Candidate<'a> {
+    pipeline: &'a Value,
+    name: &'a str,
+    keys: Vec<String>,
+    office: Option<i64>,
+}
+
+fn keys(kind: &str, phones: &[(String, bool)], emails: &[String], site: &str) -> Vec<String> {
+    let phones = phones
+        .iter()
+        .map(|p| p.0.as_str())
+        .collect::<Vec<_>>()
+        .join(",");
+    crm_core::sales_values::dup_keys(kind, &phones, "", &emails.join(","), site)
+}
+
+impl Request {
+    // Resolve only unequivocal matches, preserving the office phone exception used by index_entity.
+    async fn match_csv(
+        &mut self,
+        kind: Kind,
+        candidates: BTreeMap<&str, Candidate<'_>>,
+        known: &mut Directory,
+        merges: &mut Vec<Value>,
+    ) -> Result<()> {
+        let (table, label) = kind.names();
+        let wanted = candidates
+            .iter()
+            .filter(|(id, _)| !known.contains_key(**id))
+            .flat_map(|(_, c)| c.keys.iter().map(String::as_str))
+            .collect::<BTreeSet<_>>();
+        if wanted.is_empty() {
+            return Ok(());
+        }
+        let hits:Vec<(String,i64,Option<i64>,String)>=query_as(&format!("SELECT k.key,k.entity_id,k.company_id,k.person FROM entity_keys k JOIN {table} t ON t.id=k.entity_id WHERE k.kind=$1 AND k.key=ANY($2) AND t.deleted_at IS NULL"))
+            .bind(label).bind(wanted.into_iter().collect::<Vec<_>>()).fetch_all(&mut *self.tx).await?;
+        let mut by_key = BTreeMap::new();
+        for (key, id, office, person) in hits {
+            by_key
+                .entry(key)
+                .or_insert_with(Vec::new)
+                .push((id, office, person));
+        }
+        for (src, c) in candidates {
+            if known.contains_key(src) {
+                continue;
+            }
+            let person = crm_core::sales_values::person_key(c.name);
+            let mut found = None;
+            for key in &c.keys {
+                for (id, office, other) in by_key.get(key).into_iter().flatten() {
+                    if c.office.is_some() && c.office == *office && *other != person {
+                        continue;
+                    }
+                    if let Some((prior, _)) = found {
+                        if prior != *id {
+                            return Err(
+                                "Найдено несколько совпадений. Проверьте дубли перед переносом"
+                                    .into(),
+                            );
+                        }
+                    } else {
+                        found = Some((*id, key.split(':').next().ok_or(BAD)?));
+                    }
+                }
+            }
+            if let Some((id, reason)) = found {
+                known.insert(src.to_owned(), id);
+                merges.push(json!({"pipeline":c.pipeline,"kind":label,"crmId":id,"srcIds":[src],"names":[c.name],"reason":reason}));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Request {
     // Match by source id first. Never overwrite an already imported record.
     async fn mapped(&mut self, kind: Kind, keys: BTreeSet<&str>) -> Result<Directory> {
@@ -119,12 +194,53 @@ impl Request {
         }
         let n = contacts.len();
         let m = companies.len();
-        let people = self.mapped(Kind::Contact, contacts).await?;
-        let firms = self.mapped(Kind::Company, companies).await?;
+        let mut people = self.mapped(Kind::Contact, contacts).await?;
+        let mut firms = self.mapped(Kind::Company, companies).await?;
+        let mut merges = Vec::new();
+        let mut candidates = BTreeMap::new();
+        for (p, pipe) in selected(model, cfg) {
+            for c in pipe
+                .deals
+                .iter()
+                .filter(|d| !found.contains_key(&d.id))
+                .flat_map(|d| &d.companies)
+            {
+                candidates
+                    .entry(c.id.as_str())
+                    .or_insert_with(|| Candidate {
+                        pipeline: &p["id"],
+                        name: &c.name,
+                        keys: keys("company", &c.phones, &c.emails, &c.website),
+                        office: None,
+                    });
+            }
+        }
+        self.match_csv(Kind::Company, candidates, &mut firms, &mut merges)
+            .await?;
+        let mut candidates = BTreeMap::new();
+        for (p, pipe) in selected(model, cfg) {
+            for c in pipe
+                .deals
+                .iter()
+                .filter(|d| !found.contains_key(&d.id))
+                .filter_map(|d| d.contact.as_ref())
+            {
+                candidates
+                    .entry(c.id.as_str())
+                    .or_insert_with(|| Candidate {
+                        pipeline: &p["id"],
+                        name: &c.name,
+                        keys: keys("contact", &c.phones, &c.emails, ""),
+                        office: c.company.as_ref().and_then(|k| firms.get(k)).copied(),
+                    });
+            }
+        }
+        self.match_csv(Kind::Contact, candidates, &mut people, &mut merges)
+            .await?;
         let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":0});
         let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
         Ok(
-            json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":[],"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0}),
+            json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0}),
         )
     }
     async fn link_source(&mut self, job: i64, kind: &str, key: &str, id: i64) -> Result<()> {
@@ -190,6 +306,25 @@ impl Request {
                     .collect(),
             )
             .await?;
+        let merges = plan["merges"].as_array().ok_or(BAD)?;
+        for item in merges {
+            let kind = item["kind"].as_str().ok_or(BAD)?;
+            let id = item["crmId"].as_i64().ok_or(BAD)?;
+            let src = item["srcIds"][0].as_str().ok_or(BAD)?;
+            self.link_source(job, kind, src, id).await?;
+            query("UPDATE migration_map SET merged=1,reason=$3 WHERE kind=$1 AND src_id=$2")
+                .bind(kind)
+                .bind(src)
+                .bind(item["reason"].as_str())
+                .execute(&mut *self.tx)
+                .await?;
+            let map = if kind == "contact" {
+                &mut contacts
+            } else {
+                &mut companies
+            };
+            map.insert(src.to_owned(), id);
+        }
         let mut progress = json!({});
         let mut entries = vec![];
         for (p, pipe) in selected(model, cfg) {
@@ -278,13 +413,17 @@ impl Request {
             if count + skipped != pipe.deals.len() as i64 {
                 return Err(STALE.into());
             }
-            let item = json!({"name":pipe.name,"state":"done","pipelineId":pipeline,"crmName":target["name"],"dealsReused":skipped,
+            let matched = merges
+                .iter()
+                .filter(|v| v["pipeline"] == p["id"])
+                .collect::<Vec<_>>();
+            let item = json!({"merges":matched,"name":pipe.name,"state":"done","pipelineId":pipeline,"crmName":target["name"],"dealsReused":skipped,
                 "verify":{"rows":[{"what":"Сделки","amo":pipe.deals.len(),"crm":count,"skipped":skipped,"ok":true}]}});
             progress[p["id"].to_string()] = item.clone();
             entries.push(item);
         }
         let mut totals = plan["counts"].clone();
-        totals["merged"] = json!(0);
+        totals["merged"] = json!(merges.len());
         totals["failed"] = json!(0);
         totals["skipped"] = plan["skipped"].clone();
         totals["dealsReused"] = plan["skipped"].clone();

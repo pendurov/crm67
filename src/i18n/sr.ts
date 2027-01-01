@@ -1,6 +1,9 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: сербский интерфейс, латиница с č ć ž š đ. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const sr: Record<string, string> = {
+  'Найдено несколько совпадений. Проверьте дубли перед переносом':
+    'Pronađeno je više podudaranja. Proverite duplikate pre prenosa.',
+  'Проверьте название воронки, оно уже занято': 'Ovaj naziv prodajnog toka je već zauzet.',
   'В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.':
     'U CRM stižu samo poruke povezane sa poslovima. Vide ih zaposleni sa pristupom prepisci o poslu.',
   'Воронка для обращений': 'Prodajni levak za upite',

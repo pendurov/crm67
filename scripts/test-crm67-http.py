@@ -106,6 +106,24 @@ def csv_finish():
     assert sql("SELECT phone,work_phone,email FROM contacts WHERE name='Иван Вымыслов'")=="+7 (900) 000-00-02|+7 (495) 000-00-01|ivan@example.test"
     assert sql("SELECT count(*) FROM notes n JOIN migration_map m ON m.kind='deal' AND m.crm_id=n.deal_id WHERE m.src_id='1001'")=="2"
 
+    # Existing cards added after preview invalidate the plan. Replanning must link both without overwriting them.
+    source_csv(("ID;Название сделки;Этап;Воронка;Полное имя контакта;Рабочий email (контакт);Компания;Web (компания)\n"
+                "765431;CsvMerge;Первый;Из файла;Имя в файле;match@csv.example;Фирма;https://match-csv.example\n").encode())
+    call("migration/settings",dict(pipelines=[dict(id=1)]),"PUT")
+    assert call("migration/plan",{})["plan"]["mergeCount"]==0
+    company=call("companies",dict(name="Existing company",website="https://match-csv.example"))["id"]
+    person=call("contacts",dict(name="Existing client",email="match@csv.example"))["id"]
+    call("migration/start",{},status=409)
+    assert not call("deals?q=CsvMerge")
+    assert call("migration/plan",{})["plan"]["mergeCount"]==2
+    matches=call("migration/plan")["merges"]
+    assert {(m["reason"],m["crmId"]) for m in matches}=={("email",person),("site",company)},matches
+    assert call("migration/start",{})["status"]=="done"
+    linked,=call("deals?q=CsvMerge")
+    assert linked["contact_id"]==person and linked["company_id"]==company,linked
+    assert call("migration/report")["report"]["totals"]["merged"]==2
+    assert sql(f"SELECT name FROM contacts WHERE id={person}")=="Existing client"
+
 def transfer(path, data=None, status=200, name="Test%20file.txt"):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     conn.request("GET" if data is None else "POST", "/api/attachments/" + path, data,

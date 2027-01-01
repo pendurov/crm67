@@ -396,6 +396,8 @@ with tempfile.TemporaryDirectory() as work:
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
+        call("pipelines/1/copy-preview",status=403)
+        call("pipelines/1/copy",dict(name="Forbidden"),status=403)
         call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)
@@ -629,6 +631,14 @@ with tempfile.TemporaryDirectory() as work:
         assert call(seen,dict(through_id=first))["seen"]==1
         assert call(seen,dict(through_id=first))["seen"]==0
         assert call(seen,dict(through_id=last))["seen"]==1
+        preview=call("pipelines/1/copy-preview?owner_id=source&assign=1")
+        copied=call("pipelines/1/copy",dict(name="Clone",owner_id=None,assign=True),status=201)
+        assert copied["copied"]==preview["count"]>0 and copied["id"]!=1
+        assert copied["hidden"]==preview["hidden"]
+        clone=copied["id"]
+        assert call(f"pipelines/{clone}/card-layout")==dict(layout,pipeline_id=clone)
+        assert call(f"stages?pipeline_id={clone}")[0]["name"]==preview["stage"]
+        assert call(f"pipelines/{clone}/copy-preview")["count"]==preview["count"]
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

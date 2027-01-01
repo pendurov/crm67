@@ -443,6 +443,7 @@ impl Accounts {
 }
 
 mod bulk;
+mod copy;
 mod filters;
 mod history;
 mod inbox;

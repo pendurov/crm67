@@ -386,6 +386,22 @@ async fn dispatch(
         return Ok(reply(status, data));
     }
     match (m, parts.as_slice()) {
+        (&Method::GET, ["pipelines", raw, "copy-preview"])
+        | (&Method::POST, ["pipelines", raw, "copy"]) => {
+            let id = raw.parse().map_err(|_| "Проверьте воронку")?;
+            drop(req);
+            if m == Method::GET {
+                return Ok(ok(db
+                    .copy_pipeline(
+                        h,
+                        id,
+                        &json!({"assign":q.get("assign"),"owner_id":q.get("owner_id")}),
+                        true,
+                    )
+                    .await?));
+            }
+            return Ok(reply(201, db.copy_pipeline(h, id, b, false).await?));
+        }
         (&Method::GET | &Method::POST, ["pipelines", raw, "forms"]) => {
             let pipe = raw.parse().map_err(|_| "Проверьте воронку")?;
             if m == Method::GET {

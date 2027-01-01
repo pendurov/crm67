@@ -89,6 +89,19 @@ fn cookie(mut response: Response, token: &str) -> Response {
     );
     response
 }
+fn key_read(path: &str) -> bool {
+    let Some(resource) = path.strip_prefix("/api/") else {
+        return false;
+    };
+    match resource.split('/').collect::<Vec<_>>().as_slice() {
+        ["deals" | "companies" | "contacts" | "tasks" | "pipelines" | "stages" | "me"]
+        | ["deals", "board"] => true,
+        ["deals" | "companies" | "contacts" | "tasks", id] => {
+            id.parse::<i64>().is_ok_and(|n| n > 0)
+        }
+        _ => false,
+    }
+}
 async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     if let Some(res) = app
         .files
@@ -102,7 +115,9 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     };
     let (parts, body) = req.into_parts();
     let h = parts.headers;
-    if h.contains_key(header::AUTHORIZATION) {
+    if h.contains_key(header::AUTHORIZATION)
+        && (parts.method != Method::GET || !key_read(parts.uri.path()))
+    {
         return error(403, "Нужен вход через браузер");
     }
     let method = parts.method;
@@ -143,7 +158,13 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect();
-    respond(dispatch(&app.db, &method, path, &h, &params, &data).await)
+    let result = dispatch(&app.db, &method, path, &h, &params, &data).await;
+    if h.contains_key(header::AUTHORIZATION)
+        && result.as_ref().is_ok_and(|r| r.status().is_success())
+    {
+        let _ = app.db.touch_personal_key(&h).await;
+    }
+    respond(result)
 }
 fn respond(result: Result<Response>) -> Response {
     match result {
@@ -167,6 +188,7 @@ fn respond(result: Result<Response>) -> Response {
                     error(404, "Запись не найдена")
                 }
                 "Нельзя удалить эту роль"
+                | "Не больше пяти действующих ключей"
                 | "Название отдела занято"
                 | "Название роли занято"
                 | "У роли есть сотрудники"
@@ -245,8 +267,28 @@ async fn dispatch(
         return Ok(cookie(ok(json!({"ok":true})), ""));
     }
     let mut req = db.request(h, &Method::GET, path, "local", &read).await?;
-    if req.user().is_none() {
+    if req.user().is_none() || (h.contains_key(header::AUTHORIZATION) && !req.personal_key()) {
         return Ok(error(401, "Войдите в CRM"));
+    }
+    if resource == "me/keys" {
+        if m == Method::GET {
+            return Ok(ok(req.keys().await?));
+        }
+        if m == Method::POST {
+            drop(req);
+            if field("kind") != "personal" {
+                return Ok(error(501, "Пока доступны только личные ключи API"));
+            }
+            return Ok(reply(201, db.change_key(h, None, field("name")).await?));
+        }
+    }
+    if m == Method::DELETE
+        && let Some(n) = resource.strip_prefix("me/keys/")
+    {
+        drop(req);
+        return Ok(ok(db
+            .change_key(h, Some(n.parse().map_err(|_| "Проверьте номер")?), "")
+            .await?));
     }
     if (m == Method::POST && resource == "me/presence")
         || (m == Method::PUT

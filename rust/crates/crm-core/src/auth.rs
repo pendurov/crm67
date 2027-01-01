@@ -496,7 +496,7 @@ pub fn session_token() -> Result<String> {
     Ok(manage::hex(&manage::random::<32>()?))
 }
 
-pub fn invitation_token() -> Result<String> {
+pub fn url_token() -> Result<String> {
     use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
     Ok(BASE64_URL_SAFE_NO_PAD.encode(manage::random::<32>()?))
 }

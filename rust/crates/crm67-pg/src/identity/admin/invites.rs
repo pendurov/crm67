@@ -67,7 +67,7 @@ impl Accounts {
         if active >= 100 {
             return Err("Проверьте число активных приглашений".into());
         }
-        let token = auth::invitation_token()?;
+        let token = auth::url_token()?;
         let id=query_scalar("INSERT INTO invites(token_hash,role_id,pipeline_ids_json,access_json,note,created_by,created_at,expires_at) VALUES($1,$2,$3::jsonb,$4::jsonb,$5,$6,$7,$8) RETURNING id")
             .bind(auth::hash(&token)).bind(role).bind(json!(ids).to_string()).bind(b["access"].to_string()).bind(note).bind(edit.actor).bind(time).bind(expires).fetch_one(&mut *edit.tx).await?;
         edit.finish("invite", id, note, "создано приглашение")

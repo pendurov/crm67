@@ -232,6 +232,19 @@ with tempfile.TemporaryDirectory() as work:
         call("me", status=401)
         cookie = owner
         call("users/1/disable", {}, status=403)
+        key = call("me/keys", dict(kind="personal", name="Read"), status=201)
+        bearer = {"Authorization":"Bearer " + key["token"]}
+        cookie = ""
+        assert call("me", **bearer)["id"] == 1
+        assert call(f"deals/{deal}", **bearer)["id"] == deal
+        call("users", status=403, **bearer)
+        call("me/keys", status=403, **bearer)
+        call("tasks", dict(title="blocked"), status=403, **bearer)
+        cookie = owner
+        info = call("me/keys")[0]
+        assert info["last_used_at"] and "token_hash" not in info and "token" not in info
+        call("me/keys/" + str(key["id"]), method="DELETE")
+        call("me", status=401, **bearer)
         guest_role = next(r["id"] for r in call("roles") if r["kind"] == "guest")
         role_edit = dict(name="Guests", rights=["settings.users"], deal_scope="all", pipeline_scope="all")
         call(f"roles/{guest_role}", role_edit, "PATCH", status=400)

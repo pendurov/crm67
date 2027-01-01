@@ -36,6 +36,10 @@ impl Accounts {
         let db = &mut *r.tx;
         let mut status = 200;
         let result = match (m, path) {
+            (&Method::GET, ["links"]) => {
+                let raw:String=query_scalar("SELECT coalesce(jsonb_agg(to_jsonb(t) ORDER BY id),'[]')::text FROM (SELECT id,name,kind,channels_json channels,pipeline_id,missed_task,active,created_at,mailbox,mail_owner_id,mail_personal,mail_inbox,daily_limit FROM integration_links) t").fetch_one(&mut *db).await?;
+                serde_json::from_str(&raw)?
+            }
             (&Method::GET, ["keys"]) | (&Method::GET, ["webhooks"]) => {
                 let sql = if path[0] == "keys" {
                     "SELECT k.id,k.name,k.prefix,k.scopes_json scopes,k.revoked_at,k.last_used_at,k.created_at,l.name link_name FROM api_keys k LEFT JOIN integration_links l ON l.api_key_id=k.id WHERE k.kind='integration' ORDER BY k.id DESC"

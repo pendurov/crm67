@@ -450,6 +450,7 @@ mod links;
 mod options;
 mod tags;
 mod tasks;
+mod templates;
 mod timeline;
 mod workspace;
 mod write;

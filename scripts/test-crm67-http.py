@@ -380,6 +380,8 @@ with tempfile.TemporaryDirectory() as work:
         call("report-rows?"+more,status=403)
         call("reports/compare?pipeline_ids=1&"+period,status=403)
         call("integrations/webhooks",status=403)
+        call("settings/message-templates",status=403)
+        call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
         call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
@@ -527,6 +529,18 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["tags"]=="Новый"
         assert call("deal-tags/delete",dict(tag="новый"))["changed"]==1
         assert call("entity-tags?kind=all&q=batch")[0]["tag"]=="batch"
+        assert call("integrations/links")==[]
+        call("settings/auto-replies",dict(kind="keywords",keywords=[],text="Hi"),status=400)
+        for name,fields in [("message-templates",dict(name="Default")),("auto-replies",dict(kind="keywords",keywords=["Help"]))]:
+            path="settings/"+name
+            saved=call(path,dict(**fields,text="Welcome"),status=201)
+            if name=="message-templates":
+                assert call("message-templates?q=welcome")[0]==saved
+            path_id=path+"/"+str(saved["id"])
+            call(path_id,dict(text="Updated"),"PATCH")
+            assert call(path)[0]["text"]=="Updated"
+            call(path_id,method="DELETE")
+            assert not call(path)
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

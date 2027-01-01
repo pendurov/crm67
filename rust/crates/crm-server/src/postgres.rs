@@ -341,7 +341,7 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
-    if let ["integrations", "keys" | "webhooks", ..] = parts.as_slice() {
+    if let ["integrations", "keys" | "webhooks" | "links", ..] = parts.as_slice() {
         drop(req);
         let (status, data) = db.integration(h, m, &parts[1..], b).await?;
         return Ok(reply(status, data));
@@ -513,6 +513,39 @@ async fn dispatch(
         (&Method::POST, ["deal-tags", "rename" | "delete"]) => {
             drop(req);
             return Ok(ok(db.change_tags(h, parts[1] == "delete", b).await?));
+        }
+        (
+            &Method::GET,
+            ["message-templates"] | ["settings", "message-templates" | "auto-replies"],
+        ) => {
+            let num = |k: &str| q.get(k).and_then(|s| s.parse::<i64>().ok());
+            let offset = num("offset");
+            let (items, total) = req
+                .templates(
+                    resource,
+                    offset.unwrap_or_default(),
+                    num("limit").unwrap_or(100),
+                    q.get("q").map_or("", String::as_str),
+                )
+                .await?;
+            return page(items, total, offset);
+        }
+        (&Method::POST, ["settings", "message-templates" | "auto-replies"])
+        | (
+            &Method::PATCH | &Method::DELETE,
+            ["settings", "message-templates" | "auto-replies", _],
+        ) => {
+            let id = parts
+                .get(2)
+                .map(|v| v.parse())
+                .transpose()
+                .map_err(|_| "Проверьте номер")?;
+            drop(req);
+            return Ok(reply(
+                if id.is_some() { 200 } else { 201 },
+                db.template_write(h, parts[1] == "auto-replies", id, m == Method::DELETE, b)
+                    .await?,
+            ));
         }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req

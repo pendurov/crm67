@@ -74,6 +74,15 @@ impl Accounts {
         id: Option<i64>,
         body: &Value,
     ) -> Result<i64> {
+        Ok(self.save_sales_action(h, kind, id, body).await?.0)
+    }
+    pub async fn save_sales_action(
+        &self,
+        h: &HeaderMap,
+        kind: Kind,
+        id: Option<i64>,
+        body: &Value,
+    ) -> Result<(i64, Value)> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нужен вход через браузер".into());
         }
@@ -93,13 +102,20 @@ impl Accounts {
         for attempt in 0..3 {
             let result = async {
                 let mut req = self.request(h, &method, &path, "local", &route).await?;
+                let table = kind.names().0;
+                let before = if let Some(n) = id {
+                    req.watch(table, n).await?
+                } else {
+                    Value::Null
+                };
                 let saved = if kind == Kind::Deal && id.is_none() {
                     req.create_deal(body).await?
                 } else {
                     req.save(kind, id, body).await?
                 };
+                let undo = req.single_undo(table, before, "Карточка изменена").await?;
                 req.tx.commit().await?;
-                Ok(saved)
+                Ok((saved, undo))
             }
             .await;
             if attempt == 2 || !retryable(&result) {
@@ -504,7 +520,12 @@ impl Request {
         Ok(())
     }
 
-    async fn fields(&mut self, kind: Kind, id: i64, input: Option<&Value>) -> Result<()> {
+    pub(super) async fn fields(
+        &mut self,
+        kind: Kind,
+        id: i64,
+        input: Option<&Value>,
+    ) -> Result<()> {
         let Some(input) = input else { return Ok(()) };
         let details = can(self.user().ok_or("Нет доступа")?, SEE_CONTACT_DETAILS);
         for (key, value) in input.as_object().ok_or("Ожидаются значения полей")?

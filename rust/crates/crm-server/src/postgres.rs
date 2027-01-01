@@ -317,6 +317,9 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                     error(403, "Нет прав")
                 }
                 "Шаг пинга — от 1 до 30 рабочих дней" => error(400, &msg),
+                "Отменить уже нельзя: прошло больше 15 минут или действие уже отменено" => {
+                    error(410, &msg)
+                }
                 "Слишком много отправок" => error(429, &msg),
                 "Рассылка не найдена"
                 | "Сообщение не найдено"
@@ -470,6 +473,10 @@ async fn dispatch(
         return Ok(reply(status, data));
     }
     match (m, parts.as_slice()) {
+        (&Method::POST, ["undo", token]) => {
+            drop(req);
+            return Ok(ok(db.undo_action(h, token).await?));
+        }
         (&Method::GET, ["mailings", "accounts"]) => return Ok(ok(req.mailing_accounts().await?)),
         (&Method::GET, ["mailings"] | ["mailings", _, "recipients"]) => {
             let id = parts
@@ -772,14 +779,15 @@ async fn dispatch(
         (&Method::PUT, ["deals", raw, "position"]) => {
             drop(req);
             let id = raw.parse().map_err(|_| "Проверьте номер")?;
-            db.save_sales(
-                h,
-                Kind::Deal,
-                Some(id),
-                &json!({"board_position":b["board_position"]}),
-            )
-            .await?;
-            return Ok(ok(json!({"ok":true})));
+            let (_, undo) = db
+                .save_sales_action(
+                    h,
+                    Kind::Deal,
+                    Some(id),
+                    &json!({"board_position":b["board_position"]}),
+                )
+                .await?;
+            return Ok(ok(json!({"ok":true,"undo":undo})));
         }
         (&Method::PUT, [area @ ("pipeline-order" | "deal-fields-shown" | "deal-field-order")]) => {
             drop(req);
@@ -1033,14 +1041,15 @@ async fn dispatch(
             let n = record.parse().map_err(|_| "Проверьте номер")?;
             let kind = req.field_kind(id).await?;
             drop(req);
-            db.save_sales(
-                h,
-                kind,
-                Some(n),
-                &json!({"fields":{(id.to_string()):b["value"]}}),
-            )
-            .await?;
-            return Ok(ok(json!({"ok":true})));
+            let (_, undo) = db
+                .save_sales_action(
+                    h,
+                    kind,
+                    Some(n),
+                    &json!({"fields":{(id.to_string()):b["value"]}}),
+                )
+                .await?;
+            return Ok(ok(json!({"ok":true,"undo":undo})));
         }
         _ => {}
     }
@@ -1121,7 +1130,7 @@ async fn dispatch(
                         "companies" => Kind::Company,
                         _ => Kind::Contact,
                     };
-                    db.trash_sales(h, kind, id, true).await?
+                    return Ok(ok(db.trash_action(h, kind, id, true).await?));
                 }
                 return Ok(ok(json!({"ok":true})));
             }
@@ -1302,8 +1311,8 @@ async fn dispatch(
     }
     drop(req);
     if (m == Method::POST && id.is_none()) || (m == Method::PATCH && id.is_some()) {
-        let saved = if let Some(kind) = kind {
-            db.save_sales(h, kind, id, b).await?
+        let (saved, undo) = if let Some(kind) = kind {
+            db.save_sales_action(h, kind, id, b).await?
         } else {
             let mut input = b.clone();
             if let Some(obj) = input.as_object_mut() {
@@ -1335,19 +1344,22 @@ async fn dispatch(
                     obj.insert("important".into(), json!(n == 1));
                 }
             }
-            db.save_task(h, id, &input).await?
+            db.save_task_action(h, id, &input).await?
         };
-        return Ok(ok(json!({"id":saved})));
+        let mut response = json!({"id":saved});
+        if !undo.is_null() {
+            response["undo"] = undo;
+        }
+        return Ok(ok(response));
     }
     if m == Method::DELETE
         && let (Some(k), Some(n)) = (kind, id)
     {
-        db.trash_sales(h, k, n, false).await?;
-        return Ok(ok(json!({"ok":true})));
+        return Ok(ok(db.trash_action(h, k, n, false).await?));
     }
     if m == Method::DELETE && kind.is_none() && id.is_some() {
-        db.save_task(h, id, &json!({"deleted":true})).await?;
-        return Ok(ok(json!({"ok":true})));
+        let (_, undo) = db.save_task_action(h, id, &json!({"deleted":true})).await?;
+        return Ok(ok(json!({"ok":true,"undo":undo})));
     }
     Ok(unsupported())
 }

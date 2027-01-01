@@ -632,6 +632,7 @@ with tempfile.TemporaryDirectory() as work:
         guest = dict(name="Guest", email="guest@example.test", password="Example-guest-123")
         cookie = ""
         profile = call(path, guest)
+        guest_session=cookie
         assert profile["role_kind"] == "guest" and profile["access_until"] > time.time()
         assert [p["id"] for p in call("pipelines")] == [1]
         call(path, guest, status=404)
@@ -676,9 +677,9 @@ with tempfile.TemporaryDirectory() as work:
         call(f"pipeline-groups/{group}",method="DELETE")
         layout=call("pipelines/1/card-layout",dict(fields=["price","tags"],show_avatar=False),"PUT")
         assert call("pipelines/1/card-layout")==layout
-        for field in ("deal-field-order","deal-fields-shown"):
-            call(field,dict(keys=["price","source"]),"PUT")
-            assert call(field)==["price","source"]
+        for field_layout_path in ("deal-field-order","deal-fields-shown"):
+            call(field_layout_path,dict(keys=["price","source"]),"PUT")
+            assert call(field_layout_path)==["price","source"]
         call(f"deals/{deal}",dict(tags="Проект, Новый"),"PATCH")
         assert call("deals?"+urlencode(dict(q="проект")))[0]["id"]==deal
         assert any(x["name"]=="Проект" for x in call("deal-tags"))
@@ -1063,6 +1064,39 @@ with tempfile.TemporaryDirectory() as work:
         mirror=dict(letter,direction="outgoing",message_id=events[0]["message_id"],to=events[0]["to"])
         mirror["from"]=events[0]["from"]
         assert call("v1/messages",mirror,**mail_auth)["id"]==sent["id"]
+        def revert(action, status=200, **headers):
+            token=action["undo"]["token"]
+            assert len(token)==32 and action["undo"]["label"]
+            return call("undo/"+token,{},status=status,**headers)
+        a=call("deals",dict(name="Undo A",stage_id=1))["id"]
+        b=call("deals",dict(name="Undo B",stage_id=1))["id"]
+        batch=call("deals/bulk",dict(ids=[a,b],action="tags",tags="new",mode="add"))
+        call(f"deals/{b}",dict(tags="later"),"PATCH")
+        revert(batch,403,Cookie=guest_session)
+        result=revert(batch)
+        assert result["restored"]==1 and result["skipped"]==1
+        assert call(f"deals/{a}")["tags"]=="" and call(f"deals/{b}")["tags"]=="later"
+        revert(batch,410)
+        call("undo/invalid",{},status=400)
+        deleted=call(f"deals/{a}",method="DELETE")
+        assert revert(deleted)["restored"]==1
+        assert call(f"deals/{a}")["name"]=="Undo A"
+        position=call(f"deals/{a}/position",dict(board_position=4.5),"PUT")
+        assert revert(position)["restored"]==1
+        changed=call(f"custom-fields/{field}/values/{a}",dict(value="A"),"PUT")
+        assert revert(changed)["restored"]==1
+        item=call("tasks",dict(title="Before",deal_id=a))["id"]
+        changed=call(f"tasks/{item}",dict(title="After"),"PATCH")
+        assert revert(changed)["restored"]==1 and call(f"tasks/{item}")["title"]=="Before"
+        assert revert(call(f"tasks/{item}",method="DELETE"))["restored"]==1
+        left=call("contacts",dict(name="Undo left"))["id"]
+        right=call("contacts",dict(name="Undo right"))["id"]
+        merged=call("merge",dict(kind="contact",target_id=left,source_ids=[right],values={"name":"Both"},custom={}))
+        assert revert(merged)["restored"]==1 and call(f"contacts/{right}")["name"]=="Undo right"
+        expired=call(f"deals/{a}",dict(tags="expire"),"PATCH")
+        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+                        "UPDATE undo_actions SET created_at='2001-01-01 00:00:00'"],check=True)
+        revert(expired,410)
         receiver.shutdown()
         receiver.server_close()
         print("CRM 67 HTTP PostgreSQL OK")

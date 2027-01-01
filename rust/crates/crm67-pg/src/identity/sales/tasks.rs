@@ -18,7 +18,7 @@ fn ids(q: &Params, key: &str) -> Result<Option<Vec<i64>>> {
 }
 
 impl Request {
-    async fn task_rows(
+    pub(super) async fn task_rows(
         &mut self,
         exact: Option<i64>,
         after: i64,
@@ -184,6 +184,14 @@ const LINKS: [(&str, Kind); 3] = [
 
 impl Accounts {
     pub async fn save_task(&self, h: &HeaderMap, id: Option<i64>, b: &Value) -> Result<i64> {
+        Ok(self.save_task_action(h, id, b).await?.0)
+    }
+    pub async fn save_task_action(
+        &self,
+        h: &HeaderMap,
+        id: Option<i64>,
+        b: &Value,
+    ) -> Result<(i64, Value)> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нужен вход через браузер".into());
         }
@@ -199,9 +207,25 @@ impl Accounts {
         let mut req = self
             .request(h, &Method::POST, "/api/tasks", "local", &route)
             .await?;
+        let before = if let Some(n) = id {
+            req.watch("tasks", n).await?
+        } else {
+            Value::Null
+        };
         let saved = req.task_write(id, b).await?;
+        let undo = req
+            .single_undo(
+                "tasks",
+                before,
+                if delete {
+                    "Задача удалена"
+                } else {
+                    "Задача изменена"
+                },
+            )
+            .await?;
         req.tx.commit().await?;
-        Ok(saved)
+        Ok((saved, undo))
     }
 }
 impl Request {

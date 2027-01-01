@@ -482,6 +482,7 @@ mod tags;
 mod tasks;
 mod templates;
 mod timeline;
+mod undo;
 mod workspace;
 mod write;
 
@@ -493,6 +494,15 @@ impl Accounts {
         id: i64,
         restore: bool,
     ) -> Result<()> {
+        self.trash_action(h, kind, id, restore).await.map(|_| ())
+    }
+    pub async fn trash_action(
+        &self,
+        h: &HeaderMap,
+        kind: Kind,
+        id: i64,
+        restore: bool,
+    ) -> Result<Value> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
         }
@@ -512,9 +522,21 @@ impl Accounts {
         let mut r = self
             .request(h, &method, &format!("/api/{table}"), "local", &route)
             .await?;
+        let before = r.watch(table, id).await?;
         r.trash_record(kind, id, restore).await?;
+        let undo = r
+            .single_undo(
+                table,
+                before,
+                if restore {
+                    "Карточка восстановлена"
+                } else {
+                    "Карточка удалена"
+                },
+            )
+            .await?;
         r.tx.commit().await?;
-        Ok(())
+        Ok(json!({"ok":true,"undo":undo}))
     }
 }
 impl Request {

@@ -259,7 +259,18 @@ impl Accounts {
         }
         let ids = r.batch_ids(b, q).await?;
         let mut copies = Vec::new();
+        let mut changes = vec![];
+        let table = if area == "tasks" {
+            "tasks"
+        } else {
+            kind.names().0
+        };
         for &id in &ids {
+            let before = if matches!(action, "copy" | "task") {
+                Value::Null
+            } else {
+                r.watch(table, id).await?
+            };
             if area == "tasks" {
                 r.task_write(Some(id), &task_patch(action, b)?).await?;
             } else if op == "bulk-copy" {
@@ -267,8 +278,23 @@ impl Accounts {
             } else {
                 r.batch_record(kind, id, action, b).await?
             }
+            if let Some(change) = r.change(table, before).await? {
+                changes.push(change)
+            }
         }
-        let result = json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"first_id":copies.first(),"ids":copies});
+        let mut result = json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"first_id":copies.first(),"ids":copies});
+        if action == "task" {
+            let rows:Vec<(i64,String)>=query_as("SELECT id,to_jsonb(t)::text FROM tasks t WHERE xmin::text::bigint=mod(txid_current(),4294967296)").fetch_all(&mut *r.tx).await?;
+            for (id, raw) in rows {
+                let task: Value = serde_json::from_str(&raw)?;
+                changes.push(json!({"id":id,"table":"tasks","after":r.watch("tasks",id).await?,"before":null,"created_task":task}))
+            }
+        }
+        if !changes.is_empty() {
+            result["undo"] = r
+                .undo_token(&format!("Изменено записей: {}", changes.len()), changes)
+                .await?;
+        }
         if token {
             r.finish_copy(b, &result).await?;
         }

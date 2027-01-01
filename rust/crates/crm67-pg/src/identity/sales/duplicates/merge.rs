@@ -40,44 +40,9 @@ impl Accounts {
         let mut r = self
             .request(h, &Method::POST, "/api/merge", "local", &route)
             .await?;
-        let u = r.user().ok_or("Нет прав")?;
-        if u.pipeline_ids.is_some()
-            || u.deal_scope != "all"
-            || ![
-                SECTION_BASE,
-                SEE_CONTACT_DETAILS,
-                SEE_NOTES,
-                CONTACTS_EDIT,
-                CONTACTS_DELETE,
-            ]
-            .iter()
-            .all(|&right| can(u, right))
-        {
-            return Err("Нет прав".into());
-        }
-        let me = u.id;
-        query("SELECT set_config('crm67.actor',$1,true)")
-            .bind(me.to_string())
-            .execute(&mut *r.tx)
-            .await?;
+        let me = r.merge_access().await?;
         let result = if let Some(id) = undo {
-            let (label,target,ids,snap):(String,i64,String,String)=query_as("SELECT kind,target_id,source_ids_json::text,snapshot_json::text FROM entity_merges WHERE id=$1 AND undone_at IS NULL AND created_at>=now()-interval '30 days' FOR UPDATE").bind(id).fetch_optional(&mut *r.tx).await?.ok_or(MISSING)?;
-            let kind = kind_for(&label)?;
-            let sources: Vec<i64> = serde_json::from_str(&ids)?;
-            let snap: Value = serde_json::from_str(&snap)?;
-            if snap["version"] != "pg1"
-                || r.merge_state(kind, target, &sources).await? != snap["after"]
-            {
-                return Err(CHANGED.into());
-            }
-            r.restore_merge(kind, target, &sources, &snap["before"])
-                .await?;
-            query("UPDATE entity_merges SET undone_at=now(),undone_by=$2 WHERE id=$1")
-                .bind(id)
-                .bind(me)
-                .execute(&mut *r.tx)
-                .await?;
-            json!({"ok":true,"target_id":target})
+            r.revert_merge(id, me).await?
         } else {
             let kind = kind_for(body["kind"].as_str().unwrap_or(""))?;
             let target = body["target_id"]
@@ -130,7 +95,10 @@ impl Accounts {
                 .join(", ");
             let snapshot = json!({"version":"pg1","before":before,"after":after});
             let id:i64=query_scalar("INSERT INTO entity_merges(kind,target_id,source_ids_json,label,snapshot_json,user_id) VALUES($1,$2,$3::jsonb,$4,$5::jsonb,$6) RETURNING id").bind(label).bind(target).bind(json!(sources).to_string()).bind(title).bind(snapshot.to_string()).bind(me).fetch_one(&mut *r.tx).await?;
-            json!({"ok":true,"id":id,"merge_id":id,"target_id":target})
+            let undo = r
+                .undo_token("Записи объединены", vec![json!({"merge":id})])
+                .await?;
+            json!({"ok":true,"id":id,"merge_id":id,"target_id":target,"undo":undo})
         };
         r.tx.commit().await?;
         Ok(result)
@@ -244,5 +212,54 @@ impl Request {
             .await?;
         query("INSERT INTO entity_keys SELECT * FROM jsonb_populate_recordset(NULL::entity_keys,NULLIF($1::jsonb,'null'))").bind(old["keys"].to_string()).execute(&mut *self.tx).await?;
         Ok(())
+    }
+}
+
+impl Request {
+    pub(in crate::identity::sales) async fn merge_access(&mut self) -> Result<i64> {
+        let u = self.user().ok_or("Нет прав")?;
+        if u.pipeline_ids.is_some()
+            || u.deal_scope != "all"
+            || ![
+                SECTION_BASE,
+                SEE_CONTACT_DETAILS,
+                SEE_NOTES,
+                CONTACTS_EDIT,
+                CONTACTS_DELETE,
+            ]
+            .iter()
+            .all(|&right| can(u, right))
+        {
+            return Err("Нет прав".into());
+        }
+        let me = u.id;
+        query("SELECT set_config('crm67.actor',$1,true)")
+            .bind(me.to_string())
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(me)
+    }
+    pub(in crate::identity::sales) async fn revert_merge(
+        &mut self,
+        id: i64,
+        me: i64,
+    ) -> Result<Value> {
+        let (label,target,ids,snap):(String,i64,String,String)=query_as("SELECT kind,target_id,source_ids_json::text,snapshot_json::text FROM entity_merges WHERE id=$1 AND undone_at IS NULL AND created_at>=now()-interval '30 days' FOR UPDATE").bind(id).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
+        let kind = kind_for(&label)?;
+        let sources: Vec<i64> = serde_json::from_str(&ids)?;
+        let snap: Value = serde_json::from_str(&snap)?;
+        if snap["version"] != "pg1"
+            || self.merge_state(kind, target, &sources).await? != snap["after"]
+        {
+            return Err(CHANGED.into());
+        }
+        self.restore_merge(kind, target, &sources, &snap["before"])
+            .await?;
+        query("UPDATE entity_merges SET undone_at=now(),undone_by=$2 WHERE id=$1")
+            .bind(id)
+            .bind(me)
+            .execute(&mut *self.tx)
+            .await?;
+        Ok(json!({"ok":true,"target_id":target}))
     }
 }

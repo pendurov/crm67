@@ -1,12 +1,14 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Автоответ на новое входящее сообщение мостика.
 //! Мостик получает ответ на своё событие сразу; автоответ сервер пишет
 //! отдельной записью после COMMIT, как setImmediate в Node.
 use super::{bridge::Stop, channels_of, peer_phones};
-use regex::Regex;
+pub use crate::peers::words;
+pub(crate) use crate::peers::fill;
 use rusqlite::{Connection, OptionalExtension, named_params, params};
 use serde_json::{Value, json};
-use std::sync::LazyLock;
-use unicode_normalization::UnicodeNormalization;
+
+
 
 // У сообщения мессенджера нет темы. Лента узнаёт по ней автоответ, наружу идёт только текст.
 const AUTO_SUBJECT: &str = "autoreply";
@@ -77,20 +79,6 @@ pub fn enabled(db: &Connection, link: i64) -> rusqlite::Result<bool> {
     db.prepare_cached(ENABLED_SQL)?.exists([link])
 }
 
-// Границы слов для кириллицы и латиницы, знаки препинания внутри фразы равны пробелам.
-pub fn words(text: &str) -> String {
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{M}\p{N}_]+").unwrap());
-    let text = text
-        .nfc()
-        .collect::<String>()
-        .to_lowercase()
-        .replace('ё', "е");
-    WORD.find_iter(&text)
-        .map(|m| m.as_str())
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
 struct Row {
     id: i64,
     link: i64,
@@ -159,21 +147,6 @@ fn choose(db: &Connection, row: &Row, conv: &str) -> rusqlite::Result<Option<Str
         }
     }
     Ok(None)
-}
-
-// Один проход, как в src/message-template.ts. Данные незнакомого собеседника — из
-// текущего сообщения: в заявке переполнения бывают имена других людей.
-pub(crate) fn fill(template: &str, values: [&str; 3]) -> String {
-    static FIELD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\{(имя|менеджер|сделка)\}").unwrap());
-    FIELD
-        .replace_all(template, |c: &regex::Captures<'_>| match &c[1] {
-            "имя" => values[0],
-            "менеджер" => values[1],
-            _ => values[2],
-        })
-        .trim_matches(crate::space)
-        .to_owned()
 }
 
 /// Записать автоответ, если правило подходит. Дневной предел аккаунта исчерпан —

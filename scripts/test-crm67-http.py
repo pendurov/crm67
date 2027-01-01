@@ -65,7 +65,7 @@ receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, CRM67_WEBHOOKS="1", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -772,6 +772,19 @@ with tempfile.TemporaryDirectory() as work:
         assert any(v["type"]=="call.requested" and v["data"]["deal_id"]==moving for v in events)
         call(f"v1/messages/{message['id']}",dict(status="delivered",external_id="reply"),"PATCH",**hook_auth)
         assert call("me")["comms"]["channels"][0]["remaining"]==8
+        rule=call("settings/auto-replies",dict(kind="keywords",keywords=["счёт"],text="Здравствуйте, {имя}",integration_id=service["id"]),status=201)
+        msg=dict(incoming,peer="test-client",peer_name="Alex",text="Счет?",external_id="history",history=True)
+        call("v1/messages",msg,status=201,**hook_auth)
+        assert call("me")["comms"]["channels"][0]["remaining"]==8
+        for ext in ["first","second"]:
+            call("v1/messages",dict(msg,external_id=ext,history=False),status=201,**hook_auth)
+        assert call("me")["comms"]["channels"][0]["remaining"]==7
+        for _ in range(100):
+            replies=[json.loads(raw)["data"] for _,raw in deliveries if json.loads(raw)["data"].get("to")=="test-client"]
+            if replies: break
+            time.sleep(.1)
+        assert len(replies)==1 and replies[0]["text"]=="Здравствуйте, Alex"
+        call("settings/auto-replies/"+str(rule["id"]),method="DELETE")
         call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")
         assert not any(v["id"]==service["id"] for v in call(links))

@@ -74,3 +74,32 @@ pub fn sql_time(s: &str) -> Option<String> {
         .ok()
         .map(|t| t.naive_utc().format("%Y-%m-%d %H:%M:%S").to_string())
 }
+use unicode_normalization::UnicodeNormalization;
+// Границы слов для кириллицы и латиницы, знаки препинания внутри фразы равны пробелам.
+pub fn words(text: &str) -> String {
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{M}\p{N}_]+").unwrap());
+    let text = text
+        .nfc()
+        .collect::<String>()
+        .to_lowercase()
+        .replace('ё', "е");
+    WORD.find_iter(&text)
+        .map(|m| m.as_str())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+// Один проход, как в src/message-template.ts. Данные незнакомого собеседника — из
+// текущего сообщения: в заявке переполнения бывают имена других людей.
+pub fn fill(template: &str, values: [&str; 3]) -> String {
+    static FIELD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{(имя|менеджер|сделка)\}").unwrap());
+    FIELD
+        .replace_all(template, |c: &regex::Captures<'_>| match &c[1] {
+            "имя" => values[0],
+            "менеджер" => values[1],
+            _ => values[2],
+        })
+        .trim_matches(crate::space)
+        .to_owned()
+}

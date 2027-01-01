@@ -12,7 +12,7 @@ workspace = true
 [features]
 legacy = [
     "dep:rusqlite", "dep:aws-lc-rs", "dep:icu_collator", "dep:thiserror",
-    "dep:tokio", "dep:unicode-normalization", "dep:icu_locale_core", "dep:memchr",
+    "dep:tokio", "dep:icu_locale_core", "dep:memchr",
 ]
 
 [[test]]
@@ -49,7 +49,7 @@ subtle.workspace = true
 thiserror = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["sync"] }
 url.workspace = true
-unicode-normalization = { workspace = true, optional = true }
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

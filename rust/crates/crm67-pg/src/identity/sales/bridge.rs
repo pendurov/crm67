@@ -188,6 +188,14 @@ impl Request {
         let mid:i64=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,chat_id,kind,direction,body,source,integration_id,external_id,channel,peer,contact_id,status,duration_sec,seen_at,conv_key,created_at)
            VALUES($1,$2,$3,$4,$5,$6,'integration',$7,$8,$9,$10,$11,$12,$13,$14,$15,coalesce($16,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))) RETURNING id")
            .bind(deal).bind(lead).bind(chat).bind(kind).bind(dir).bind(body).bind(id).bind(ext).bind(channel).bind(peer).bind(contact).bind(status).bind(duration).bind(seen).bind(conv).bind(at).fetch_one(&mut *self.tx).await?;
+        if !call
+            && dir == "incoming"
+            && b["history"] != true
+            && std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1")
+            && std::env::var("CRM67_AUTOREPLY").as_deref() == Ok("1")
+        {
+            self.auto_reply(mid, text(b, "peer_name", 120)?).await?;
+        }
         if dir == "incoming"
             && status == Some("missed")
             && link["task"] == 1
@@ -238,5 +246,74 @@ impl Request {
         };
         query("UPDATE deal_communications SET external_id=coalesce(external_id,$2),status=$3,error_text=$4 WHERE id=$1").bind(id).bind(ext).bind(next).bind(error).execute(&mut *self.tx).await?;
         Ok((200, json!({"id":id,"status":next})))
+    }
+}
+
+impl Request {
+    async fn auto_reply(&mut self, mid: i64, peer_name: &str) -> Result<()> {
+        // receive holds the integration lock until both the message and its reply commit.
+        let Some(raw)=query_scalar::<_,String>("SELECT jsonb_build_object(
+         'link',l.id,'hook',w.id,'channel',c.channel,'peer',c.peer,'body',c.body,'thread',c.conv_key,
+         'contact',ct.name,'owner',u.name,'deal',d.name,'deal_id',c.deal_id,'lead_id',c.inbox_lead_id,
+         'first',NOT EXISTS(SELECT FROM deal_communications prior WHERE prior.kind='message' AND prior.conv_key=c.conv_key AND prior.id<>c.id))::text
+         FROM deal_communications c JOIN integration_links l ON l.id=c.integration_id JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id
+         LEFT JOIN contacts ct ON ct.id=c.contact_id AND ct.deleted_at IS NULL
+         LEFT JOIN deals d ON d.id=c.deal_id LEFT JOIN users u ON u.id=d.owner_id
+         WHERE c.id=$1 AND w.active=1 AND w.events_json ? 'message.send'
+         AND c.created_at::timestamp AT TIME ZONE 'UTC' BETWEEN now()-interval '10 minutes' AND now()+interval '1 minute'
+         AND c.peer !~ '^tg@[0-9]+[.][gs][0-9]+$'
+         AND NOT EXISTS(SELECT FROM jsonb_array_elements(l.channels_json) ch WHERE ch->>'code'=c.channel AND ch->>'status' IN ('offline','reauth'))
+         AND EXISTS(SELECT FROM autoreply_rules ar WHERE ar.enabled=1 AND (ar.integration_id IS NULL OR ar.integration_id=l.id))")
+         .bind(mid).fetch_optional(&mut *self.tx).await? else{return Ok(())};
+        let row: Value = serde_json::from_str(&raw)?;
+        let get = |k: &str| row[k].as_str().unwrap_or_default();
+        let link = row["link"].as_i64().ok_or(BAD)?;
+        let peer = get("peer");
+        let channel = get("channel");
+        let key = peers::peer_phones(Some(channel), peer)
+            .first()
+            .map_or_else(|| peer.to_owned(), |p| format!("phone:{p}"));
+        let ms = now();
+        if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM autoreply_state WHERE integration_id=$1 AND peer=$2 AND sent_ms>$3-3600000::bigint)
+            OR (SELECT count(*) FROM autoreply_state WHERE integration_id=$1 AND sent_ms>$3-60000::bigint)>=30")
+            .bind(link).bind(&key).bind(ms).fetch_one(&mut *self.tx).await?{return Ok(())}
+        let rules:Vec<(String,String,String)>=query_as("SELECT kind,keywords_json::text,text FROM autoreply_rules WHERE enabled=1 AND (integration_id IS NULL OR integration_id=$1) ORDER BY sort_order,id")
+            .bind(link).fetch_all(&mut *self.tx).await?;
+        let words = format!(" {} ", peers::words(get("body")));
+        for (kind, keywords, template) in rules {
+            let matched = if kind == "first" {
+                row["first"] == true
+            } else {
+                serde_json::from_str::<Vec<String>>(&keywords)?
+                    .iter()
+                    .any(|k| words.contains(&format!(" {} ", peers::words(k))))
+            };
+            if !matched {
+                continue;
+            }
+            let name = if get("contact").is_empty() {
+                peer_name
+            } else {
+                get("contact")
+            };
+            let body = peers::fill(&template, [name, get("owner"), get("deal")]);
+            if body.is_empty() || body.encode_utf16().count() > 4096 {
+                break;
+            }
+            if let Err(e) = self.reserve_message(link).await {
+                if e.to_string() == "Слишком много отправок" {
+                    break;
+                }
+                return Err(e);
+            }
+            let id:i64=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,chat_id,kind,direction,body,source,integration_id,channel,peer,conv_key,contact_id,status,seen_at)
+                SELECT deal_id,inbox_lead_id,chat_id,'message','outgoing',$2,'integration',integration_id,channel,peer,conv_key,contact_id,'pending',$3 FROM deal_communications WHERE id=$1 RETURNING id")
+                .bind(mid).bind(&body).bind(crm_core::sales_values::now_iso()).fetch_one(&mut *self.tx).await?;
+            query("INSERT INTO autoreply_state(integration_id,peer,sent_ms) VALUES($1,$2,$3) ON CONFLICT(integration_id,peer) DO UPDATE SET sent_ms=excluded.sent_ms,fast=0")
+                .bind(link).bind(&key).bind(ms).execute(&mut *self.tx).await?;
+            self.enqueue(row["hook"].as_i64().ok_or(BAD)?,"message.send",json!({"id":id,"channel":channel,"to":peer,"text":body,"manager":null,"deal_id":row["deal_id"],"inbox_lead_id":row["lead_id"],"reply_to":null,"attachments":[]})).await?;
+            break;
+        }
+        Ok(())
     }
 }

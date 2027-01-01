@@ -426,12 +426,27 @@ with tempfile.TemporaryDirectory() as work:
         cookie = owner
         call("users/1/disable", {}, status=403)
         api_keys = "integrations/keys"
+        sync = call(api_keys,dict(name="V4",scopes=["crm:read","fields:write"]),status=201)
+        sync_headers = {"Authorization":"Bearer "+sync["token"]}
         writer = call(api_keys, dict(name="Site",scopes=["leads:write"]),status=201)
         reader = call(api_keys, dict(name="Sync",scopes=["deals:read","deals:write"]),status=201)
         assert all("token" not in k and "token_hash" not in k for k in call(api_keys))
         write_headers = {"Authorization":"Bearer "+writer["token"],"Idempotency-Key":"test-id"}
         read_headers = {"Authorization":"Bearer "+reader["token"]}
         cookie = ""
+        call("v4/users",**write_headers,status=403)
+        assert call("v4/account?with=task_types,users_groups",**sync_headers)["id"]==1
+        assert call("v4/users/1",**sync_headers)["rights"]["is_admin"]
+        assert call("v4/leads/pipelines/1/statuses",**sync_headers)["_embedded"]["statuses"]
+        assert call("v4/leads/custom_fields",**sync_headers)["_embedded"]["custom_fields"][0]["id"]==field
+        def update_field(value):
+            return dict(id=deal,custom_fields_values=[dict(field_id=field,values=[dict(value=value)])])
+        call("v4/leads",[update_field("A"),update_field("Bad")],"PATCH",status=400,**sync_headers)
+        cookie=owner
+        assert call(f"deals/{deal}")["custom_fields"][0]["value"]=="B"
+        cookie=""
+        assert call(f"v4/leads/{deal}",update_field("A"),"PATCH",**sync_headers)["id"]==deal
+        call("v4/leads",[update_field("B")],"PATCH",**sync_headers)
         call("v1/deals",**write_headers,status=403)
         call("v1/leads",dict(pipeline_id=1),**read_headers,status=403)
         payload = dict(pipeline_id=1,contact_name="API")

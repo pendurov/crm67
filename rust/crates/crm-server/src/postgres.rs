@@ -135,6 +135,7 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     let h = parts.headers;
     if h.contains_key(header::AUTHORIZATION)
         && !parts.uri.path().starts_with("/api/v1/")
+        && !parts.uri.path().starts_with("/api/v4/")
         && (parts.method != Method::GET || !key_read(parts.uri.path()))
     {
         return error(403, "Нужен вход через браузер");
@@ -186,6 +187,28 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         let post = method == Method::POST;
         let result = app.db.public_form(token, &ip, post.then_some(&data)).await;
         return respond(result.map(|v| reply(if post { 201 } else { 200 }, v)));
+    }
+    if path.starts_with("/api/v4/") {
+        let ip = parts
+            .extensions
+            .get::<std::net::SocketAddr>()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_default();
+        let q = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+            .into_owned()
+            .collect::<Vec<_>>();
+        return respond(
+            app.db
+                .version_four(&h, &method, path, &q, &data, &ip)
+                .await
+                .map(|(code, v)| {
+                    if code == 204 {
+                        StatusCode::NO_CONTENT.into_response()
+                    } else {
+                        reply(code, v)
+                    }
+                }),
+        );
     }
     let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()

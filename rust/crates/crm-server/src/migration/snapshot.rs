@@ -298,7 +298,12 @@ pub fn pipeline(
                 created,
                 due: time(&t["complete_till"]),
                 completed: if t["is_completed"] == true {
-                    time(&t["updated_at"]).or(created).or(Some(1))
+                    time(&t["updated_at"]).or(created).or_else(|| {
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .ok()
+                            .map(|d| d.as_secs() as i64)
+                    })
                 } else {
                     None
                 },

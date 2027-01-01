@@ -25,6 +25,10 @@ pg_ctl -D "$tmp/db" -o "-h '' -k $tmp -p $PGPORT" -l "$tmp/server.log" -w start 
 export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 test_runtime() {
+    createdb direct_test
+    CRM67_DIRECT_TEST_URL="postgres://$PGUSER@localhost/direct_test?host=$tmp" cargo test --locked -p crm-server --bin today-crm-server direct_postgres -- --ignored
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM deals d JOIN contacts c ON c.id=d.contact_id JOIN notes n ON n.deal_id=d.id JOIN tasks t ON t.deal_id=d.id WHERE d.name='Remote order' AND d.price=999 AND c.name='Remote customer' AND n.body='Remote note' AND t.title='Call back' AND t.due_at IS NOT NULL") == 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM crm67_csv_source") == 0 ]]
     createdb signal_test
     CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
     createdb http_test

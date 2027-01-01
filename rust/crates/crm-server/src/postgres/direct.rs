@@ -1,0 +1,349 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+use super::*;
+use crate::migration::{
+    amo_client,
+    amo_export::{Files, Options},
+    bitrix_client,
+    error::{Cancel, Error},
+    snapshot,
+    source::Source,
+};
+use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::PathBuf};
+use tokio::sync::Mutex;
+
+struct Session {
+    job: i64,
+    source: Arc<Source>,
+    cancel: Cancel,
+}
+#[derive(Default)]
+pub(super) struct Direct {
+    current: Arc<Mutex<Option<Session>>>,
+    export: Mutex<()>,
+}
+struct Scratch(PathBuf);
+impl Scratch {
+    fn create() -> Result<Self> {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).map_err(|_| "Нет каталога")?;
+        let path =
+            std::env::temp_dir().join(format!("crm67-import-{:032x}", u128::from_le_bytes(random)));
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn refused(e: Error) -> Response {
+    match e {
+        Error::Source(f) if f.too_big => {
+            error(413, "Проверьте объём выгрузки. Выберите меньше воронок")
+        }
+        Error::BadUrl(_) | Error::BadToken => error(400, "Проверьте адрес и данные подключения"),
+        Error::Auth { .. } => error(400, "Проверьте права доступа и данные подключения"),
+        _ => error(
+            502,
+            "Не удалось получить данные из другой CRM. Повторите попытку",
+        ),
+    }
+}
+fn credentials(b: &Value) -> std::result::Result<(String, &str), Error> {
+    let bitrix = match b.get("source").and_then(Value::as_str) {
+        Some("bitrix24") => true,
+        Some("amo") => false,
+        None if b.get("source").is_none() => false,
+        _ => return Err(Error::BadToken),
+    };
+    let secret = b[if bitrix { "webhook" } else { "token" }]
+        .as_str()
+        .unwrap_or_default()
+        .trim();
+    if !amo_client::token_text(secret) {
+        return Err(Error::BadToken);
+    }
+    let url = if bitrix {
+        bitrix_client::webhook_origin(secret)?
+    } else {
+        amo_client::account_url(b["url"].as_str().unwrap_or_default())?
+    };
+    Ok((url, secret))
+}
+
+impl Direct {
+    async fn connect(&self, db: &Accounts, h: &HeaderMap, b: &Value) -> Result<Response> {
+        db.direct_access(h).await?;
+        let (url, token) = match credentials(b) {
+            Ok(c) => c,
+            Err(e) => return Ok(refused(e)),
+        };
+        let Ok(_slot) = self.export.try_lock() else {
+            return Ok(error(409, "Уже идёт загрузка"));
+        };
+        let cancel = Cancel::default().until(Duration::from_secs(3600));
+        let source = match Source::new(&url, token, None, cancel.clone()) {
+            Ok(s) => s,
+            Err(e) => return Ok(refused(e)),
+        };
+        let mut overview =
+            match tokio::time::timeout(Duration::from_secs(90), source.overview()).await {
+                Ok(Ok(v)) => v,
+                Ok(Err(e)) => return Ok(refused(e)),
+                Err(_) => {
+                    return Ok(error(
+                        504,
+                        "Не удалось получить данные из другой CRM. Повторите попытку",
+                    ));
+                }
+            };
+        for u in overview["users"]
+            .as_array_mut()
+            .ok_or("Проверьте данные сотрудников")?
+        {
+            if u["id"].is_number() {
+                u["id"] = Value::String(u["id"].to_string())
+            }
+        }
+        overview["direct"] = json!(true);
+        let mut guard = self.current.lock().await;
+        let view = db.remote_source(h, &url, overview).await?;
+        let job = view["id"].as_i64().ok_or("Состояние переезда изменилось")?;
+        *guard = Some(Session {
+            job,
+            source: Arc::new(source),
+            cancel,
+        });
+        let current = Arc::downgrade(&self.current);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            if let Some(state) = current.upgrade() {
+                forget(&state, job).await;
+            }
+        });
+        Ok(reply(201, view))
+    }
+    pub(super) async fn handle(
+        &self,
+        db: &Accounts,
+        h: &HeaderMap,
+        m: &Method,
+        path: &str,
+        b: &Value,
+    ) -> Result<Option<Response>> {
+        if m == Method::POST {
+            match path {
+                "/api/migration/connect" => return self.connect(db, h, b).await.map(Some),
+                "/api/migration/start" | "/api/migration/cancel" => {
+                    let view = db.relocation(h, m, path, b, None).await?;
+                    if let Some(job) = view["id"].as_i64() {
+                        forget(&self.current, job).await
+                    }
+                    return Ok(Some(ok(view)));
+                }
+                "/api/migration/plan" => {}
+                _ => return Ok(None),
+            }
+        } else if !(m == Method::GET
+            && path.starts_with("/api/migration/pipelines/")
+            && path.ends_with("/count"))
+        {
+            return Ok(None);
+        }
+        let Some(job) = db.remote_job(h, m, path).await? else {
+            return Ok(None);
+        };
+        let src = self
+            .current
+            .lock()
+            .await
+            .as_ref()
+            .filter(|s| job["id"] == s.job)
+            .map(|s| s.source.clone());
+        let Some(src) = src else {
+            return Ok(Some(error(
+                409,
+                "Подключение истекло. Отмените переезд и подключитесь заново",
+            )));
+        };
+        if m == Method::GET {
+            let id = path
+                .trim_start_matches("/api/migration/pipelines/")
+                .trim_end_matches("/count")
+                .parse::<i64>()
+                .map_err(|_| "Запись не найдена")?;
+            if !job["overview"]["pipelines"]
+                .as_array()
+                .is_some_and(|ps| ps.iter().any(|p| p["id"] == id))
+            {
+                return Err("Запись не найдена".into());
+            }
+            return Ok(Some(match src.count(id).await {
+                Ok(n) => ok(json!({"id":id,"count":n})),
+                Err(e) => refused(e),
+            }));
+        }
+        let Ok(_slot) = self.export.try_lock() else {
+            return Ok(Some(error(409, "Уже идёт загрузка")));
+        };
+        let bytes = match download(&src, &job).await {
+            Ok(v) => v,
+            Err(e) => return Ok(Some(refused(e))),
+        };
+        Ok(Some(ok(db
+            .relocation(h, m, path, b, Some((job, bytes)))
+            .await?)))
+    }
+}
+async fn forget(current: &Mutex<Option<Session>>, job: i64) {
+    let mut guard = current.lock().await;
+    if guard.as_ref().is_some_and(|s| s.job == job)
+        && let Some(s) = guard.take()
+    {
+        s.cancel.cancel();
+    }
+}
+async fn download(source: &Source, job: &Value) -> crate::migration::error::Result<Vec<u8>> {
+    use crm_core::migration_csv::{MAX_BYTES, Model};
+    let mut model = Model {
+        pipelines: vec![],
+        users: vec![],
+        repeated: 0,
+        no_id: 0,
+    };
+    let mut seen = BTreeSet::new();
+    let opts = Options {
+        files: Files::None,
+        overview: Some(&job["overview"]),
+        ..Options::default()
+    };
+    let origin = job["accountUrl"].as_str().unwrap_or_default().to_owned();
+    let mut size = 0;
+    for p in job["settings"]["pipelines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        let id = p["id"].as_i64().ok_or_else(|| Error::source("Воронка"))?;
+        let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
+        source.export_pipeline(id, &work.0, &opts).await?;
+        let origin = origin.clone();
+        let (pipe, updated, bytes) = tokio::task::spawn_blocking(move || {
+            let mut data = json!({});
+            for name in [
+                "pipeline",
+                "leads",
+                "contacts",
+                "companies",
+                "notes",
+                "tasks",
+            ] {
+                let path = work.0.join(format!("{name}.json"));
+                size += path.metadata()?.len();
+                if size > MAX_BYTES {
+                    return Err(Error::too_big("Выгрузка"));
+                }
+                data[name] = serde_json::from_slice(&std::fs::read(path)?)
+                    .map_err(|_| Error::source("Формат выгрузки"))?;
+            }
+            Ok((
+                snapshot::pipeline(&origin, id as usize, &data, &mut seen)?,
+                seen,
+                size,
+            ))
+        })
+        .await
+        .map_err(|_| Error::source("Выгрузка"))??;
+        seen = updated;
+        size = bytes;
+        model.pipelines.push(pipe);
+    }
+    serde_json::to_vec(&model).map_err(|_| Error::source("Формат выгрузки"))
+}
+
+#[tokio::test]
+#[ignore = "disposable PostgreSQL via scripts/test-crm67-pg.sh"]
+async fn direct_postgres() -> Result<()> {
+    use crate::migration::egress::fake::{Answer, Source as Fake};
+    let db = Accounts::connect(&std::env::var("CRM67_DIRECT_TEST_URL")?).await?;
+    db.setup("Owner", "owner@test.example", "example-pass".into())
+        .await?;
+    let token = db
+        .login("owner@test.example", "example-pass".into())
+        .await?
+        .unwrap();
+    let mut h = HeaderMap::new();
+    h.insert("cookie", format!("today_session={token}").parse()?);
+    let portal = "https://crm67.amocrm.ru";
+    let overview = json!({"direct":true,"account":{"name":"Demo"},"pipelines":[{"id":73,"name":"Remote sales"}],"users":[{"id":"52","name":"Admin"}]});
+    let settings =
+        json!({"pipelines":[{"id":73}],"users":{"52":{"mode":"me"}},"files":"none","loose":false});
+    for n in [1, 0] {
+        db.remote_source(&h, portal, overview.clone()).await?;
+        let plan = "/api/migration/plan";
+        let cfg = "/api/migration/settings";
+        db.relocation(&h, &Method::PUT, cfg, &settings, None)
+            .await?;
+        let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
+        let data = [
+            json!({}),
+            json!({"_embedded":{"users":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"name":"Remote sales","_embedded":{"statuses":[{"id":100,"name":"Initial"},{"id":142,"name":"Won"}]}}),
+            json!({"_embedded":{"leads":[{"id":901,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":81}]},"price":999}]}}),
+            json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"}]}}),
+            json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"params":{"text":"Remote note"}}]}}),
+            json!({"_embedded":{"notes":[]}}),
+            json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","complete_till":1767261600}]}}),
+            json!({"_embedded":{"tasks":[]}}),
+            json!({"_embedded":{"events":[]}}),
+            json!({"_embedded":{"events":[]}}),
+        ];
+        let fake = Fake::new(data.iter().map(Answer::json)).await;
+        let mut client = amo_client::AmoClient::new(
+            portal,
+            "fake-token",
+            Duration::from_secs(8),
+            Cancel::default(),
+        )?;
+        client.set_net(fake.net(&[]));
+        let raw = download(&Source::Amo(client), &before).await?;
+        assert!(!String::from_utf8_lossy(&raw).contains("fake-token"));
+        let mut renamed = settings.clone();
+        renamed["pipelines"][0]["targetName"] = json!("Changed");
+        db.relocation(&h, &Method::PUT, cfg, &renamed, None).await?;
+        assert!(
+            db.relocation(
+                &h,
+                &Method::POST,
+                plan,
+                &Value::Null,
+                Some((before, raw.clone()))
+            )
+            .await
+            .is_err()
+        );
+        let current = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
+        let view = db
+            .relocation(&h, &Method::POST, plan, &Value::Null, Some((current, raw)))
+            .await?;
+        for k in ["deals", "contacts", "notes", "tasks"] {
+            assert_eq!(view["plan"]["counts"][k], n, "{view}")
+        }
+        let view = db
+            .relocation(
+                &h,
+                &Method::POST,
+                "/api/migration/start",
+                &Value::Null,
+                None,
+            )
+            .await?;
+        assert_eq!(view["status"], "done");
+    }
+    Ok(())
+}

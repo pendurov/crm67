@@ -529,6 +529,7 @@ with tempfile.TemporaryDirectory() as work:
         call("maintenance/run",{},status=404)
         call("migration",status=403)
         source_csv(status=403)
+        call("migration/connect",dict(url="invalid",token="bad"),status=403)
         call("trash/expiring",status=403)
         call("trash/purge",dict(confirm=True,items=[]),status=403)
         call("settings/message-templates",status=403)
@@ -814,6 +815,8 @@ with tempfile.TemporaryDirectory() as work:
             assert call(path)[0]["text"]=="Updated"
             call(path_id,method="DELETE")
             assert not call(path)
+        for body in [dict(url="invalid.example",token="test"), dict(source="bitrix24",webhook="https://invalid.example/rest/1/not-a-webhook/"),dict(source="amo",url="test.amocrm.ru",token="invalid token")]:
+            call("migration/connect",body,status=400)
         assert call("migration") is None
         call("migration/report",status=404)
         for path in ["maintenance","updates","updates/badge","backup"]:

@@ -15,7 +15,13 @@ fn selected<'a>(
         .as_array()
         .into_iter()
         .flatten()
-        .map(|p| (p, &model.pipelines[p["id"].as_u64().unwrap() as usize - 1]))
+        .filter_map(|p| {
+            model
+                .pipelines
+                .iter()
+                .find(|v| p["id"] == v.source_id)
+                .map(|v| (p, v))
+        })
 }
 fn card(name: &str, phones: &[(String, bool)], emails: &[String], user: i64) -> Value {
     let mut list = phones.to_vec();
@@ -178,6 +184,7 @@ impl Request {
         }
         let found = self.mapped(Kind::Deal, deals.clone()).await?;
         let mut notes = 0;
+        let mut tasks = 0;
         for (_, pipe) in selected(model, cfg) {
             for d in &pipe.deals {
                 if found.contains_key(&d.id) {
@@ -190,6 +197,7 @@ impl Request {
                     companies.insert(c.id.as_str());
                 }
                 notes += d.notes.len();
+                tasks += d.extra.as_ref().map_or(0, |x| x.tasks.len());
             }
         }
         let n = contacts.len();
@@ -237,7 +245,7 @@ impl Request {
         }
         self.match_csv(Kind::Contact, candidates, &mut people, &mut merges)
             .await?;
-        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":0});
+        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":tasks});
         let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
         Ok(
             json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0}),
@@ -392,6 +400,22 @@ impl Request {
                     VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now())) RETURNING id")
                     .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(contact).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).fetch_one(&mut *self.tx).await?;
                 self.link_source(job, "deal", &d.id, id).await?;
+                if let Some(extra) = &d.extra {
+                    query("UPDATE deals SET description=$2,source=$3 WHERE id=$1")
+                        .bind(id)
+                        .bind(&extra.description)
+                        .bind(&extra.source)
+                        .execute(&mut *self.tx)
+                        .await?;
+                    for t in &extra.tasks {
+                        let tid:i64=query_scalar("INSERT INTO tasks(title,deal_id,owner_id,created_by,due_at,created_at,completed_at,completion_result)
+                        VALUES($1,$2,$3,$4,to_char(to_timestamp($5::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
+                        to_char(coalesce(to_timestamp($6::bigint),now()) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
+                        to_char(to_timestamp($7::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),$8) RETURNING id")
+                        .bind(if t.text.is_empty(){"Задача"}else{&t.text}).bind(id).bind(owner(cfg,&t.owner,me)).bind(me).bind(t.due).bind(t.created).bind(t.completed).bind(&t.result).fetch_one(&mut *self.tx).await?;
+                        self.link_source(job, "task", &t.id, tid).await?;
+                    }
+                }
                 for (key, note) in &d.notes {
                     let nid: i64 = query_scalar(
                         "INSERT INTO notes(deal_id,user_id,body) VALUES($1,$2,$3) RETURNING id",
@@ -403,9 +427,14 @@ impl Request {
                     .await?;
                     self.link_source(job, "note", key, nid).await?;
                 }
-                query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,'Перенос из ОМА')")
+                query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
                     .bind(id)
                     .bind(me)
+                    .bind(if pipe.key.contains(".bitrix24.") {
+                        "Перенос из Битрикс24"
+                    } else {
+                        "Перенос из ОМА"
+                    })
                     .execute(&mut *self.tx)
                     .await?;
             }

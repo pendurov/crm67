@@ -37,6 +37,18 @@ impl Accounts {
         }
         Ok(r)
     }
+    pub async fn direct_access(&self, h: &HeaderMap) -> Result<()> {
+        let mut r = self
+            .relocation_request(h, &Method::POST, "/api/migration/connect")
+            .await?;
+        if query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM crm67_csv_source)")
+            .fetch_one(&mut *r.tx)
+            .await?
+        {
+            return Err(BUSY.into());
+        }
+        Ok(())
+    }
     pub async fn csv_access(&self, h: &HeaderMap) -> Result<()> {
         self.relocation_request(h, &Method::POST, "/api/migration/csv")
             .await?;
@@ -50,20 +62,73 @@ impl Accounts {
             return Err("Файл пустой".into());
         }
         let (model, raw) = parse(bytes).await?;
-        let mut r = self
-            .relocation_request(h, &Method::POST, "/api/migration/csv")
-            .await?;
-        let actor = r.user().ok_or("Нет прав")?.id;
         let name = crm_core::import_input::sheet::cut(name.trim(), 160);
         if name.contains('\0') {
             return Err(BAD.into());
         }
         let progress = json!({"overview":amo::overview(&model,&name)});
+        self.new_source(h, "amo-csv:file", &name, progress, raw)
+            .await
+    }
+    pub async fn remote_source(&self, h: &HeaderMap, url: &str, overview: Value) -> Result<Value> {
+        let name = crm_core::import_input::sheet::cut(
+            overview["account"]["name"].as_str().unwrap_or(url),
+            160,
+        );
+        self.new_source(
+            h,
+            url,
+            &name,
+            json!({"overview":overview}),
+            b"null".to_vec(),
+        )
+        .await
+    }
+    // Never hold database locks while requesting data from another CRM.
+    pub async fn remote_job(&self, h: &HeaderMap, m: &Method, path: &str) -> Result<Option<Value>> {
+        let mut r = self.relocation_request(h, m, path).await?;
+        let job = r.migration_view(&[]).await?;
+        if !job["accountUrl"]
+            .as_str()
+            .is_some_and(|s| s.starts_with("https://"))
+            || !matches!(job["status"].as_str(), Some("connected" | "planned"))
+        {
+            return Ok(None);
+        }
+        let owned:bool=query_scalar("SELECT EXISTS(SELECT FROM migration_jobs j JOIN crm67_csv_source s ON s.job_id=j.id WHERE j.id=$1 AND j.owner_id=$2)").bind(job["id"].as_i64()).bind(r.user().ok_or("Нет прав")?.id).fetch_one(&mut *r.tx).await?;
+        if !owned {
+            return Err(CONFLICT.into());
+        }
+        Ok(Some(job))
+    }
+    async fn new_source(
+        &self,
+        h: &HeaderMap,
+        url: &str,
+        name: &str,
+        progress: Value,
+        raw: Vec<u8>,
+    ) -> Result<Value> {
+        let path = if url == "amo-csv:file" {
+            "/api/migration/csv"
+        } else {
+            "/api/migration/connect"
+        };
+        let mut r = self.relocation_request(h, &Method::POST, path).await?;
+        let actor = r.user().ok_or("Нет прав")?.id;
+        query("LOCK TABLE crm67_csv_source IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *r.tx)
+            .await?;
+        // amoCRM exports and CSV share numeric lead IDs. Reject a second amoCRM tenant.
+        if url.starts_with("https://") && !url.contains(".bitrix24.") &&
+            query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM migration_jobs WHERE status='done' AND account_url LIKE 'https://%' AND account_url NOT LIKE '%.bitrix24.%' AND account_url<>$1)").bind(url).fetch_one(&mut *r.tx).await?{
+            return Err("Проверьте адрес. Ранее перенос выполнялся из другого аккаунта amoCRM".into())
+        }
         let id:i64=query_scalar("INSERT INTO migration_jobs(owner_id,account_name,account_url,settings_json,progress_json)
-        SELECT $1,$2,'amo-csv:file','{\"files\":\"none\"}'::jsonb,$3::jsonb WHERE NOT EXISTS(
+        SELECT $1,$2,$4,'{\"files\":\"none\"}'::jsonb,$3::jsonb WHERE NOT EXISTS(
           SELECT FROM migration_jobs WHERE status IN ('connected','planned','exporting','loading','paused_auth') OR
           (status='failed_export' AND updated_at>to_char((now()-interval '24 hours') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))) RETURNING id")
-            .bind(actor).bind(name).bind(progress.to_string()).fetch_optional(&mut *r.tx).await?.ok_or(BUSY)?;
+            .bind(actor).bind(name).bind(progress.to_string()).bind(url).fetch_optional(&mut *r.tx).await?.ok_or(BUSY)?;
         query("INSERT INTO crm67_csv_source(job_id,payload) VALUES ($1,$2)")
             .bind(id)
             .bind(raw)
@@ -79,13 +144,30 @@ impl Accounts {
         m: &Method,
         path: &str,
         b: &Value,
+        snapshot: Option<(Value, Vec<u8>)>,
     ) -> Result<Value> {
         let mut r = self.relocation_request(h, m, path).await?;
         let actor = r.user().ok_or("Нет прав")?.id;
-        let (id,state,cfg,progress):(i64,String,String,String)=query_as("SELECT j.id,status,settings_json::text,progress_json::text FROM migration_jobs j JOIN crm67_csv_source f ON f.job_id=j.id WHERE (j.owner_id=$1 OR $2) AND status IN ('connected','planned') FOR UPDATE OF j")
+        let (id,state,cfg,progress,url):(i64,String,String,String,String)=query_as("SELECT j.id,status,settings_json::text,progress_json::text,account_url FROM migration_jobs j JOIN crm67_csv_source f ON f.job_id=j.id WHERE (j.owner_id=$1 OR $2) AND status IN ('connected','planned') FOR UPDATE OF j")
             .bind(actor).bind(path == "/api/migration/cancel").fetch_optional(&mut *r.tx).await?.ok_or(CONFLICT)?;
         let mut progress: Value = serde_json::from_str(&progress)?;
         let mut cfg: Value = serde_json::from_str(&cfg)?;
+        let remote = url.starts_with("https://");
+        if let Some((before, raw)) = snapshot {
+            if !remote || !path.ends_with("/plan") || before != r.migration_view(&[]).await? {
+                return Err(CONFLICT.into());
+            }
+            if raw.len() > amo::MAX_BYTES as usize {
+                return Err("Проверьте объём выгрузки. Выберите меньше воронок".into());
+            }
+            query("UPDATE crm67_csv_source SET payload=$2 WHERE job_id=$1")
+                .bind(id)
+                .bind(raw)
+                .execute(&mut *r.tx)
+                .await?;
+        } else if remote && path.ends_with("/plan") {
+            return Err(CONFLICT.into());
+        }
         let mut report = json!({});
         let next = match path {
             "/api/migration/cancel" => "cancelled",
@@ -99,11 +181,27 @@ impl Accounts {
                     return Err(CONFLICT.into());
                 }
                 cfg = r.csv_settings(&cfg, &progress["overview"], actor).await?;
-                let bytes = query_scalar("SELECT payload FROM crm67_csv_source WHERE job_id=$1")
-                    .bind(id)
-                    .fetch_one(&mut *r.tx)
-                    .await?;
-                let (model, _) = parse(bytes).await?;
+                let bytes: Vec<u8> =
+                    query_scalar("SELECT payload FROM crm67_csv_source WHERE job_id=$1")
+                        .bind(id)
+                        .fetch_one(&mut *r.tx)
+                        .await?;
+                let model = if remote {
+                    tokio::task::spawn_blocking(move || {
+                        serde_json::from_slice::<amo::Model>(&bytes)
+                    })
+                    .await??
+                } else {
+                    parse(bytes).await?.0
+                };
+                if cfg["pipelines"]
+                    .as_array()
+                    .ok_or(BAD)?
+                    .iter()
+                    .any(|p| !model.pipelines.iter().any(|v| p["id"] == v.source_id))
+                {
+                    return Err(CONFLICT.into());
+                }
                 let plan = r.csv_plan(&model, &cfg).await?;
                 if path.ends_with("plan") {
                     progress["plan"] = plan;
@@ -143,11 +241,19 @@ impl Accounts {
 
 impl Request {
     async fn csv_settings(&mut self, b: &Value, ov: &Value, me: i64) -> Result<Value> {
+        if b["loose"] == true || b["files"].as_str().is_some_and(|f| f != "none") {
+            return Err(BAD.into());
+        }
         let mut pipes = vec![];
         let mut selected = BTreeSet::new();
         for p in b["pipelines"].as_array().ok_or(BAD)? {
             let id = p["id"].as_u64().filter(|n| *n > 0).ok_or(BAD)?;
-            let src = &ov["pipelines"][id as usize - 1];
+            let src = ov["pipelines"]
+                .as_array()
+                .ok_or(BAD)?
+                .iter()
+                .find(|p| p["id"] == id)
+                .ok_or(BAD)?;
             if src["id"] != id || !selected.insert(id) {
                 return Err(BAD.into());
             }

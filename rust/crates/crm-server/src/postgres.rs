@@ -15,6 +15,7 @@ use crm67_pg::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+mod direct;
 mod export;
 mod files;
 mod live;
@@ -22,6 +23,7 @@ mod media;
 mod skin;
 mod webhooks;
 struct App {
+    direct: direct::Direct,
     live: Arc<live::Live>,
     db: Accounts,
     files: Arc<crate::files::Files>,
@@ -30,6 +32,7 @@ struct App {
 
 pub fn router(db: Accounts) -> Router {
     let app = Arc::new(App {
+        direct: Default::default(),
         live: Arc::default(),
         db,
         files: Arc::new(crate::files::Files::from_env()),
@@ -323,6 +326,13 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         && let Some(file) = path.strip_prefix("/api/export/")
     {
         return respond(export::csv(app.clone(), h, file).await);
+    }
+    if path.starts_with("/api/migration/") {
+        match Box::pin(app.direct.handle(&app.db, &h, &method, path, &data)).await {
+            Ok(Some(r)) => return r,
+            Err(e) => return respond(Err(e)),
+            Ok(None) => {}
+        }
     }
     let result = dispatch(&app.db, &method, path, &h, &params, &data).await;
     if h.contains_key(header::AUTHORIZATION)
@@ -899,7 +909,7 @@ async fn dispatch(
         (&Method::PUT, ["migration", "settings"])
         | (&Method::POST, ["migration", "plan" | "start" | "cancel"]) => {
             drop(req);
-            return Ok(ok(db.relocation(h, m, path, b).await?));
+            return Ok(ok(db.relocation(h, m, path, b, None).await?));
         }
         (&Method::GET, ["migration", rest @ ..]) => {
             if h.contains_key(axum::http::header::AUTHORIZATION) {

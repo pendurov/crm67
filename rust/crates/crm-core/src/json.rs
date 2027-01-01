@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Чтение JSON по правилам JavaScript там, где serde_json строже.
 use serde_json::Value;
 use std::borrow::Cow;
@@ -23,10 +24,15 @@ pub fn parse(bytes: &[u8]) -> Option<Value> {
 }
 
 /// JSON из базы. Node записывал обрезанный эмодзи половинкой пары, и такая строка не должна закрывать весь ответ.
+#[cfg(feature = "legacy")]
 pub fn stored(raw: &str) -> rusqlite::Result<Value> {
     parse(raw.as_bytes()).ok_or(rusqlite::Error::InvalidQuery)
 }
 
+#[cfg(not(feature = "legacy"))]
+pub fn stored(raw: &str) -> std::io::Result<Value> {
+    parse(raw.as_bytes()).ok_or(std::io::ErrorKind::InvalidData.into())
+}
 /// None — непарных половинок нет.
 fn halves(bytes: &[u8]) -> Option<Vec<u8>> {
     let code = |at: usize| -> Option<u16> {

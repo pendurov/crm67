@@ -52,7 +52,7 @@ export PGDATABASE=fresh CRM67_DATABASE_URL="postgres://$PGUSER@localhost/fresh?h
 createdb access_test
 export CRM67_TEST_FRESH="$CRM67_DATABASE_URL" CRM67_TEST_FIXTURE="$tmp/access.db"
 export CRM67_TEST_URL="postgres://$PGUSER@localhost/access_test?host=$tmp"
-cargo test --locked -p crm67-pg --features import --test access -- --ignored
+cargo test --locked -p crm67-pg --features parity --test access -- --ignored
 createdb cli_test
 export PGDATABASE=cli_test CRM67_DATABASE_URL="postgres://$PGUSER@localhost/cli_test?host=$tmp"
 "$bin" import-access "$tmp/access.db"
@@ -66,7 +66,7 @@ printf '%s\n' 'example test owner' | "$bin" check-login owner@example.test
 createdb sales_test
 export CRM67_SALES_FIXTURE="$tmp/sales.db"
 export CRM67_SALES_URL="postgres://$PGUSER@localhost/sales_test?host=$tmp"
-cargo test --locked -p crm67-pg --features import --test sales -- --ignored
+cargo test --locked -p crm67-pg --features parity --test sales -- --ignored
 createdb sales_cli
 export PGDATABASE=sales_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/sales_cli?host=$tmp"
 "$bin" import-sales "$tmp/sales.db"

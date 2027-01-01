@@ -6,12 +6,7 @@ use super::*;
 use crate::{records::values, response::object};
 use rusqlite::OptionalExtension;
 
-pub const NEW_STAGES: [(&str, &str, &str); 4] = [
-    ("Новый лид", "#f5e768", "active"),
-    ("В работе", "#bcd3f6", "active"),
-    ("Успешно реализовано", "#a9ddb1", "won"),
-    ("Закрыто и не реализовано", "#e8b7b7", "lost"),
-];
+include!("pipelines/stages.rs");
 
 // Обязательное название, до 120 знаков.
 fn required(v: &Value) -> Option<&str> {

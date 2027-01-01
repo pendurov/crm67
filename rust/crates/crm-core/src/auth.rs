@@ -4,16 +4,25 @@
 mod attempts;
 pub use attempts::Attempts;
 mod headers;
+#[cfg(feature = "legacy")]
 pub(crate) mod manage;
 mod refusal;
 mod user;
 
 pub use headers::Rate;
-pub use refusal::{JsonResponse, Later, Refusal, etag};
+#[cfg(feature = "legacy")]
+pub use refusal::Later;
+pub use refusal::{JsonResponse, Refusal, etag};
+#[cfg(not(feature = "legacy"))]
+type Result<T> = std::io::Result<T>;
+#[cfg(not(feature = "legacy"))]
+#[path = "auth/credentials.rs"]
+mod manage;
 pub use user::User;
 
 use http::{HeaderMap, header};
 use refusal::refuse;
+#[cfg(feature = "legacy")]
 use rusqlite::{Connection, OptionalExtension, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -69,6 +78,7 @@ pub fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
+#[cfg(feature = "legacy")]
 fn lookup(db: &Connection, token: &str) -> Result<Option<Key>> {
     let sql = "SELECT id,user_id,kind,scopes_json FROM api_keys
                WHERE token_hash=? AND revoked_at IS NULL";
@@ -135,6 +145,7 @@ pub fn session_digest(h: &HeaderMap) -> Option<String> {
     Some(hash(&token))
 }
 
+#[cfg(feature = "legacy")]
 pub fn end_session(db: &Connection, digest: &str) -> Result<()> {
     db.execute("DELETE FROM sessions WHERE token_hash=?", [digest])
         .map(drop)
@@ -159,6 +170,7 @@ pub fn versioned(path: &str) -> bool {
 
 /// Передавайте путь без query и адрес, который выбрал бы Express с учётом TRUST_PROXY.
 /// Вызывайте внутри Readers::read вместе с чтением данных маршрута.
+#[cfg(feature = "legacy")]
 pub fn authenticate(
     db: &Connection,
     headers: &HeaderMap,
@@ -258,6 +270,7 @@ pub fn authenticate_using<E>(
 }
 /// Ворота /api/v1 и /api/v4: любой неотозванный ключ, даже без права api.personal у владельца.
 /// Нужны только неизвестным адресам, автора у такого запроса нет.
+#[cfg(feature = "legacy")]
 pub(crate) fn any_key(
     db: &Connection,
     headers: &HeaderMap,
@@ -294,6 +307,7 @@ fn integration(
 
 /// Внутренний запрос { user: { id } }: роль сотрудника берётся из базы, как у входа из браузера. Отключённый
 /// сотрудник или вышедший срок доступа — без доступа.
+#[cfg(feature = "legacy")]
 pub(crate) fn internal(db: &Connection, id: i64, ms: i64) -> Result<Principal> {
     Ok(match user::read(db, Credential::Employee(id), ms)? {
         Some(user) => Principal::Employee {
@@ -305,6 +319,7 @@ pub(crate) fn internal(db: &Connection, id: i64, ms: i64) -> Result<Principal> {
     })
 }
 
+#[cfg(feature = "legacy")]
 fn employee(
     db: &Connection,
     id: i64,
@@ -355,6 +370,7 @@ fn employee_result(
     })
 }
 
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests;
 
@@ -362,6 +378,7 @@ mod tests;
 // или блокировки SQLite. Ok — номер живого ключа, Err — отказ ворот ключа.
 // На адресах v1 и v4 подходит и общий ключ. Если ему не хватает права маршрута, номера в ответе нет:
 // Node такой запрос в last_used_at не отмечает.
+#[cfg(feature = "legacy")]
 pub fn key_rate(
     db: &Connection,
     h: &HeaderMap,
@@ -387,6 +404,7 @@ pub fn key_rate(
     ))
 }
 
+#[cfg(feature = "legacy")]
 pub fn touch(db: &Connection, id: i64) -> Result<()> {
     let sql = "UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?
              AND revoked_at IS NULL
@@ -397,6 +415,7 @@ pub fn touch(db: &Connection, id: i64) -> Result<()> {
 
 // У задания нет заголовков входа. Одного rowid недостаточно: после удаления
 // SQLite может выдать тот же номер другой сессии. Проверяем и отпечаток строки.
+#[cfg(feature = "legacy")]
 #[derive(Serialize, serde::Deserialize)]
 pub enum JobAccess {
     Missing,
@@ -404,6 +423,7 @@ pub enum JobAccess {
     Session(i64, String),
     Key(i64, String),
 }
+#[cfg(feature = "legacy")]
 impl JobAccess {
     pub fn lookup(db: &Connection, h: &HeaderMap) -> Result<Self> {
         if let Some(token) = headers::bearer(h) {

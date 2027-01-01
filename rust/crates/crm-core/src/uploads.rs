@@ -1,7 +1,9 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Загрузка файла к записи: POST /api/attachments/:entity_type/:entity_id.
 //! Здесь решения по снимку базы,
 //! имя и тип файла, строка attachments и событие. Тело, пересохранение картинки и
 //! запись на диск ведёт today-crm-server.
+#[cfg(feature = "legacy")]
 use crate::{
     access::{
         Policy, Record, Trash,
@@ -11,9 +13,13 @@ use crate::{
     auth::{self, JsonResponse, Principal},
     response::{error, forbidden},
 };
+#[cfg(feature = "legacy")]
 use http::{HeaderMap, Method};
+#[cfg(feature = "legacy")]
 use rusqlite::{Connection, Result, params};
 
+#[cfg(not(feature = "legacy"))]
+use {crate::auth::JsonResponse, http::HeaderMap};
 pub const NOT_FOUND: &str = "Запись не найдена";
 pub const EMPTY: &str = "Выберите непустой файл";
 pub const BAD_NAME: &str = "Неверное имя файла";
@@ -22,6 +28,7 @@ pub const BAD_IMAGE: &str = "Картинка повреждена или сли
 pub const LIMIT: usize = 15 * 1024 * 1024;
 
 /// Адрес загрузки: тип записи и номер. Не номер — такой записи нет.
+#[cfg(feature = "legacy")]
 pub fn route(path: &str) -> Option<(String, Option<i64>)> {
     let rest = path.strip_prefix("/api/attachments/")?;
     let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -35,6 +42,7 @@ pub fn route(path: &str) -> Option<(String, Option<i64>)> {
 }
 
 /// need('files.upload'): вход и право до приёма тела, как в Express.
+#[cfg(feature = "legacy")]
 pub fn admit(
     db: &Connection,
     headers: &HeaderMap,
@@ -59,6 +67,7 @@ pub fn admit(
 
 /// Проверки обработчика после приёма тела: невидимая запись — как несуществующая (404),
 /// право править запись — после видимости (403).
+#[cfg(feature = "legacy")]
 pub fn check(
     db: &Connection,
     principal: &Principal,
@@ -95,6 +104,7 @@ pub fn check(
 }
 
 /// Кто и к какой записи прикрепляет файл. via — вид ключа, у браузера его нет.
+#[cfg(feature = "legacy")]
 pub struct Author {
     kind: String,
     id: i64,
@@ -102,6 +112,7 @@ pub struct Author {
     via: Option<&'static str>,
 }
 
+#[cfg(feature = "legacy")]
 pub struct Stored<'a> {
     pub author: &'a Author,
     pub filename: &'a str,
@@ -111,6 +122,7 @@ pub struct Stored<'a> {
 }
 
 /// insertAttachment и событие «Прикреплён файл».
+#[cfg(feature = "legacy")]
 pub fn insert(db: &Connection, s: &Stored<'_>) -> Result<i64> {
     let a = s.author;
     db.prepare_cached(
@@ -241,6 +253,7 @@ pub fn created(id: i64, filename: &str, size: usize) -> JsonResponse {
     )
 }
 
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {
     use super::*;

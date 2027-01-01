@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use base64::prelude::{BASE64_STANDARD_NO_PAD, Engine as _};
 use serde::Serialize;
 use sha1::{Digest, Sha1};
@@ -16,17 +17,20 @@ pub struct JsonResponse {
     pub comms: Vec<serde_json::Value>,
     // Автоответ на новое входящее сообщение мостика: сервер ставит его после COMMIT.
     #[serde(skip)]
+    #[cfg(feature = "legacy")]
     pub autoreply: Option<Box<crate::comms::autoreply::Request>>,
     // Событие вебхука записано: очередь доставит его сразу после COMMIT.
     #[serde(skip)]
     pub deliver: bool,
     // Ответ достраивает входной сервер: чтение или запись только проверили право.
     #[serde(skip)]
+    #[cfg(feature = "legacy")]
     pub later: Option<Box<Later>>,
 }
 
 /// Чего ждёт ответ. Одно поле вместо трёх: JsonResponse возвращают как ошибку повсюду,
 /// и лишние байты копировал бы каждый вызов.
+#[cfg(feature = "legacy")]
 #[expect(clippy::large_enum_variant, reason = "значение всегда лежит в Box")]
 pub enum Later {
     // «Обновления»: сначала лента выпусков (true — проверить сейчас).
@@ -88,8 +92,10 @@ impl JsonResponse {
             headers,
             cookies: Vec::new(),
             comms: Vec::new(),
+            #[cfg(feature = "legacy")]
             autoreply: None,
             deliver: false,
+            #[cfg(feature = "legacy")]
             later: None,
         }
     }

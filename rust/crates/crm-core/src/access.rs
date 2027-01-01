@@ -2,9 +2,11 @@
 //! Права действуют в пределах одного снимка вместе с результатом auth::authenticate.
 pub mod catalog;
 
+#[cfg(feature = "legacy")]
 use crate::auth::{Principal, Via};
 use catalog::*;
 use regex::Regex;
+#[cfg(feature = "legacy")]
 use rusqlite::{Connection, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -49,6 +51,7 @@ impl Role {
 
     // В roleInput Node проверяет границы и пишет журнал до фильтрации
     // гостевых прав. Эту роль нельзя использовать для авторизации.
+    #[cfg(feature = "legacy")]
     pub(crate) fn for_save(
         id: i64,
         kind: &str,
@@ -109,6 +112,7 @@ impl Role {
 }
 
 // Почему роль нельзя назначить сотруднику (roleAssignError). role — строка таблицы roles.
+#[cfg(feature = "legacy")]
 pub(crate) fn assign_error(role: &serde_json::Value) -> Option<&'static str> {
     let text = |k: &str| role[k].as_str().unwrap_or_default();
     let role = Role::from_row(
@@ -126,6 +130,7 @@ pub(crate) fn assign_error(role: &serde_json::Value) -> Option<&'static str> {
     }
 }
 
+#[cfg(feature = "legacy")]
 pub struct Policy<'db> {
     db: &'db Connection,
     me: i64,
@@ -144,6 +149,7 @@ pub fn messenger(s: &str) -> bool {
     FIELD.is_match(&s.to_lowercase())
 }
 
+#[cfg(feature = "legacy")]
 impl<'db> Policy<'db> {
     pub fn load(db: &'db Connection, actor: &Principal) -> Result<Option<Self>> {
         let (me, group, role, source, pipes) = match actor {
@@ -298,6 +304,7 @@ pub fn access_until(
     }
     Ok(Some(until))
 }
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -423,13 +430,20 @@ mod tests {
         );
     }
 }
+#[cfg(feature = "legacy")]
 mod people;
+#[cfg(feature = "legacy")]
 mod scope;
+#[cfg(feature = "legacy")]
 pub use scope::{Record, ReportBounds, Trash};
+#[cfg(feature = "legacy")]
 mod actions;
+#[cfg(feature = "legacy")]
 pub use actions::{Action, Decision, Media};
+#[cfg(feature = "legacy")]
 pub mod present;
 pub mod route;
 
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod boundaries;

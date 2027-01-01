@@ -1,6 +1,9 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
-use super::{arg, fold, space};
+#[cfg(feature = "legacy")]
+use super::arg;
+use super::{fold, space};
 use regex::Regex;
+#[cfg(feature = "legacy")]
 use rusqlite::{
     Connection, Result,
     functions::{Context, FunctionFlags},
@@ -9,6 +12,7 @@ use rusqlite::{
 use std::{collections::HashSet, sync::LazyLock};
 use url::Url;
 
+#[cfg(feature = "legacy")]
 pub(super) fn register(db: &Connection, flags: FunctionFlags) -> Result<()> {
     db.create_scalar_function("dup_keys", 5, flags, |c| Ok(keys(c)))?;
     db.create_scalar_function("dup_person", 1, flags, |c| Ok(person(&arg(c, 0))))?;
@@ -73,6 +77,7 @@ pub(crate) fn emails(raw: &str) -> impl Iterator<Item = &str> {
         .filter(|s| EMAIL.is_match(s))
 }
 
+#[cfg(feature = "legacy")]
 fn keys(c: &Context<'_>) -> String {
     let kind = if c.get_raw(0) == ValueRef::Text(b"company") {
         "company"

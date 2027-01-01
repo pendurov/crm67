@@ -12,6 +12,7 @@ pub(crate) fn js(v: &Value) -> String {
     }
 }
 // Number(v) в JavaScript; NaN для непригодных значений.
+#[cfg(feature = "legacy")]
 pub(crate) fn number(v: &Value) -> f64 {
     match v {
         Value::Null => 0.0,
@@ -28,6 +29,7 @@ pub(crate) fn number(v: &Value) -> f64 {
         }
     }
 }
+#[cfg(feature = "legacy")]
 pub(crate) fn int(v: &Value) -> Option<i64> {
     if v == true { Some(1) } else { positive(&js(v)) }
 }

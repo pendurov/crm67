@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use crate::space;
 use std::collections::{HashMap, HashSet};
 
@@ -101,6 +102,7 @@ impl Query {
 
     // В массовом действии Object.fromEntries оставляет последнее значение ключа.
     // Строка длиннее 30000 знаков обрезается: дальше условий доски не бывает.
+    #[cfg(feature = "legacy")]
     pub(crate) fn bulk(raw: &str) -> Self {
         let raw = match raw.encode_utf16().count() {
             0..=30000 => raw.to_owned(),
@@ -119,6 +121,7 @@ impl Query {
     pub fn decimal(&self, key: &str) -> i64 {
         decimal(&self.string(key)).unwrap_or_default()
     }
+    #[cfg(feature = "legacy")]
     pub(crate) fn repeated(&self, key: &str) -> bool {
         self.0.get(key).is_some_and(|v| v.len() > 1)
     }
@@ -187,10 +190,12 @@ impl Query {
 pub(crate) fn truncate(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>())
 }
+#[cfg(feature = "legacy")]
 pub(crate) fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }
 
+#[cfg(any(test, feature = "legacy"))]
 pub(super) fn range(raw: &str) -> Option<(&str, &str)> {
     static ISO: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?-u)^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$").unwrap()

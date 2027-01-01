@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Node 26 использует Unicode 17. У regex-syntax 0.8.12 таблицы 16, у Rust 1.100 — 18.
 //! Разности получены сравнением всех скалярных значений.
 use super::{LazyLock, Regex};
@@ -13,15 +14,15 @@ pub(super) static OTHER: LazyLock<Regex> =
 fn has(r: &Regex, c: char) -> bool {
     r.is_match(c.encode_utf8(&mut [0; 4]))
 }
-pub(crate) fn letter(c: char) -> bool {
+pub fn letter(c: char) -> bool {
     static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"[\p{{L}}{L}]")).unwrap());
     has(&R, c)
 }
-pub(crate) fn number(c: char) -> bool {
+pub fn number(c: char) -> bool {
     static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"[\p{{N}}{N}]")).unwrap());
     has(&R, c)
 }
-pub(super) fn mark(c: char) -> bool {
+pub fn mark(c: char) -> bool {
     static R: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"[\p{{M}}{M}]")).unwrap());
     has(&R, c)
 }
@@ -34,7 +35,7 @@ fn cased(mut chars: impl Iterator<Item = char>) -> bool {
         .find(|&c| !has(&IGNORE, c))
         .is_some_and(|c| has(&CASE, c))
 }
-pub(crate) fn lower(s: &str) -> String {
+pub fn lower(s: &str) -> String {
     if !s.contains(['Σ', '\u{a7dd}', '\u{a7e2}', '\u{ab6c}', '\u{ab6d}'])
         && !s.chars().any(|c| ('\u{1df40}'..='\u{1df7f}').contains(&c))
     {

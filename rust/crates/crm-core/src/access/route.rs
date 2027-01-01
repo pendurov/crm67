@@ -67,10 +67,12 @@ impl Declaration {
 impl<H> Declared<H> {
     // До входа диспетчеру нужен только выбор исполнителя. Право на чтение
     // по-прежнему проверяет authorize в снимке того процесса, который читает.
+    #[cfg(feature = "legacy")]
     pub(crate) fn handler(&self) -> &H {
         &self.handler
     }
 
+    #[cfg(feature = "legacy")]
     #[cfg(test)]
     pub(crate) fn key_rights(&self) -> Option<&[Right]> {
         match &self.declaration.0 {
@@ -87,6 +89,7 @@ impl<H> Declared<H> {
     }
     /// Только после успешного authenticate с auth_route этого объявления.
     /// Для слоя /api/deals/:id передать номер сделки до проверки права.
+    #[cfg(feature = "legacy")]
     pub fn authorize(
         &self,
         method: &Method,
@@ -148,6 +151,7 @@ impl<H> Declared<H> {
         }
     }
 }
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {
     use super::*;

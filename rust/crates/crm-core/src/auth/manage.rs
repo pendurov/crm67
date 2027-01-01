@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Изменения доступа выполняются целиком на соединении писателя.
 use super::{Attempts, JsonResponse, Principal, hash, user};
 use crate::{
@@ -56,19 +57,11 @@ fn text(v: &Value) -> &str {
 fn valid(s: &str, max: usize) -> bool {
     !s.is_empty() && len(s) <= max
 }
-pub(crate) fn random<const N: usize>() -> Result<[u8; N]> {
-    let mut bytes = [0; N];
-    getrandom::fill(&mut bytes).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    Ok(bytes)
+fn invalid() -> rusqlite::Error {
+    rusqlite::Error::InvalidQuery
 }
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write;
-    let mut output = String::with_capacity(bytes.len() * 2);
-    for b in bytes {
-        write!(output, "{b:02x}").unwrap();
-    }
-    output
-}
+include!("manage/random.rs");
+
 // Общий ключ API.
 pub(crate) fn key_token() -> Result<String> {
     Ok(format!("tcrm_{}", keys::token()?))

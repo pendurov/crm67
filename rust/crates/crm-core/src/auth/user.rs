@@ -1,7 +1,10 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
+#[cfg(feature = "legacy")]
 use rusqlite::{Connection, OptionalExtension, Result, Row};
 use serde::Serialize;
+#[cfg(feature = "legacy")]
 use serde_json::Value;
+#[cfg(feature = "legacy")]
 use std::sync::LazyLock;
 
 #[derive(Debug, Serialize)]
@@ -26,6 +29,7 @@ pub struct User {
 
 // Порядок прав в req.user задаёт каталог, а не порядок кодов в базе.
 // Каталог один и тот же у сервера и у окна роли: tests/access-catalog.test.js.
+#[cfg(feature = "legacy")]
 fn rights(kind: &str, raw: &str) -> Vec<String> {
     static CATALOG: LazyLock<Vec<(String, bool)>> =
         LazyLock::new(|| serde_json::from_str(include_str!("../../fixtures/rights.json")).unwrap());
@@ -40,6 +44,7 @@ fn rights(kind: &str, raw: &str) -> Vec<String> {
         .collect()
 }
 
+#[cfg(feature = "legacy")]
 fn user(db: &Connection, row: &Row<'_>) -> Result<User> {
     let id = row.get("id")?;
     let role_kind: String = row.get("kind")?;
@@ -90,6 +95,7 @@ pub enum Credential<'a> {
     Employee(i64),
 }
 
+#[cfg(feature = "legacy")]
 pub(super) fn read(db: &Connection, who: Credential<'_>, ms: i64) -> Result<Option<User>> {
     const SELECT: &str = "SELECT u.id,u.name,u.email,u.group_id,u.lang,u.theme,u.skin,u.ping_days,
         u.access_until,u.role_id,r.name role_name,r.kind,r.rights_json,r.deal_scope,r.pipeline_scope

@@ -1,3 +1,4 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
 [package]
 name = "crm-core"
 version = "0.1.0"
@@ -8,21 +9,35 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+legacy = [
+    "dep:rusqlite", "dep:aws-lc-rs", "dep:icu_collator", "dep:thiserror",
+    "dep:tokio", "dep:unicode-normalization", "dep:icu_locale_core", "dep:memchr",
+]
+
+[[test]]
+name = "access"
+required-features = ["legacy"]
+
+[[test]]
+name = "sql"
+required-features = ["legacy"]
+
 [dependencies]
-aws-lc-rs.workspace = true
+aws-lc-rs = { workspace = true, optional = true }
 base64.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
 getrandom.workspace = true
 hashlink.workspace = true
 http.workspace = true
-icu_collator.workspace = true
-icu_locale_core.workspace = true
+icu_collator = { workspace = true, optional = true }
+icu_locale_core = { workspace = true, optional = true }
 indexmap.workspace = true
-memchr.workspace = true
+memchr = { workspace = true, optional = true }
 percent-encoding.workspace = true
 regex.workspace = true
-rusqlite = { workspace = true, features = ["bundled", "functions", "trace"] }
+rusqlite = { workspace = true, optional = true, features = ["bundled", "functions", "trace"] }
 rustix.workspace = true
 ryu-js.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -31,10 +46,10 @@ sha1.workspace = true
 sha2.workspace = true
 scrypt.workspace = true
 subtle.workspace = true
-thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+thiserror = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["sync"] }
 url.workspace = true
-unicode-normalization.workspace = true
+unicode-normalization = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

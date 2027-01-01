@@ -3,6 +3,7 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // Напоминание «Поддержать проект»: красная цифра у владельца в меню — через неделю после установки, через месяц, 3,
 // 6 месяцев, год, дальше каждые полгода. Открыл раздел — цифра гаснет до следующего срока.
+#[cfg(feature = "legacy")]
 use super::*;
 use chrono::{DateTime, Datelike, Duration, Months, NaiveDateTime, Utc};
 
@@ -44,6 +45,7 @@ pub fn donation_due(installed: &str, seen: &str) -> Option<u32> {
     timestamp(seen).is_none_or(|t| t < at).then_some(months)
 }
 
+#[cfg(feature = "legacy")]
 impl Context<'_> {
     fn installed(&self) -> Result<Option<NaiveDateTime>> {
         let date: String = self

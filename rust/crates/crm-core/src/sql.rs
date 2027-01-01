@@ -1,19 +1,28 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 pub(crate) mod duplicates;
+#[cfg(feature = "legacy")]
 pub mod search;
+#[cfg(feature = "legacy")]
 mod trace;
 
 use crate::space;
 use regex::{Captures, Regex};
+#[cfg(feature = "legacy")]
 use rusqlite::{
     Connection, Result,
     functions::{Context, FunctionFlags},
     types::{Value, ValueRef},
 };
-use std::{collections::HashSet, sync::LazyLock};
+#[cfg(feature = "legacy")]
+use std::collections::HashSet;
+use std::sync::LazyLock;
+#[cfg(not(feature = "legacy"))]
+#[path = "sql/terms.rs"]
+pub mod search;
 
 // В better-sqlite3 числа приходят как Number, BLOB — как Buffer. У строкового
 // преобразования через || есть важное отличие от ?? для нулевого числа.
+#[cfg(feature = "legacy")]
 fn string(value: ValueRef<'_>) -> String {
     match value {
         ValueRef::Null => String::new(),
@@ -23,10 +32,12 @@ fn string(value: ValueRef<'_>) -> String {
     }
 }
 
+#[cfg(feature = "legacy")]
 fn arg(ctx: &Context<'_>, i: usize) -> String {
     truthy_string(ctx.get_raw(i))
 }
 
+#[cfg(feature = "legacy")]
 fn truthy_string(value: ValueRef<'_>) -> String {
     match value {
         ValueRef::Integer(0) | ValueRef::Real(0.0) => String::new(),
@@ -40,12 +51,14 @@ pub(crate) fn fold(s: &str) -> String {
     search::lower(s).replace('ё', "е")
 }
 
+#[cfg(feature = "legacy")]
 #[derive(Clone, Copy)]
 pub enum Mode {
     Main,
     Import,
 }
 
+#[cfg(feature = "legacy")]
 pub fn register(db: &Connection, mode: Mode) -> Result<()> {
     trace::start(db);
     let flags = FunctionFlags::SQLITE_UTF8;
@@ -105,10 +118,12 @@ pub fn register(db: &Connection, mode: Mode) -> Result<()> {
     duplicates::register(db, flags)
 }
 
+#[cfg(feature = "legacy")]
 fn tag(s: &str) -> String {
     s.trim_matches(space).to_lowercase()
 }
 
+#[cfg(feature = "legacy")]
 pub(crate) fn match_key(raw: &str) -> String {
     static PREFIX: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(https?://)?(www\.)?(t\.me/|telegram\.me/)?@?").unwrap());
@@ -147,6 +162,7 @@ pub fn mask(s: &str) -> String {
         .into_owned()
 }
 
+#[cfg(feature = "legacy")]
 fn sort_key(s: &str) -> String {
     const PUNCT: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
     static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}").unwrap());

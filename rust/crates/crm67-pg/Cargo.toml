@@ -8,6 +8,7 @@ publish.workspace = true
 
 [features]
 import = ["dep:rusqlite"]
+parity = ["import", "crm-core/legacy"]
 
 [[bin]]
 name = "crm67-pg"
@@ -16,11 +17,11 @@ required-features = ["import"]
 
 [[test]]
 name = "access"
-required-features = ["import"]
+required-features = ["parity"]
 
 [[test]]
 name = "sales"
-required-features = ["import"]
+required-features = ["parity"]
 
 [dependencies]
 crm-core.workspace = true

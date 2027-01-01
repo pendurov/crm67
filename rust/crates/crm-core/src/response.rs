@@ -1,18 +1,28 @@
-use crate::{auth::JsonResponse, query::Page};
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use crate::auth::JsonResponse;
+#[cfg(feature = "legacy")]
+use crate::query::Page;
+#[cfg(feature = "legacy")]
 use rusqlite::{Result, Row, types::ValueRef};
 use serde::Serialize;
-use serde_json::{Value, json};
+#[cfg(feature = "legacy")]
+use serde_json::Value;
+use serde_json::json;
 use std::io::{self, Write};
 
+#[cfg(feature = "legacy")]
 pub const SEARCH_BODY_LIMIT: usize = 16 * 1024 * 1024;
+#[cfg(feature = "legacy")]
 pub(crate) const WIDE_ROWS: usize = 256;
 
+#[cfg(feature = "legacy")]
 #[derive(Debug, thiserror::Error)]
 #[error("Широкая страница требует исходного обработчика")]
 pub(crate) struct WidePage;
 
 // Помимо текста SQLite в процессе живут карты полей, индекс и растущий JSON.
 // Предел кадра проверяем отдельно после маскирования и сериализации.
+#[cfg(feature = "legacy")]
 pub(crate) fn page_objects(search: bool) -> impl FnMut(&Row<'_>) -> Result<Value> {
     let mut left = 12 * 1024 * 1024usize;
     move |row| {
@@ -47,6 +57,7 @@ pub(crate) fn page_objects(search: bool) -> impl FnMut(&Row<'_>) -> Result<Value
 }
 
 // Значение столбца, как его видит JavaScript.
+#[cfg(feature = "legacy")]
 pub(crate) fn cell(value: ValueRef<'_>) -> Value {
     match value {
         ValueRef::Null => Value::Null,
@@ -59,6 +70,7 @@ pub(crate) fn cell(value: ValueRef<'_>) -> Value {
 }
 
 // Порядок столбцов совпадает с better-sqlite3 и определяет ETag.
+#[cfg(feature = "legacy")]
 pub fn object(row: &Row<'_>) -> Result<Value> {
     let mut obj = serde_json::Map::with_capacity(row.as_ref().column_count());
     for (i, key) in row.as_ref().column_names().into_iter().enumerate() {
@@ -92,12 +104,14 @@ pub fn ok(value: impl Serialize) -> JsonResponse {
 pub fn error(status: u16, message: &str) -> JsonResponse {
     JsonResponse::new(status, json!({"error":message}).to_string())
 }
+#[cfg(feature = "legacy")]
 pub fn forbidden() -> JsonResponse {
     error(403, "Нет прав на это действие")
 }
 // При удвоении Vec под жёстким лимитом адресного пространства одновременно
 // нужны старый и новый буферы. Для широкой выдачи измеряем тот же JSON
 // без копирования и один раз запрашиваем ровно нужное число байт.
+#[cfg(feature = "legacy")]
 pub(crate) fn wide_json(value: &impl Serialize) -> Result<JsonResponse> {
     struct Size(usize);
     impl Write for Size {
@@ -130,6 +144,7 @@ pub(crate) fn wide_json(value: &impl Serialize) -> Result<JsonResponse> {
     ))
 }
 
+#[cfg(feature = "legacy")]
 pub(crate) fn list_page(
     items: Vec<Value>,
     total: i64,
@@ -147,10 +162,12 @@ pub(crate) fn list_page(
     ))
 }
 
+#[cfg(feature = "legacy")]
 pub fn page_response(items: Vec<Value>, total: i64, page: Option<Page>) -> JsonResponse {
     let n = items.len() as i64;
     page_headers(ok(Value::Array(items)), n, total, page)
 }
+#[cfg(feature = "legacy")]
 fn page_headers(mut res: JsonResponse, n: i64, total: i64, page: Option<Page>) -> JsonResponse {
     res.headers.insert("x-total-count", total.to_string());
     res.headers
@@ -164,6 +181,7 @@ fn page_headers(mut res: JsonResponse, n: i64, total: i64, page: Option<Page>) -
     res
 }
 
+#[cfg(feature = "legacy")]
 #[test]
 fn js_number_and_duplicate_key_order() -> Result<()> {
     let db = rusqlite::Connection::open_in_memory()?;

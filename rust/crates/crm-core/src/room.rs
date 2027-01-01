@@ -1,9 +1,11 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Место в хранилище компании. В облаке у компании 1 ГБ (TODAY_CRM_COMPANY_DISK=1).
 //! Занять его до конца нельзя: на полном диске SQLite не пишет, и CRM не запускается, поэтому удалить лишнее уже нечем.
 //! Заполнено на 95% — новые записи и файлы не принимаем, правки и обращения клиентов ещё идут. На 99% остаются вход,
 //! удаление и обслуживание.
 use crate::{auth::JsonResponse, response::error};
 use http::Method;
+#[cfg(feature = "legacy")]
 use rusqlite::Connection;
 use std::path::Path;
 
@@ -45,6 +47,7 @@ pub fn free(dir: &Path) -> Option<u64> {
 
 /// Страницы, которые база освободила после удаления. Файл базы от удаления не уменьшается, но новые записи
 /// займут их раньше, чем место на диске.
+#[cfg(feature = "legacy")]
 pub fn reusable(db: &Connection) -> rusqlite::Result<u64> {
     db.query_row(
         "SELECT freelist_count*page_size FROM pragma_freelist_count,pragma_page_size",
@@ -55,6 +58,7 @@ pub fn reusable(db: &Connection) -> rusqlite::Result<u64> {
 }
 
 /// Сколько компания ещё может записать: диск и освобождённые страницы базы.
+#[cfg(feature = "legacy")]
 pub fn left(db: &Connection) -> Option<u64> {
     let free = free(Path::new(db.path()?).parent()?)?;
     Some(free.saturating_add(reusable(db).ok()?).min(LIMIT))
@@ -199,6 +203,7 @@ pub fn kind(method: &Method, path: &str) -> Kind {
 }
 
 /// Место для применения плана загрузки.
+#[cfg(feature = "legacy")]
 pub fn plan(db: &Connection, id: i64) -> rusqlite::Result<u64> {
     let rows: i64 = db.query_row(
         "SELECT COALESCE((SELECT rows_count FROM import_plans WHERE id=?),0)",
@@ -208,6 +213,7 @@ pub fn plan(db: &Connection, id: i64) -> rusqlite::Result<u64> {
     Ok(NEW + rows.unsigned_abs().saturating_mul(ROW))
 }
 
+#[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::{fold, space};
 use regex::Regex;
 use serde_json::Value;
@@ -29,9 +30,7 @@ pub(crate) use index::TYPES;
 pub use index::{BATCH, index_text, pending, refresh, refresh_until};
 pub(crate) use unicode::{letter, number};
 
-pub(crate) fn words(s: &str) -> impl Iterator<Item = &str> {
-    OTHER.split(s).filter(|s| !s.is_empty())
-}
+include!("search/words.rs");
 
 fn plain(s: &str) -> String {
     words(s).collect::<Vec<_>>().join(" ")

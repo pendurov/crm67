@@ -3,6 +3,7 @@ import base64
 import http.client
 import json
 import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -308,3 +309,45 @@ if len(sys.argv) > 2:
                 server.terminate()
                 server.wait(timeout=10)
         print("CRM 67 PostgreSQL bootstrap OK")
+
+if os.environ.get("CRM67_IMPORTED_TEST_URL"):
+    with tempfile.TemporaryDirectory() as work:
+        files = Path(work) / "data" / "uploads"
+        files.mkdir(parents=True)
+        (files / ("a" * 48)).write_bytes(b"original")
+        env = dict(os.environ, CRM67_DATABASE_URL=os.environ["CRM67_IMPORTED_TEST_URL"],
+                   UPLOAD_DIR=str(files), HOST="127.0.0.1", PORT=str(port))
+        cookie = "today_session=test1"
+        for run in range(2):
+            server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work, env=env)
+            try:
+                for _ in range(150):
+                    assert server.poll() is None
+                    try:
+                        assert call("status") == {"setup": False, "database": "postgresql"}
+                        break
+                    except ConnectionRefusedError:
+                        time.sleep(.1)
+                else:
+                    raise RuntimeError("Imported server failed to start")
+                assert call("me")["email"] == "u1@example.test"
+                assert transfer("42/download") == b"original"
+                deal = call("deals/1")
+                assert deal["name"] == "Team deal"
+                task = next(t for t in deal["tasks"] if t["id"] == 70)
+                assert task["attachments"][0]["filename"] == "original.txt"
+                assert task["checklist"][0]["text"] == "Check"
+                if run == 0:
+                    cookie = "today_session=test3"
+                    transfer("42/download", status=403)
+                    cookie = ""
+                    call("login", dict(email="u1@example.test", password="test credential"))
+                    call("deals/1", dict(price=4321), "PATCH")
+                else:
+                    assert deal["price"] == 4321
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+        assert not list(Path(work).rglob("*.db*"))
+        assert not list(Path(work).rglob("*.sqlite*"))
+        print("CRM 67 imported database, session, password, files and restart OK")

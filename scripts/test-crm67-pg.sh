@@ -73,10 +73,15 @@ export PGDATABASE=sales_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/sal
 [[ $(sql "SELECT count(*),sum(price) FROM deals") == '4|620' ]]
 createdb full_cli
 export PGDATABASE=full_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/full_cli?host=$tmp"
+sqlite3 -bail "$tmp/sales.db" "ATTACH DATABASE '$tmp/access.db' AS auth_fixture;
+    UPDATE users SET password_hash=(SELECT password_hash FROM auth_fixture.users WHERE id=2) WHERE id=1;"
 sqlite3 -bail "$tmp/sales.db" <<'SQL'
+INSERT INTO attachments(id,entity_type,entity_id,user_id,filename,mime_type,byte_size,stored_name)
+    VALUES(42,'deal',1,1,'original.txt','text/plain',8,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
 INSERT INTO message_templates(id,name,text) VALUES(88,'Test','Text');
 DELETE FROM message_templates;
 INSERT INTO tasks(id,title,deal_id,owner_id,due_at) VALUES(70,'Call',1,2,'2027-01-02 10:00:00');
+UPDATE tasks SET attachments_json='[42]' WHERE id=70;
 INSERT INTO task_checklist_items(id,task_id,text,sort_order) VALUES(99,70,'Check',1);
 INSERT INTO inbox_leads(id,pipeline_id,title) VALUES(50,1,'Lead');
 INSERT INTO deal_communications(id,deal_id,kind,direction,body) VALUES(51,1,'call','incoming','Message');
@@ -90,7 +95,9 @@ if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
 grep -q '23503' "$tmp/error"
 [[ $(sql 'SELECT (SELECT count(*) FROM users)+(SELECT count(*) FROM tasks)') == 0 ]]
 sqlite3 "$tmp/sales.db" 'UPDATE task_checklist_items SET task_id=70'
+before=$(cksum "$tmp/sales.db")
 "$bin" import-all "$tmp/sales.db"
+[[ $(cksum "$tmp/sales.db") == "$before" ]]
 [[ $(sql "SELECT t.title,c.text FROM tasks t JOIN task_checklist_items c ON t.id=c.task_id") == 'Call|Check' ]]
 [[ $(sql "INSERT INTO tasks(title) VALUES('Next') RETURNING id") == 71 ]]
 [[ $(sql "SELECT state_json->>'test' FROM report_prefs") == 1 ]]
@@ -98,6 +105,7 @@ sqlite3 "$tmp/sales.db" 'UPDATE task_checklist_items SET task_id=70'
 [[ $(sql "INSERT INTO message_templates(name,text) VALUES('Test','Text') RETURNING id") == 89 ]]
 [[ $(sql "SELECT title FROM inbox_leads") == Lead ]]
 if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
+export CRM67_IMPORTED_TEST_URL="$CRM67_DATABASE_URL"
 createdb http_test
 export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
 cargo build --locked -q -p crm-server

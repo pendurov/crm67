@@ -70,6 +70,8 @@ with tempfile.TemporaryDirectory() as work:
         call("me/theme", dict(theme="light"), "PUT")
         assert call("me")["theme"] == "light"
         call("me/presence", {})
+        assert call("settings", dict(name="Test CRM"), "PATCH")["name"] == "Test CRM"
+        call("settings", dict(currency="invalid"), "PATCH", status=400)
         company = call("companies", dict(name="Test"))["id"]
         contact = call("contacts", dict(name="A", company_id=company))["id"]
         deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact))["id"]
@@ -91,12 +93,16 @@ with tempfile.TemporaryDirectory() as work:
         assert call("file-targets?kind=deal&q=Sale")[0]["id"] == deal
         assert call("files?kind=contact&q=no-match")["total"] == 0
         call(f"deals/{deal}/notes", dict(body="Wrong", attachment_ids=[other]), status=400)
-        call(f"deals/{deal}/notes", dict(body="Hello", attachment_ids=[fid, fid]))
+        call(f"entity-notes/company/{company}", dict(body="Company note"))
+        assert call(f"companies/{company}")["notes"][0]["body"] == "Company note"
+        note = call(f"deals/{deal}/notes", dict(body="Hello", attachment_ids=[fid, fid]))
         call(f"deals/{deal}/communications", dict(kind="call", direction="incoming", body="Text", attachment_ids=[fid]))
         card = call(f"deals/{deal}")
         assert "stored_name" not in card["attachments"][0]
         for group in ("notes", "communications"):
             assert card[group][0]["attachments"] == card["attachments"]
+        call(f"deals/{deal}/notes/{note['id']}", dict(pinned=True), "PATCH")
+        assert call(f"deals/{deal}")["notes"][0]["pinned"] == 1
         assert card["notes"][0]["body"] == "Hello"
         assert card["communications"][0]["body"] == "Text"
         task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True, attachment_ids=[fid], checklist=["First"]))["id"]

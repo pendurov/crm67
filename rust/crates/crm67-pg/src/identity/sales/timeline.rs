@@ -2,6 +2,67 @@
 use super::*;
 
 impl Accounts {
+    pub async fn entity_note(&self, h: &HeaderMap, kind: Kind, id: i64, b: &Value) -> Result<i64> {
+        if kind == Kind::Deal || h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[NOTES_CREATE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/entity-notes", "local", &route)
+            .await?;
+        let me = r.user().ok_or("Нет прав")?.id;
+        if r.sales_rows(kind, 0, 1, Some(id)).await?.is_empty() {
+            return Err("Запись не найдена".into());
+        }
+        let body = b["body"].as_str().unwrap_or("").trim();
+        if body.is_empty() || body.encode_utf16().count() > 10000 {
+            return Err("Проверьте текст".into());
+        }
+        let n=query_scalar("INSERT INTO entity_notes(entity_type,entity_id,user_id,body) VALUES($1,$2,$3,$4) RETURNING id").bind(kind.names().1).bind(id).bind(me).bind(body).fetch_one(&mut *r.tx).await?;
+        r.tx.commit().await?;
+        Ok(n)
+    }
+    pub async fn pin_note(&self, h: &HeaderMap, deal: i64, id: i64, b: &Value) -> Result<()> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[NOTES_CREATE, SEE_NOTES]).with_handler(());
+        let mut r = self
+            .request(h, &Method::PATCH, "/api/deals", "local", &route)
+            .await?;
+        let me = r.user().ok_or("Нет прав")?.id;
+        if r.sales_rows(Kind::Deal, 0, 1, Some(deal)).await?.is_empty() {
+            return Err("Запись не найдена".into());
+        }
+        let pin = b["pinned"].as_bool().ok_or("Проверьте закрепление")?;
+        let old: i64 =
+            query_scalar("SELECT pinned FROM notes WHERE deal_id=$1 AND id=$2 FOR UPDATE")
+                .bind(deal)
+                .bind(id)
+                .fetch_optional(&mut *r.tx)
+                .await?
+                .ok_or("Запись не найдена")?;
+        if old != i64::from(pin) {
+            query("UPDATE notes SET pinned=$1 WHERE id=$2")
+                .bind(i64::from(pin))
+                .bind(id)
+                .execute(&mut *r.tx)
+                .await?;
+            query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
+                .bind(deal)
+                .bind(me)
+                .bind(if pin {
+                    "Заметка закреплена"
+                } else {
+                    "Заметка откреплена"
+                })
+                .execute(&mut *r.tx)
+                .await?;
+        }
+        r.tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn mark_reminder(&self, h: &HeaderMap, donate: bool) -> Result<()> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
@@ -123,6 +184,21 @@ impl Request {
         item["activity"] = json!([]);
         item["tasks"] = json!([]);
         if kind != Kind::Deal {
+            let mut entries = Vec::new();
+            if notes {
+                let rows:Vec<String>=query_scalar("SELECT (to_jsonb(n)||jsonb_build_object('author',u.name))::text FROM entity_notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.entity_type=$1 AND n.entity_id=$2 ORDER BY n.id DESC LIMIT 200").bind(kind.names().1).bind(id).fetch_all(&mut *self.tx).await?;
+                for raw in rows {
+                    let mut row: Value = serde_json::from_str(&raw)?;
+                    if !details {
+                        row["body"] = json!(crm_core::sql::mask(
+                            row["body"].as_str().unwrap_or_default()
+                        ));
+                    }
+                    entries.push(row);
+                }
+            }
+            item["notes"] = Value::Array(entries);
+
             return Ok(Some(item));
         }
         let stage:String=query_scalar("SELECT jsonb_build_object('pipeline_id',s.pipeline_id,'stage_name',s.name,'stage_color',s.color,'kind',s.kind,'pipeline_name',p.name)::text FROM stages s JOIN pipelines p ON p.id=s.pipeline_id WHERE s.id=$1")

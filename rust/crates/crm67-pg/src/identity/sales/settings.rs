@@ -10,6 +10,30 @@ fn title(b: &Value) -> Result<&str> {
         .ok_or_else(|| "Укажите название".into())
 }
 impl Accounts {
+    pub async fn update_settings(&self, h: &HeaderMap, b: &Value) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[SETTINGS_MAINTENANCE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::PATCH, "/api/settings", "local", &route)
+            .await?;
+        for (key, v) in b.as_object().ok_or("Проверьте настройки")? {
+            let value = v.as_str().unwrap_or("").trim();
+            match (key.as_str(), value) {
+                ("name", _) => {
+                    title(b)?;
+                }
+                ("currency", "RUB" | "USD" | "EUR" | "RSD") | ("lang", "ru" | "en" | "sr") => {}
+                _ => return Err("Проверьте настройки".into()),
+            }
+            query("INSERT INTO app_settings(key,value) VALUES($1,$2) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(key).bind(value).execute(&mut *r.tx).await?;
+        }
+        let result = r.preferences("settings").await?;
+        r.tx.commit().await?;
+        Ok(result)
+    }
+
     pub async fn configure(
         &self,
         h: &HeaderMap,

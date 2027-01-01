@@ -302,6 +302,33 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::PATCH, ["settings"]) => {
+            drop(req);
+            return Ok(ok(db.update_settings(h, b).await?));
+        }
+        (&Method::POST, ["entity-notes", area @ ("company" | "contact"), raw]) => {
+            drop(req);
+            let kind = if *area == "company" {
+                Kind::Company
+            } else {
+                Kind::Contact
+            };
+            let id = db
+                .entity_note(h, kind, raw.parse().map_err(|_| "Проверьте номер")?, b)
+                .await?;
+            return Ok(ok(json!({"id":id})));
+        }
+        (&Method::PATCH, ["deals", raw, "notes", note]) => {
+            drop(req);
+            db.pin_note(
+                h,
+                raw.parse().map_err(|_| "Проверьте номер")?,
+                note.parse().map_err(|_| "Проверьте номер")?,
+                b,
+            )
+            .await?;
+            return Ok(ok(json!({"ok":true})));
+        }
         (&Method::POST, [area @ ("pipelines" | "stages" | "custom-fields")]) => {
             drop(req);
             return Ok(ok(db.configure(h, area, None, b).await?));

@@ -1,6 +1,20 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: сербский интерфейс, латиница с č ć ž š đ. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const sr: Record<string, string> = {
+  'Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.':
+    'Prenesite poslove sa kontaktima i firmama. Proverite plan i podudaranja pre upisa.',
+  'Переносятся сделки, основной контакт, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.':
+    'Prenose se poslovi, glavni kontakt, firme, tekstualne beleške i zadaci poslova. Prilozi i zapisi bez poslova nisu uključeni. Veza traje jedan sat.',
+  'Проверьте адрес и данные подключения': 'Proverite adresu i podatke za povezivanje',
+  'Проверьте права доступа и данные подключения': 'Proverite prava pristupa i podatke za povezivanje',
+  'Проверьте объём выгрузки. Выберите меньше воронок': 'Izvoz je prevelik. Izaberite manje prodajnih levaka',
+  'Проверьте адрес. Ранее перенос выполнялся из другого аккаунта amoCRM':
+    'Proverite adresu. Prethodni prenos je koristio drugi amoCRM nalog',
+  'Не удалось получить данные из другой CRM. Повторите попытку':
+    'Preuzimanje podataka iz drugog CRM-a nije uspelo. Pokušajte ponovo',
+  'Подключение истекло. Отмените переезд и подключитесь заново':
+    'Veza je istekla. Otkažite prenos i ponovo se povežite',
+  'Проверьте данные сотрудников': 'Proverite podatke zaposlenih',
   'Найдено несколько совпадений. Проверьте дубли перед переносом':
     'Pronađeno je više podudaranja. Proverite duplikate pre prenosa.',
   'Проверьте название воронки, оно уже занято': 'Ovaj naziv prodajnog toka je već zauzet.',

@@ -9,6 +9,7 @@ export type MigrationOptions = {
   users: Record<string, UserMapping>;
 };
 export type Overview = {
+  direct?: boolean;
   pipelines: { id: number; name: string; archived?: boolean; leads?: boolean; deals?: number }[];
   users: SourceUser[];
   deals?: number;

@@ -148,8 +148,8 @@ export function draftOf(job: MigrationJob, crmUsers: StaffMember[] = []): Draft 
       }),
     ),
     // у файла выгрузки контактов без сделок и файлов нет: сервер хранит loose: false, files: 'none'
-    loose: csv ? false : fresh ? true : saved.loose,
-    files: csv ? 'none' : (saved.files ?? 'open'),
+    loose: csv || overview?.direct ? false : fresh ? true : saved.loose,
+    files: csv || overview?.direct ? 'none' : (saved.files ?? 'open'),
     users: Object.fromEntries(
       (overview?.users ?? []).map(u => [u.id, userPick(saved.users?.[u.id], u, crmUsers, csv)]),
     ),
@@ -365,6 +365,13 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
             : t('Переезд только читает данные из ОМА, там ничего не меняется.')
       }
     >
+      {!csv && (
+        <p className="migration-hint">
+          {t(
+            'Переносятся сделки, основной контакт, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.',
+          )}
+        </p>
+      )}
       <form
         className="migration-form"
         autoComplete="off"
@@ -381,9 +388,9 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
             disabled={busy}
             onChange={e => ctl.setSource(e.target.value as Source)}
           >
-            <option value="amo" disabled>{t('ОМА')}</option>
+            <option value="amo">{t('ОМА')}</option>
             {/* экспериментально: на настоящих порталах переезд ещё не проверен */}
-            <option value="bitrix24" disabled>{t('Битрикс24 — экспериментально')}</option>
+            <option value="bitrix24">{t('Битрикс24 — экспериментально')}</option>
             {/* у аккаунта с истёкшей подпиской API закрыт (402), выгрузка сделок CSV — работает */}
             <option value="amo_csv">{t('Выгрузка ОМА (CSV)')}</option>
           </Select>
@@ -496,7 +503,7 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
           );
         })}
         {/* в выгрузке файлом каждая строка — сделка: контактов без сделок и файлов в ней нет */}
-        {!csv && (
+        {!csv && !job.overview.direct && (
           <li className="migration-pipeline">
             <label>
               <input
@@ -510,7 +517,7 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
           </li>
         )}
       </ul>
-      {!csv && (
+      {!csv && !job.overview.direct && (
         <div className="migration-row">
           <span>{t('Файлы')}</span>
           <Select
@@ -570,7 +577,7 @@ function UsersStep({ ctl }: { ctl: Editing }) {
                     {s.name}
                   </option>
                 ))}
-                {!isCsv(job) && <option value="create">{t('Завести учётку')}</option>}
+                {!isCsv(job) && !job.overview.direct && <option value="create">{t('Завести учётку')}</option>}
               </Select>
               {d.pick === 'create' && (
                 <div className="migration-create">
@@ -679,7 +686,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
   return (
     <Step n={4} title={t('План')}>
       <p>
-        {isCsv(job)
+        {isCsv(job) || job.overview.direct
           ? t('Сделок {0}, контактов {1}, компаний {2}, примечаний {3}', {
               0: num(p.counts.deals),
               1: num(p.counts.contacts),
@@ -704,7 +711,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
             : t('Лиды Битрикс24 не переносим.')}
         </p>
       )}
-      {job.source === 'bitrix24' && (
+      {(job.source === 'bitrix24' || job.overview.direct) && (
         <p>{t('Примечаний и записей ленты — {0}, задач — {1}.', { 0: num(p.counts.notes), 1: num(p.counts.tasks) })}</p>
       )}
       <p>
@@ -1060,7 +1067,7 @@ export function MigrationView({ ctl }: { ctl: Controller }) {
       <div className="settings-section-heading">
         <div>
           <h2>{t('Переезд из другой CRM')}</h2>
-          <p>{t('Перенесите воронки, контакты, компании, задачи и файлы. CRM склеит дубли.')}</p>
+          <p>{t('Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.')}</p>
         </div>
         {live && (
           <button className="btn" disabled={ctl.busy} onClick={ctl.cancel}>

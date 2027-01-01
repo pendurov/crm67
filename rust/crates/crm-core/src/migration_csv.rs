@@ -840,7 +840,15 @@ pub fn read(text: &str) -> Result<Model, Fail> {
 // «Неразобранное» первым, рабочие по порядку появления, затем «успешно» и «закрыто».
 // Закрывающих этапов в файле может не быть, в воронке CRM они нужны всегда.
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteStep {
+    pub stage: String,
+    pub by: Option<String>,
+    pub at: Option<i64>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RemoteDeal {
+    #[serde(default)]
+    pub history: Vec<RemoteStep>,
     pub description: String,
     pub source: String,
     pub tasks: Vec<RemoteTask>,

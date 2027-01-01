@@ -9,6 +9,7 @@ pub mod json;
 pub mod letters;
 pub mod mailing;
 pub mod migration_csv;
+pub mod migration_events;
 #[path = "migration/view.rs"]
 pub mod migration_view;
 pub mod peers;

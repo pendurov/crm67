@@ -240,7 +240,11 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
                 "companies",
                 "notes",
                 "tasks",
+                "events",
             ] {
+                if name == "events" && origin.contains(".bitrix24.") {
+                    continue;
+                }
                 let path = work.0.join(format!("{name}.json"));
                 size += path.metadata()?.len();
                 if size > MAX_BYTES {
@@ -295,13 +299,16 @@ async fn direct_postgres() -> Result<()> {
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"name":"Remote sales","_embedded":{"statuses":[{"id":100,"name":"Initial"},{"id":142,"name":"Won"}]}}),
-            json!({"_embedded":{"leads":[{"id":901,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":81}]},"price":999}]}}),
+            json!({"_embedded":{"leads":[{"id":901,"created_at":1700000000,"updated_at":1700000099,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":81}]},"price":999}]}}),
             json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"}]}}),
             json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"params":{"text":"Remote note"}}]}}),
             json!({"_embedded":{"notes":[]}}),
             json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","complete_till":1767261600}]}}),
             json!({"_embedded":{"tasks":[]}}),
-            json!({"_embedded":{"events":[]}}),
+            json!({"_embedded":{"events":[
+              {"type":"lead_status_changed","entity_id":901,"created_at":1700000009,"value_before":[{"lead_status":{"id":142,"pipeline_id":73}}],"value_after":[{"lead_status":{"id":100,"pipeline_id":73}}]},
+              {"type":"lead_status_changed","entity_id":901,"created_at":1700000005,"value_before":[{"lead_status":{"id":100,"pipeline_id":73}}],"value_after":[{"lead_status":{"id":142,"pipeline_id":73}}]}
+            ]}}),
             json!({"_embedded":{"events":[]}}),
         ];
         let fake = Fake::new(data.iter().map(Answer::json)).await;

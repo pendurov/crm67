@@ -458,6 +458,26 @@ impl Request {
                 if let Some(extra) = &d.extra {
                     self.fields(Kind::Deal, id, fields.get(&("deal".into(), d.id.clone())))
                         .await?;
+                    if !extra.history.is_empty() {
+                        let mut changes = Vec::new();
+                        for step in &extra.history {
+                            let stage = stages.get(&step.stage).ok_or(BAD)?;
+                            let author = step.by.as_ref().map(|_| owner(cfg, &step.by, me));
+                            changes.push(json!({"stage":stage,"author":author,"at":step.at}));
+                        }
+                        query("DELETE FROM deal_stage_history WHERE deal_id=$1")
+                            .bind(id)
+                            .execute(&mut *self.tx)
+                            .await?;
+                        query("WITH transitions AS (
+                          SELECT pos,(v->>'stage')::bigint stage,lag((v->>'stage')::bigint) OVER(ORDER BY pos) prev,
+                           (v->>'author')::bigint author,to_timestamp((v->>'at')::bigint) stamp
+                          FROM jsonb_array_elements($2::text::jsonb) WITH ORDINALITY AS rows(v,pos))
+                          INSERT INTO deal_stage_history(deal_id,from_pipeline_id,from_stage_id,from_stage_name,to_pipeline_id,to_stage_id,to_stage_name,user_id,created_at)
+                          SELECT $1,f.pipeline_id,f.id,f.name,t.pipeline_id,t.id,t.name,author,coalesce(stamp,now())
+                          FROM transitions tr JOIN stages t ON t.id=tr.stage LEFT JOIN stages f ON f.id=tr.prev ORDER BY tr.pos")
+                          .bind(id).bind(serde_json::to_string(&changes)?).execute(&mut *self.tx).await?;
+                    }
                     for t in &extra.tasks {
                         let tid:i64=query_scalar("INSERT INTO tasks(title,deal_id,owner_id,created_by,due_at,created_at,completed_at,completion_result)
                         VALUES($1,$2,$3,$4,to_char(to_timestamp($5::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),

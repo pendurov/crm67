@@ -172,6 +172,54 @@ fn fields(data: &Value) -> Vec<RemoteField> {
     out
 }
 
+fn history(
+    raw: Vec<crm_core::migration_events::Event>,
+    stages: &BTreeMap<String, String>,
+    deal: &Value,
+    current: &str,
+) -> Vec<RemoteStep> {
+    let mut out: Vec<RemoteStep> = vec![];
+    let local = |(here, id): &(bool, Option<String>)| {
+        id.as_ref()
+            .filter(|_| *here)
+            .and_then(|k| stages.get(k))
+            .cloned()
+    };
+    for event in crm_core::migration_events::ordered(raw) {
+        let Some(to) = local(&event.after) else {
+            continue;
+        };
+        if event.added && !out.is_empty() {
+            continue;
+        }
+        if out.is_empty()
+            && !event.added
+            && let Some(from) = local(&event.before)
+        {
+            out.push(RemoteStep {
+                stage: from,
+                at: time(&deal["created_at"]),
+                by: None,
+            });
+        }
+        if out.last().is_none_or(|s| s.stage != to) {
+            out.push(RemoteStep {
+                stage: to,
+                at: time(&event.time),
+                by: id(&event.by),
+            });
+        }
+    }
+    if out.last().is_some_and(|s| s.stage != current) {
+        out.push(RemoteStep {
+            stage: current.to_owned(),
+            at: time(&deal["updated_at"]),
+            by: None,
+        });
+    }
+    out
+}
+
 pub fn pipeline(
     origin: &str,
     source_id: usize,
@@ -200,6 +248,27 @@ pub fn pipeline(
         };
         pipe.stages.insert(k.clone(), name);
         stages.insert(sid, k);
+    }
+    let mut events: BTreeMap<String, Vec<crm_core::migration_events::Event>> = BTreeMap::new();
+    for e in list(&data["events"]) {
+        let Some(deal) = id(&e["entity_id"]) else {
+            continue;
+        };
+        let status = |k: &str| {
+            let row = &e[k][0]["lead_status"];
+            (row["pipeline_id"] == source_id, id(&row["id"]))
+        };
+        events
+            .entry(deal)
+            .or_default()
+            .push(crm_core::migration_events::Event {
+                added: e["type"] == "lead_added",
+                at: js::number(&e["created_at"]),
+                time: e["created_at"].clone(),
+                by: e["created_by"].clone(),
+                before: status("value_before"),
+                after: status("value_after"),
+            });
     }
     let people = index(&data["contacts"]);
     let firms = index(&data["companies"]);
@@ -304,7 +373,7 @@ pub fn pipeline(
             id: key.clone(),
             name: cut(&text(&d["name"]), 255),
             price: js::number(&d["price"]).trunc() as i64,
-            stage: Some(stage),
+            stage: Some(stage.clone()),
             owner: owner(d),
             created: time(&d["created_at"]),
             updated: time(&d["updated_at"]),
@@ -317,6 +386,7 @@ pub fn pipeline(
             companies,
             notes: messages,
             extra: Some(Box::new(RemoteDeal {
+                history: history(events.remove(&key).unwrap_or_default(), &stages, d, &stage),
                 description: text(&d["description"]),
                 source: text(&d["source"]),
                 tasks: tasks.remove(&key).unwrap_or_default(),

@@ -255,6 +255,8 @@ fn respond(result: Result<Response>) -> Response {
                 "Приглашение не действует" => error(404, &msg),
                 "Список воронок изменился"
                 | "Список сделок изменился"
+                | "Выберите этап для переноса сделок"
+                | "Поле с таким названием уже есть"
                 | "Такая причина уже есть"
                 | "Причина уже стоит в сделках"
                 | "Контакт уже связан со сделкой"
@@ -750,7 +752,25 @@ async fn dispatch(
             drop(req);
             return Ok(ok(db.configure(h, area, None, b).await?));
         }
-        (&Method::PATCH, [area @ ("pipelines" | "stages" | "pipeline-groups"), raw])
+        (&Method::DELETE, ["stages", raw]) => {
+            let id = raw.parse().map_err(|_| "Проверьте этап")?;
+            let target = if b["move_to"].is_null() {
+                json!(q.get("move_to"))
+            } else {
+                b["move_to"].clone()
+            };
+            drop(req);
+            return Ok(ok(db
+                .configure(h, "remove-stage", Some(id), &json!({"move_to":target}))
+                .await?));
+        }
+        (
+            &Method::PATCH,
+            [
+                area @ ("pipelines" | "stages" | "custom-fields" | "pipeline-groups"),
+                raw,
+            ],
+        )
         | (&Method::PUT, ["pipelines", raw, area @ ("stage-order" | "card-layout")]) => {
             let id = raw.parse().map_err(|_| "Проверьте номер")?;
             drop(req);

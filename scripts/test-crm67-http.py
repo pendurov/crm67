@@ -354,11 +354,15 @@ with tempfile.TemporaryDirectory() as work:
         call(f"pipelines/{pipe}/stage-order", dict(ids=order), "PUT")
         assert call(f"stages?pipeline_id={pipe}")[0]["id"] == order[0]
         call(f"pipelines/{pipe}/stage-order", dict(ids=[stage, stage]), "PUT", 400)
+        call(f"stages/{stages[-1]['id']}", {}, "DELETE", 400)
+        assert call(f"stages/{stage}", {}, "DELETE")["moved"]==0
         call(f"pipelines/{pipe}", dict(archived=True), "PATCH")
         field = call("custom-fields", dict(entity_type="deal", name="Plan",
                                           field_type="select", options=["A", "B"]))["id"]
         call(f"custom-fields/{field}/values/{deal}", dict(value="B"), "PUT")
         assert call(f"deals/{deal}")["custom_fields"][0]["value"] == "B"
+        call(f"custom-fields/{field}",dict(name="Plan",options=["A"]), "PATCH",400)
+        assert call(f"custom-fields/{field}",dict(name="Plan",options=["B","A"]), "PATCH")["id"]==field
         assert call("deals/next-number")["number"] > quick
         assert any(r["code"] == "tasks.edit" for r in call("rights"))
         role = call("roles", dict(kind="staff", name="Team", deal_scope="own",
@@ -598,6 +602,15 @@ with tempfile.TemporaryDirectory() as work:
         assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
         call("migration/seen",{})
         assert not any(n["id"]=="migration" for n in call("notifications"))
+        extra=call("stages",dict(name="Temporary",pipeline_id=1,position=0))["id"]
+        moving=call("deals",dict(name="Temporary",stage_id=extra,owner_id=1))["id"]
+        call(f"stages/{extra}",{},"DELETE",409)
+        call(f"stages/{extra}?move_to={order[0]}",{},"DELETE",409)
+        assert call(f"stages/{extra}?move_to=1",{},"DELETE")["moved"]==1
+        assert call(f"deals/{moving}")["stage_id"]==1
+        tax=call("custom-fields",dict(entity_type="contact",name="Tax",field_type="text"))["id"]
+        call(f"custom-fields/{tax}/values/{contact}",dict(value="7707083893"),"PUT")
+        call(f"custom-fields/{tax}",dict(name="ИНН"),"PATCH")
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

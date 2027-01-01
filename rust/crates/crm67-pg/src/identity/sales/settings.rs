@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
+use crm_core::sales_values as values;
 use crm_core::sales_values::{NEW_STAGES, field_options};
 
 fn title(b: &Value) -> Result<&str> {
@@ -51,7 +52,13 @@ impl Accounts {
         if r.user().is_none_or(|u| u.pipeline_ids.is_some()) {
             return Err("Нет прав".into());
         }
+        let actor = r.user().ok_or("Нет прав")?.id;
         let db = &mut *r.tx;
+        if area == "custom-fields" {
+            query("LOCK TABLE custom_fields IN SHARE ROW EXCLUSIVE MODE")
+                .execute(&mut *db)
+                .await?;
+        }
         let result = match (area, id) {
             ("pipeline-groups", None) => {
                 let name = title(b)?;
@@ -178,6 +185,72 @@ impl Accounts {
                 query("WITH ordered AS (SELECT id,row_number() OVER(ORDER BY CASE kind WHEN 'active' THEN 0 WHEN 'won' THEN 1 ELSE 2 END,array_position($1::bigint[],id),id)-1 AS pos FROM stages WHERE pipeline_id=$2)
                     UPDATE stages SET sort_order=ordered.pos FROM ordered WHERE stages.id=ordered.id").bind(ids).bind(pipe).execute(&mut *db).await?;
                 result
+            }
+            ("remove-stage", Some(n)) => {
+                let pipe:i64=query_scalar("SELECT p.id FROM pipelines p JOIN stages s ON s.pipeline_id=p.id WHERE s.id=$1 FOR UPDATE OF p").bind(n).fetch_optional(&mut *db).await?.ok_or("Запись не найдена")?;
+                let stages: Vec<(i64, String, String)> = query_as(
+                    "SELECT id,name,kind FROM stages WHERE pipeline_id=$1 ORDER BY id FOR UPDATE",
+                )
+                .bind(pipe)
+                .fetch_all(&mut *db)
+                .await?;
+                let (_, old, kind) = stages
+                    .iter()
+                    .find(|s| s.0 == n)
+                    .ok_or("Запись не найдена")?;
+                if kind != "active" || !stages.iter().any(|s| s.0 != n && s.2 == "active") {
+                    return Err("Проверьте этап, в воронке нужен рабочий этап".into());
+                }
+                let target = b["move_to"]
+                    .as_i64()
+                    .or_else(|| b["move_to"].as_str()?.parse().ok());
+                let moved = if let Some((dest, name, _)) =
+                    stages.iter().find(|s| Some(s.0) == target && s.0 != n)
+                {
+                    query("SELECT set_config('crm67.actor',$1,true)")
+                        .bind(actor.to_string())
+                        .execute(&mut *db)
+                        .await?;
+                    query("WITH moved AS (UPDATE deals SET stage_id=$1,updated_at=CURRENT_TIMESTAMP WHERE stage_id=$2 RETURNING id)
+                    INSERT INTO activity(deal_id,user_id,event) SELECT id,$3,$4 FROM moved")
+                    .bind(dest).bind(n).bind(actor).bind(format!("Этап изменён: {name} · этап «{old}» удалён")).execute(&mut *db).await?.rows_affected()
+                } else {
+                    if query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM deals WHERE stage_id=$1)")
+                        .bind(n)
+                        .fetch_one(&mut *db)
+                        .await?
+                    {
+                        return Err("Выберите этап для переноса сделок".into());
+                    }
+                    0
+                };
+                query("DELETE FROM stages WHERE id=$1")
+                    .bind(n)
+                    .execute(&mut *db)
+                    .await?;
+                json!({"ok":true,"moved":moved})
+            }
+            ("custom-fields", Some(n)) => {
+                let name = title(b)?;
+                let (old,kind,ty,stored):(String,String,String,String)=query_as("SELECT name,entity_type,field_type,options_json::text FROM custom_fields WHERE id=$1 FOR UPDATE").bind(n).fetch_optional(&mut *db).await?.ok_or("Запись не найдена")?;
+                let options = if ty == "select" && b.get("options").is_some() {
+                    let options = field_options(&b["options"]).ok_or("Проверьте варианты")?;
+                    let encoded = serde_json::to_string(&options)?;
+                    if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM custom_field_values WHERE field_id=$1 AND value<>'' AND NOT ($2::jsonb ? value))").bind(n).bind(&encoded).fetch_one(&mut *db).await?{
+                        return Err("Проверьте варианты, удаляемое значение уже используется".into())
+                    }
+                    encoded
+                } else {
+                    stored
+                };
+                let result:String=query_scalar("UPDATE custom_fields f SET name=$2,options_json=$3::jsonb,api_only=coalesce($4,api_only)
+                    WHERE id=$1 AND NOT EXISTS(SELECT FROM custom_fields x WHERE x.id<>$1 AND x.entity_type=f.entity_type AND crm67_lower(x.name)=crm67_lower($2))
+                    RETURNING (to_jsonb(f)||jsonb_build_object('options_json',options_json::text))::text")
+                    .bind(n).bind(name).bind(options).bind(b["api_only"].as_bool().map(i64::from)).fetch_optional(&mut *db).await?.ok_or("Поле с таким названием уже есть")?;
+                if kind != "deal" && values::inn_field(&old) != values::inn_field(name) {
+                    rebuild_tax_ids(db, &kind).await?;
+                }
+                serde_json::from_str(&result)?
             }
             ("custom-fields", None) => {
                 let name = title(b)?;
@@ -348,4 +421,53 @@ async fn layout(
         query("UPDATE custom_fields f SET sort_order=a.pos FROM unnest($1::bigint[]) WITH ORDINALITY a(id,pos) WHERE f.id=a.id AND f.entity_type='deal'").bind(ids).execute(db).await?;
     }
     Ok(json!(keys))
+}
+
+async fn rebuild_tax_ids(db: &mut sqlx_postgres::PgConnection, kind: &str) -> Result<()> {
+    let (table, office) = match kind {
+        "contact" => ("contacts", "e.company_id"),
+        "company" => ("companies", "NULL::bigint"),
+        _ => return Err("Проверьте карточку".into()),
+    };
+    query("DELETE FROM entity_keys WHERE kind=$1 AND key LIKE 'inn:%'")
+        .bind(kind)
+        .execute(&mut *db)
+        .await?;
+    let fields: Vec<(i64, String)> =
+        query_as("SELECT id,name FROM custom_fields WHERE entity_type=$1")
+            .bind(kind)
+            .fetch_all(&mut *db)
+            .await?;
+    let ids: Vec<i64> = fields
+        .into_iter()
+        .filter(|(_, name)| values::inn_field(name))
+        .map(|(id, _)| id)
+        .collect();
+    let sql = format!(
+        "SELECT e.id,{office},e.name,v.value FROM {table} e JOIN custom_field_values v ON e.id=v.entity_id WHERE v.field_id=ANY($1) AND e.deleted_at IS NULL"
+    );
+    let mut keys = vec![];
+    let mut entities = vec![];
+    let mut companies = vec![];
+    let mut people = vec![];
+    for (id, company, name, value) in query_as::<_, (i64, Option<i64>, String, String)>(&sql)
+        .bind(ids)
+        .fetch_all(&mut *db)
+        .await?
+    {
+        let inn = values::inn(&value);
+        if !inn.is_empty() {
+            keys.push(format!("inn:{inn}"));
+            entities.push(id);
+            companies.push(company);
+            people.push(if kind == "contact" {
+                values::person_key(&name)
+            } else {
+                String::new()
+            });
+        }
+    }
+    query("INSERT INTO entity_keys(kind,key,entity_id,company_id,person) SELECT DISTINCT $1,k.* FROM unnest($2::text[],$3::bigint[],$4::bigint[],$5::text[]) k")
+        .bind(kind).bind(keys).bind(entities).bind(companies).bind(people).execute(db).await?;
+    Ok(())
 }

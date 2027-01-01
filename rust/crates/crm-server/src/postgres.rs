@@ -194,7 +194,22 @@ async fn dispatch(
                     .board(pipeline, number("per").unwrap_or(50).clamp(0, 200) as u16)
                     .await?));
             }
-            "tasks" => return Ok(ok(json!(req.tasks(after, limit, false).await?))),
+            "tasks/counts" => return Ok(ok(req.task_counts(q).await?)),
+            "tasks" => {
+                let (items, total) = req.task_page(after, limit, q).await?;
+                let next = number("offset")
+                    .unwrap_or(0)
+                    .max(0)
+                    .saturating_add(items.len() as i64);
+                let mut res = ok(Value::Array(items));
+                res.headers_mut()
+                    .insert("x-total-count", total.to_string().parse()?);
+                if next < total {
+                    res.headers_mut()
+                        .insert("x-next-offset", next.to_string().parse()?);
+                }
+                return Ok(res);
+            }
             _ => {}
         }
         if let ["pipelines", id, "card-layout"] = parts.as_slice() {

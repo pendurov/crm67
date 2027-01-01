@@ -2,6 +2,21 @@
 use super::*;
 use crm_core::sales_values::Schedule;
 
+use std::collections::HashMap;
+type Params = HashMap<String, String>;
+
+fn ids(q: &Params, key: &str) -> Result<Option<Vec<i64>>> {
+    let Some(raw) = q.get(key).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let ids = raw
+        .split(',')
+        .map(str::parse)
+        .collect::<std::result::Result<Vec<i64>, _>>()
+        .map_err(|_| "Проверьте фильтр задач")?;
+    Ok(Some(ids))
+}
+
 impl Request {
     async fn task_rows(
         &mut self,
@@ -9,7 +24,8 @@ impl Request {
         after: i64,
         limit: u16,
         pending: bool,
-    ) -> Result<Vec<Value>> {
+        q: &Params,
+    ) -> Result<(Vec<Value>, i64)> {
         let people = self.people().await?;
         let u = self.user().ok_or("Нужен вход")?;
         let guest = u.role_kind == "guest";
@@ -24,20 +40,56 @@ impl Request {
         };
         let all = notes && people.is_none() && u.pipeline_ids.is_none();
         let pipes = u.pipeline_ids.clone();
-        let rows: Vec<String>=query_scalar(
-            "SELECT (to_jsonb(t)-'attachments_json' || jsonb_build_object('checklist',coalesce(
-                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.sort_order,c.id) FROM task_checklist_items c WHERE c.task_id=t.id),'[]')))::text
-             FROM tasks t WHERE t.deleted_at IS NULL AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
+        let state = q.get("state").map_or("all", String::as_str);
+        if !matches!(state, "all" | "open" | "overdue" | "today" | "done") {
+            return Err("Проверьте состояние задачи".into());
+        }
+        let (start, end) = q
+            .get(if state == "today" { "today" } else { "due" })
+            .and_then(|s| s.split_once('~'))
+            .unwrap_or(("", ""));
+        let offset = q
+            .get("offset")
+            .and_then(|v| v.parse::<i64>().ok())
+            .unwrap_or_default()
+            .max(0);
+        let filter_owners = ids(q, "owners")?;
+        let authors = ids(q, "authors")?;
+        let search = q.get("q").map_or("", String::as_str);
+        if !details && !search.is_empty() {
+            return Err("Нет прав".into());
+        }
+        let (total,raw):(i64,String)=query_as(
+            "WITH selected AS MATERIALIZED (
+             SELECT t.id FROM tasks t WHERE t.deleted_at IS NULL AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
              AND (NOT $3 OR (t.completed_at IS NULL AND t.due_at IS NOT NULL))
              AND ($4 OR t.owner_id=ANY($5) OR ($6 AND EXISTS(
                  SELECT FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=t.deal_id AND d.deleted_at IS NULL
                  AND ($7::bigint[] IS NULL OR d.owner_id=ANY($7)) AND ($8::bigint[] IS NULL OR s.pipeline_id=ANY($8)))))
-             ORDER BY t.id LIMIT $9")
+             AND ($11::bigint[] IS NULL OR t.owner_id=ANY($11))
+             AND ($12::bigint[] IS NULL OR t.created_by=ANY($12))
+             AND (NOT $13 OR t.important=1)
+             AND ($14='all' OR (t.completed_at IS NULL)=($14<>'done'))
+             AND ($14<>'overdue' OR crm67_due(t.due_at)<now())
+             AND ($15='' OR crm67_due(t.due_at)>=crm67_due($15))
+             AND ($16='' OR crm67_due(t.due_at)<=crm67_due($16))
+             AND ($14<>'today' OR $15<>'' OR (crm67_due(t.due_at) AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)
+             AND ($17='' OR strpos(lower(t.title),lower($17))>0)
+             AND ($18='' OR t.task_type=$18)
+             AND ($19::bigint IS NULL OR t.deal_id=$19)),
+             page AS (SELECT id FROM selected ORDER BY id LIMIT $9 OFFSET $10)
+             SELECT (SELECT count(*) FROM selected),coalesce(jsonb_agg(
+                (to_jsonb(t)-'attachments_json' || jsonb_build_object('checklist',coalesce(
+                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.sort_order,c.id) FROM task_checklist_items c WHERE c.task_id=t.id),'[]'))) ORDER BY t.id),'[]')::text
+             FROM tasks t JOIN page USING(id)")
             .bind(after).bind(exact).bind(pending).bind(all).bind(owners).bind(notes).bind(people).bind(pipes)
-            .bind(i64::from(limit.clamp(1,200))).fetch_all(&mut *self.tx).await?;
+            .bind(i64::from(limit.clamp(1,200))).bind(offset).bind(filter_owners).bind(authors)
+            .bind(q.get("important").is_some_and(|s|s=="1")).bind(state).bind(start).bind(end).bind(search)
+            .bind(q.get("type").map_or("",String::as_str)).bind(q.get("deal_id").and_then(|s|s.parse::<i64>().ok()))
+            .fetch_one(&mut *self.tx).await?;
+        let rows: Vec<Value> = serde_json::from_str(&raw)?;
         let mut out = Vec::new();
-        for row in rows {
-            let mut item: Value = serde_json::from_str(&row)?;
+        for mut item in rows {
             if !details {
                 for key in ["title", "task_type", "completion_result"] {
                     if let Some(s) = item[key].as_str() {
@@ -61,11 +113,31 @@ impl Request {
             }
             out.push(item)
         }
-        Ok(out)
+        Ok((out, total))
+    }
+    pub async fn task_page(
+        &mut self,
+        after: i64,
+        limit: u16,
+        q: &Params,
+    ) -> Result<(Vec<Value>, i64)> {
+        self.task_rows(None, after, limit, false, q).await
+    }
+    pub async fn task_counts(&mut self, q: &Params) -> Result<Value> {
+        let mut args = q.clone();
+        let mut counts = json!({});
+        for state in ["open", "overdue", "today", "done"] {
+            args.insert("state".into(), state.into());
+            counts[state] = json!(self.task_page(0, 1, &args).await?.1);
+        }
+        Ok(counts)
     }
     /// Pending mode returns open, scheduled tasks for the calendar.
     pub async fn tasks(&mut self, after: i64, limit: u16, pending: bool) -> Result<Vec<Value>> {
-        self.task_rows(None, after, limit, pending).await
+        Ok(self
+            .task_rows(None, after, limit, pending, &Params::new())
+            .await?
+            .0)
     }
 }
 const LINKS: [(&str, Kind); 3] = [
@@ -122,7 +194,12 @@ impl Accounts {
         let admin = u.role_kind == "owner";
         let details = can(u, SEE_CONTACT_DETAILS);
         let old: Value = if let Some(n) = id {
-            if req.task_rows(Some(n), 0, 1, false).await?.is_empty() {
+            if req
+                .task_rows(Some(n), 0, 1, false, &Params::new())
+                .await?
+                .0
+                .is_empty()
+            {
                 return Err("Задача не найдена".into());
             }
             let raw:String=query_scalar("SELECT to_jsonb(t)::text FROM tasks t WHERE id=$1 AND deleted_at IS NULL FOR UPDATE").bind(n).fetch_one(&mut *req.tx).await?;

@@ -58,8 +58,12 @@ with tempfile.TemporaryDirectory() as work:
         call(f"deals/{deal}", dict(price=450), "PATCH")
         assert call("deals/board?pipeline_id=1")["amount"] == 450
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
-        task = call("tasks", dict(title="Call", deal_id=deal))["id"]
+        task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True))["id"]
         assert call("tasks")[0]["id"] == task
+        assert call("tasks/counts?important=1&owners=1")["overdue"] == 1
+        assert not call("tasks?owners=2")
+        assert call("tasks?state=today&today=2019-12-31~2020-01-02")[0]["id"] == task
+        assert not call("tasks?state=open&due=~2019-01-01")
         call(f"tasks/{task}", method="DELETE")
         assert not call("tasks")
         call("unknown", status=501)

@@ -21,7 +21,7 @@ export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 4 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 5 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql

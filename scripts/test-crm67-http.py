@@ -85,6 +85,10 @@ with tempfile.TemporaryDirectory() as work:
         assert transfer(f"{photo}/view").startswith(b"\x89PNG")
         assert transfer(f"{photo}/preview").startswith(b"\xff\xd8")
         other = json.loads(transfer(f"contact/{contact}", b"separate", 201))["id"]
+        assert call("files?kind=all")["total"] == 3
+        assert call("files?kind=deal&q=Sale")["items"][0]["id"] == fid
+        assert call("file-targets?kind=deal&q=Sale")[0]["id"] == deal
+        assert call("files?kind=contact&q=no-match")["total"] == 0
         call(f"deals/{deal}/notes", dict(body="Wrong", attachment_ids=[other]), status=400)
         call(f"deals/{deal}/notes", dict(body="Hello", attachment_ids=[fid, fid]))
         call(f"deals/{deal}/communications", dict(kind="call", direction="incoming", body="Text", attachment_ids=[fid]))
@@ -198,6 +202,7 @@ with tempfile.TemporaryDirectory() as work:
         call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)
+        call("files", status=403)
         transfer(f"{fid}/download", status=403)
         transfer(f"deal/{deal}", b"denied", 403)
         staff = cookie

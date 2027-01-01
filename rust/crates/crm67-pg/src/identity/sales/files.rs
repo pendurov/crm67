@@ -44,6 +44,17 @@ impl Accounts {
         let Some(f) = file else { return Ok(0) };
         let n=query_scalar("INSERT INTO attachments(entity_type,entity_id,user_id,filename,mime_type,byte_size,stored_name) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id")
             .bind(entity).bind(id).bind(me).bind(f.name).bind(f.mime).bind(f.bytes).bind(f.stored).fetch_one(&mut *r.tx).await?;
+        let event = format!("Прикреплён файл «{}»", f.name);
+        if kind == Kind::Deal {
+            query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
+                .bind(id)
+                .bind(me)
+                .bind(event)
+                .execute(&mut *r.tx)
+                .await?;
+        } else {
+            query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) VALUES($1,$2,$3,$4)").bind(entity).bind(id).bind(me).bind(event).execute(&mut *r.tx).await?;
+        }
         r.tx.commit().await?;
         Ok(n)
     }

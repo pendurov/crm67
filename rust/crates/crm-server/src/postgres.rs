@@ -466,6 +466,9 @@ async fn dispatch(
             "reports" if q.get("tab").is_some_and(|s| s == "ceo") => {
                 return Ok(ok(req.director(q).await?));
             }
+            "files" | "file-targets" => {
+                return Ok(ok(req.library(q, resource == "file-targets").await?));
+            }
             "entity-list" => return Ok(ok(req.entities(q).await?)),
             "me/entity-columns" => {
                 return Ok(ok(req

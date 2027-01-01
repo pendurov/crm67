@@ -13,6 +13,15 @@ const SCOPE: &str = "WITH visible AS NOT MATERIALIZED (
         OR (NOT $4 AND (t.owner_id=$5 OR ($3 AND t.owner_id=ANY($1)))))
 )";
 
+const RECORDS:&str=", links AS NOT MATERIALIZED (
+            SELECT 'company' AS kind,company_id AS entity,id FROM visible WHERE company_id IS NOT NULL
+            UNION ALL SELECT 'contact',contact_id,id FROM visible WHERE contact_id IS NOT NULL
+            UNION ALL SELECT 'contact',l.contact_id,l.deal_id FROM deal_contacts l JOIN visible v ON v.id=l.deal_id
+        ), records AS NOT MATERIALIZED (
+            SELECT 'contact' AS _kind,id,name,company_id,owner_id,phone,email,position,'' AS website,tags,created_at FROM contacts WHERE deleted_at IS NULL
+            UNION ALL SELECT 'company',id,name,NULL,owner_id,phone,email,'',website,tags,created_at FROM companies WHERE deleted_at IS NULL
+        )";
+
 impl Request {
     pub async fn task_facets(&mut self) -> Result<Value> {
         let people = self.people().await?;
@@ -83,14 +92,7 @@ impl Request {
         if !details && (!arg("q").is_empty() || !arg("tag").is_empty()) {
             return Err("Нет прав".into());
         }
-        let sql=format!("{SCOPE}, links AS NOT MATERIALIZED (
-            SELECT 'company' AS kind,company_id AS entity,id FROM visible WHERE company_id IS NOT NULL
-            UNION ALL SELECT 'contact',contact_id,id FROM visible WHERE contact_id IS NOT NULL
-            UNION ALL SELECT 'contact',l.contact_id,l.deal_id FROM deal_contacts l JOIN visible v ON v.id=l.deal_id
-        ), records AS NOT MATERIALIZED (
-            SELECT 'contact' AS _kind,id,name,company_id,owner_id,phone,email,position,'' AS website,tags,created_at FROM contacts WHERE deleted_at IS NULL
-            UNION ALL SELECT 'company',id,name,NULL,owner_id,phone,email,'',website,tags,created_at FROM companies WHERE deleted_at IS NULL
-        ), filtered AS MATERIALIZED (
+        let sql=format!("{SCOPE}{RECORDS}, filtered AS MATERIALIZED (
             SELECT r._kind,r.id,r.created_at FROM records r
             WHERE ($6 OR (NOT $4 AND owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id))
                 AND ($7='all' OR r._kind=$7) AND ($8='' OR coalesce(r.owner_id::text,'unassigned')=$8)
@@ -143,6 +145,83 @@ impl Request {
         }
         Ok(
             json!({"items":items,"page":page,"page_size":size,"total":total,"pages":((total+size-1)/size).max(1)}),
+        )
+    }
+}
+
+impl Request {
+    pub async fn library(&mut self, q: &HashMap<String, String>, targets: bool) -> Result<Value> {
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нет прав")?;
+        if !can(u, SECTION_FILES) || !can(u, SEE_FILES) {
+            return Err("Нет прав".into());
+        }
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let kind = q.get("kind").map_or("all", String::as_str);
+        if !matches!(kind, "deal" | "contact" | "company") && (targets || kind != "all") {
+            return Err("Проверьте тип записи".into());
+        }
+        let text = q.get("q").map_or("", String::as_str).trim();
+        if !details && !text.is_empty() {
+            return Err("Нет прав".into());
+        }
+        let size = if targets {
+            30
+        } else {
+            q.get("page_size")
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|n| matches!(n, 25 | 50 | 100))
+                .unwrap_or(50)
+        };
+        let page = if targets {
+            1
+        } else {
+            q.get("page")
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(1)
+                .clamp(1, 100000)
+        };
+        let source = if targets {
+            "SELECT id,name FROM parents WHERE kind=$7 AND strpos(lower(name),lower($8))>0"
+        } else {
+            "SELECT a.id,a.filename,a.mime_type,a.byte_size,a.created_at,a.entity_type,a.entity_id,u.name AS author,p.name AS entity_name
+             FROM attachments a JOIN parents p ON a.entity_type=p.kind AND a.entity_id=p.id
+             LEFT JOIN users u ON u.id=a.user_id WHERE ($7='all' OR p.kind=$7)
+             AND (strpos(lower(a.filename),lower($8))>0 OR strpos(lower(p.name),lower($8))>0)"
+        };
+        let sql=format!("{SCOPE}{RECORDS}, parents AS NOT MATERIALIZED (
+            SELECT 'deal' AS kind,d.id,d.name FROM deals d JOIN visible v ON v.id=d.id
+            UNION ALL SELECT r._kind,r.id,r.name FROM records r
+             WHERE $6 OR (NOT $4 AND r.owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id)
+        ), found AS ({source}), page AS (SELECT * FROM found ORDER BY id DESC LIMIT $9 OFFSET $10)
+         SELECT (SELECT count(*) FROM found),coalesce(jsonb_agg(page ORDER BY id DESC),'[]')::text FROM page");
+        let (total, raw): (i64, String) = query_as(&sql)
+            .bind(people)
+            .bind(u.pipeline_ids.clone())
+            .bind(can(u, SEE_NOTES))
+            .bind(u.role_kind == "guest")
+            .bind(u.id)
+            .bind(can(u, SECTION_BASE))
+            .bind(kind)
+            .bind(text)
+            .bind(size)
+            .bind((page - 1) * size)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        let mut items: Vec<Value> = serde_json::from_str(&raw)?;
+        if !details {
+            let key = if targets { "name" } else { "entity_name" };
+            for row in &mut items {
+                if let Some(name) = row[key].as_str() {
+                    row[key] = json!(crm_core::sql::mask(name))
+                }
+            }
+        }
+        if targets {
+            return Ok(json!(items));
+        }
+        Ok(
+            json!({"items":items,"total":total,"page":page,"page_size":size,"pages":((total+size-1)/size).max(1)}),
         )
     }
 }

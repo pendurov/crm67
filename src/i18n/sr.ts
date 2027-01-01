@@ -433,6 +433,8 @@ const sr: Record<string, string> = {
   'Время до': 'Vreme do',
   'Время задачи': 'Vreme zadatka',
   'Время на этапе': 'Vreme u fazi',
+  'О программе': 'O programu',
+  'Версия {0}': 'Verzija {0}',
   'Время обновления': 'Vreme ažuriranja',
   'Время по': 'Vreme do',
   'Время с': 'Vreme od',

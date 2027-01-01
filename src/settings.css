@@ -642,46 +642,6 @@
 .password-card .password-form {
   padding: var(--space-20) var(--space-24);
 }
-/* «Обновления» (src/UpdatesSettings.tsx) */
-.updates-commit,
-.updates-checked {
-  color: var(--muted);
-}
-.updates-notes {
-  max-height: 280px;
-  overflow-y: auto;
-  padding: var(--space-12) var(--space-16);
-  border-top: 1px solid var(--line);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.updates-hint {
-  margin: 0;
-  padding: var(--space-12) var(--space-16);
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-}
-.updates-confirm {
-  margin-right: auto;
-  color: var(--muted);
-}
-.updates-steps {
-  margin: 0;
-  padding: var(--space-12) var(--space-16) var(--space-12) var(--space-40);
-  border-top: 1px solid var(--line);
-}
-.updates-steps li.is-ok {
-  color: var(--success);
-}
-.updates-steps li.is-fail {
-  color: var(--danger);
-}
-.updates-steps li.is-now {
-  font-weight: 700;
-}
-.updates-card ~ .settings-card {
-  margin-top: var(--space-24);
-}
 /* пустые корзина и интеграции */
 .integrations-empty,
 .trash-empty {

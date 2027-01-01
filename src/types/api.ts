@@ -592,26 +592,6 @@ export type TelegramMode = {
   qr?: string;
 };
 export type TelegramStatus = Record<'bot' | 'personal', TelegramMode>;
-export type UpdateInfo = {
-  feed: boolean;
-  managed?: boolean;
-  error: string;
-  checked_at: string | null;
-  current: { version: string; commit: string };
-  updater: {
-    enabled: boolean;
-    alive?: boolean;
-    pending?: boolean;
-    status?: {
-      state: string;
-      version: string;
-      message?: string;
-      steps: { name: string; ok?: boolean | null }[];
-    } | null;
-  };
-} & ({ available: true; latest: UpdateRelease } | { available: false; latest: UpdateRelease | null });
-type UpdateRelease = { version: string; url: string; notes: string; published_at: string | null };
-
 export type BridgeLink = IntegrationLink & {
   kind: 'mail' | 'telephony' | 'messaging';
   pipeline_id: number | null;
@@ -659,7 +639,7 @@ export type WebhookDelivery = {
 
 export type Notification = {
   review_only?: boolean;
-  id: 'migration' | 'trash' | 'disk' | 'suspicious';
+  id: 'migration' | 'trash' | 'suspicious';
   title: string;
   text: string;
   count: number;
@@ -673,25 +653,6 @@ export type ExpiringItem = {
   deleted_at: string;
   purge_at: string;
   days_left: number;
-};
-export type Maintenance = {
-  cleanup?: { at: number; total: number } | null;
-  postgresql?: boolean;
-  now: {
-    uploads_disk?: boolean;
-    disk_total: number;
-    disk_free: number;
-    company_disk?: boolean;
-    db_bytes: number;
-    uploads_bytes: number;
-  };
-  last: { at: string; purged: Record<string, number>; files: { quarantined: number; removed: number } } | null;
-  compress: null | {
-    settings: { enabled: boolean; day: number; hour: number };
-    last: { at: string; files: number; saved_bytes: number } | null;
-    running: boolean;
-    next: string | null;
-  };
 };
 export type AccessHistoryEntry = { id: number; author_name: string | null; created_at: string; text: string };
 export type Right = { code: string; short: string; guest: boolean };

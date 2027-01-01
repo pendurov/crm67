@@ -487,15 +487,12 @@ function App() {
     tasks: tasks ? myTaskCount : noCount,
     important: tasks ? myImportantCount : noCount,
   };
-  const { notifications, loadNotifications, donateDue, donate, updateDue, updateVersion } = useNotifications(
-    auth,
-    view,
-  );
+  const { notifications, loadNotifications, donateDue, donate } = useNotifications(auth, view);
   // приветственное окно «Вы с нами уже …» в срок напоминания; крестик — до перезагрузки страницы
   const [donateClosed, setDonateClosed] = useState(false);
   const donateLater = () =>
     api('/me/donate-reminder/seen', { method: 'POST' }).then(loadNotifications).catch(quiet('напоминание о поддержке'));
-  const settingsAlerts = notifications.length + (donateDue ? 1 : 0) + (updateVersion ? 1 : 0);
+  const settingsAlerts = notifications.length + (donateDue ? 1 : 0);
   // типы и авторы задач для плашек фильтра — с сервера, по всем задачам
   useEffect(() => {
     if (!auth || view !== 'tasks') return;
@@ -1560,12 +1557,7 @@ function App() {
                   </i>
                 )}
                 {key === 'settings' && settingsAlerts > 0 && (
-                  <b
-                    className="nav-badge"
-                    title={
-                      updateVersion ? tr('Доступно новое обновление {0}', { 0: updateVersion }) : tr('Уведомления')
-                    }
-                  >
+                  <b className="nav-badge" title={tr('Уведомления')}>
                     {settingsAlerts}
                   </b>
                 )}
@@ -1744,16 +1736,13 @@ function App() {
               title={tr('НАСТРОЙКИ')}
               items={settingsSections(auth).map(([key, label]) => ({
                 key,
-                label:
-                  key === 'updates' && updateVersion
-                    ? tr('Доступно новое обновление {0}', { 0: updateVersion })
-                    : label,
+                label,
                 // раздел по адресу /settings#раздел (src/SettingsPage.tsx)
                 href: `${pathForView('settings')}#${key}`,
                 count:
                   key === 'notifications' && notifications.length
                     ? notifications.length
-                    : (key === 'donate' && donateDue) || (key === 'updates' && updateVersion)
+                    : key === 'donate' && donateDue
                       ? 1
                       : null,
                 tone: 'is-alert',
@@ -3199,8 +3188,6 @@ function App() {
                   sectionRequest={settingsRequest}
                   notificationCount={notifications.length}
                   donateDue={donateDue}
-                  updateDue={updateDue}
-                  updateReady={!!updateVersion}
                   onNotificationsChanged={loadNotifications}
                   auth={auth}
                   users={users}

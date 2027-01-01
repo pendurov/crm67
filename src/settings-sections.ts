@@ -3,7 +3,7 @@ import type { CurrentUser } from './types/api.ts';
 import { t } from './i18n.ts';
 import { can, canAny, isGuestAuth, isOwnerAuth } from './access.ts';
 // today CRM: разделы «Настроек» — одни и те же слева на экране настроек и в подменю по наведению.
-// Разделы по правам: «Уведомления», «Обслуживание», «Обновления» — settings.maintenance; «Причины отказа» —
+// Разделы по правам: «Уведомления» — settings.maintenance; «Причины отказа» —
 // settings.pipelines; «Интеграции» — settings.integrations; «Переезд из другой CRM» — только владелец (isOwnerAuth, как на
 // сервере mayMigrate); «Роли» — settings.roles. Остальные — всем сотрудникам, правка внутри — по праву маршрута.
 // «Поддержать проект» — всем, включая гостя, отдельной строкой вне папок. Раздел
@@ -46,8 +46,7 @@ export function settingsSections(auth: Auth): SettingsSection[] {
     ...allowed(isOwnerAuth(auth), 'migration', t('Переезд из другой CRM'), 'data'),
     ['trash', t('Корзина'), 'data'],
     ...allowed(maintenance, 'notifications', t('Уведомления'), 'system'),
-    ...allowed(maintenance, 'maintenance', t('Обслуживание'), 'system'),
-    ...allowed(maintenance, 'updates', t('Обновления'), 'system'),
+    ['about', t('О программе'), 'system'],
     donate,
   ];
 }

@@ -437,6 +437,8 @@ const en: Record<string, string> = {
   'Время до': 'Time until',
   'Время задачи': 'Task time',
   'Время на этапе': 'Time in stage',
+  'О программе': 'About',
+  'Версия {0}': 'Version {0}',
   'Время обновления': 'Update time',
   'Время по': 'Time to',
   'Время с': 'Time from',

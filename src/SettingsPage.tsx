@@ -33,8 +33,6 @@ type Props = SettingsProps & {
   onLogout: () => void;
   notificationCount?: number;
   donateDue?: boolean;
-  updateDue?: boolean;
-  updateReady?: boolean;
   onNotificationsChanged: () => void;
   sectionRequest?: { section: string } | null;
 };
@@ -42,7 +40,7 @@ import { LANGS, setLang, t } from './i18n.ts';
 import { CURRENCIES, setCurrency } from './money.ts';
 import Select from './Select.tsx';
 import { lazy, Suspense, useEffect, useEffectEvent, useState } from 'react';
-import { MaintenanceSettings, NotificationsSettings } from './SettingsNotifications.tsx';
+import { NotificationsSettings } from './SettingsNotifications.tsx';
 import LossReasonsEditor from './LossReasonsEditor.tsx';
 import { Menu, Add, Logout, ChevronRight, Telegram } from './icons.tsx';
 import TrashDeals from './TrashDeals.tsx';
@@ -60,7 +58,7 @@ import { HIDDEN_SECTIONS, settingsMenu, settingsSections, type SettingsSection }
 import { can, canAny, guestAccessText, isGuestAuth, isOwnerAuth } from './access.ts';
 import DonateSettings from './Donate.tsx';
 import { DONATE } from './donate.ts';
-import UpdatesSettings from './UpdatesSettings.tsx';
+import { version } from '../package.json';
 import MigrationSettings from './MigrationSettings.tsx';
 import { ICONS, ICON_SIZES } from './icons.tsx';
 import './settings.css';
@@ -98,17 +96,13 @@ export default function SettingsPage({
   onLogout,
   notificationCount = 0,
   donateDue = false,
-  updateDue = false,
-  updateReady = false,
   onNotificationsChanged,
   sectionRequest,
 }: Props) {
   // есть уведомления — настройки открываются на них
-  // куда открыть настройки тому, кто обслуживает CRM (settings.maintenance): уведомления, потом новая версия,
-  // потом напоминание о поддержке
   const maintains = can(auth, 'settings.maintenance');
   const alertSection = () =>
-    !maintains ? null : notificationCount > 0 ? 'notifications' : updateDue ? 'updates' : donateDue ? 'donate' : null;
+    !maintains ? null : notificationCount > 0 ? 'notifications' : donateDue ? 'donate' : null;
   // раздел вне меню (каталог значков) открывается по адресу /settings#icons
   const hashSection = () => {
     const hash = typeof location === 'undefined' ? '' : location.hash.slice(1);
@@ -136,22 +130,15 @@ export default function SettingsPage({
     const next = alertSection();
     if (!picked && next) setSection(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- alertSection собирается из этих же значений
-  }, [picked, notificationCount, updateDue, donateDue, maintains]);
-  // открыл «Поддержать проект» — красная цифра гаснет до следующего срока. Открыл «Обновления» — настройки больше не
-  // открываются на них сами, а цифра держится, пока новую версию не установят
+  }, [picked, notificationCount, donateDue, maintains]);
   useEffect(() => {
     // «Поддержать проект» гасит и напоминание о донатах, и «Расскажите о today CRM»
-    const seen =
-      section === 'donate' && donateDue
-        ? ['/me/donate-reminder/seen', '/me/share-reminder/seen']
-        : section === 'updates' && updateDue
-          ? ['/updates/seen']
-          : null;
+    const seen = section === 'donate' && donateDue ? ['/me/donate-reminder/seen', '/me/share-reminder/seen'] : null;
     if (!seen) return;
     Promise.all(seen.map(path => api(path, { method: 'POST' })))
       .then(() => onNotificationsChanged?.())
       .catch(() => {});
-  }, [section, donateDue, updateDue, api, onNotificationsChanged]);
+  }, [section, donateDue, api, onNotificationsChanged]);
   const [account, setAccount] = useState('today CRM');
   const [draft, setDraft] = useState('today CRM');
   // приглашения гостей включены на сервере (TODAY_CRM_GUESTS)
@@ -197,13 +184,9 @@ export default function SettingsPage({
       setSaving(false);
     }
   };
-  // красная цифра раздела: уведомления, новая версия, напоминание о поддержке
+  // красная цифра раздела: уведомления, напоминание о поддержке
   const countOf = (key: string) =>
-    key === 'notifications'
-      ? notificationCount
-      : (key === 'donate' && donateDue) || (key === 'updates' && updateReady)
-        ? 1
-        : 0;
+    key === 'notifications' ? notificationCount : key === 'donate' && donateDue ? 1 : 0;
   const sections = settingsSections(auth).map(([key, label, folder]): SettingsSection =>
     countOf(key) > 0 ? [key, `${label} · ${countOf(key)}`, folder] : [key, label, folder],
   );
@@ -526,9 +509,17 @@ export default function SettingsPage({
             }}
           />
         )}
-        {shown === 'maintenance' && maintains && <MaintenanceSettings api={api} onError={onError} />}
         {shown === 'icons' && editsPipelines && <IconCatalog />}
-        {shown === 'updates' && maintains && <UpdatesSettings api={api} onError={onError} />}
+        {shown === 'about' && (
+          <div className="settings-body">
+            <section className="settings-card general-card">
+              <div className="settings-form-row">
+                <span>CRM 67</span>
+                <span className="settings-readonly">{t('Версия {0}', { 0: version })}</span>
+              </div>
+            </section>
+          </div>
+        )}
         {shown === 'donate' && <DonateSettings />}
       </div>
     </div>

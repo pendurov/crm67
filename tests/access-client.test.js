@@ -87,7 +87,8 @@ const OLD_SECTIONS = admin => [
   'fields',
   ...(admin ? ['loss-reasons', 'integrations'] : []),
   'trash',
-  ...(admin ? ['notifications', 'maintenance', 'updates'] : []),
+  ...(admin ? ['notifications'] : []),
+  'about',
   'donate',
 ];
 const OLD_TABS = dealAccess => [
@@ -122,8 +123,7 @@ test('разделы настроек: администратору — преж
     'fields',
     'trash',
     'notifications',
-    'maintenance',
-    'updates',
+    'about',
     'donate',
   ]);
   assert.deepEqual(keys(settingsSections(auth(['settings.pipelines']))), [
@@ -133,6 +133,7 @@ test('разделы настроек: администратору — преж
     'fields',
     'loss-reasons',
     'trash',
+    'about',
     'donate',
   ]);
   assert.deepEqual(keys(settingsSections(auth(['settings.integrations', 'settings.roles']))), [
@@ -145,6 +146,7 @@ test('разделы настроек: администратору — преж
     'auto-replies',
     'integrations',
     'trash',
+    'about',
     'donate',
   ]);
   assert.deepEqual(keys(settingsSections(null)), OLD_SECTIONS(false));

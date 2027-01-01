@@ -223,10 +223,28 @@ impl Accounts {
                 "me/skin" => ("skin", &["", "winxp", "gta6", "barbie", "newyear"]),
                 _ => return Err("Проверьте настройку".into()),
             };
-            let v = b[field]
-                .as_str()
-                .filter(|s| choices.contains(s))
-                .ok_or("Проверьте настройку")?;
+            let v = if b[field].is_null() {
+                ""
+            } else {
+                b[field].as_str().ok_or("Проверьте настройку")?
+            };
+            if field == "skin" && v == "custom" {
+                query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+                    .bind(me)
+                    .execute(&mut *req.tx)
+                    .await?;
+                if !query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM user_skins WHERE user_id=$1)",
+                )
+                .bind(me)
+                .fetch_one(&mut *req.tx)
+                .await?
+                {
+                    return Err("Проверьте настройку".into());
+                }
+            } else if !choices.contains(&v) {
+                return Err("Проверьте настройку".into());
+            }
             query(&format!("UPDATE users SET {field}=$1 WHERE id=$2"))
                 .bind(v)
                 .bind(me)
@@ -333,5 +351,75 @@ impl Request {
             }
             _ => Err("Проверьте настройку".into()),
         }
+    }
+}
+
+impl Accounts {
+    pub async fn skin_user(&self, h: &HeaderMap, method: &Method) -> Result<i64> {
+        let route = Declaration::signed_in().with_handler(());
+        let r = self
+            .request(h, method, "/api/me/custom-skin", "local", &route)
+            .await?;
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        Ok(r.user().ok_or("Нужен вход")?.id)
+    }
+    pub async fn skin_file(&self, h: &HeaderMap, name: &str) -> Result<(i64, String)> {
+        let id = self.skin_user(h, &Method::GET).await?;
+        let file: String = query_scalar(
+            "SELECT files_json->>$2::text FROM user_skins WHERE user_id=$1 AND files_json ? $2",
+        )
+        .bind(id)
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or("Запись не найдена")?;
+        Ok((id, file))
+    }
+    pub async fn replace_skin(
+        &self,
+        h: &HeaderMap,
+        id: i64,
+        skin: Option<&Value>,
+        files: &Value,
+    ) -> Result<Value> {
+        let method = if skin.is_some() {
+            Method::PUT
+        } else {
+            Method::DELETE
+        };
+        let route = Declaration::signed_in().with_handler(());
+        let mut r = self
+            .request(h, &method, "/api/me/custom-skin", "local", &route)
+            .await?;
+        if h.contains_key(http::header::AUTHORIZATION) || r.user().is_none_or(|u| u.id != id) {
+            return Err("Нет прав".into());
+        }
+        query("SELECT id FROM users WHERE id=$1 FOR UPDATE")
+            .bind(id)
+            .execute(&mut *r.tx)
+            .await?;
+        let old: Option<String> =
+            query_scalar("SELECT files_json::text FROM user_skins WHERE user_id=$1")
+                .bind(id)
+                .fetch_optional(&mut *r.tx)
+                .await?;
+        if let Some(skin) = skin {
+            query("INSERT INTO user_skins(user_id,skin_json,files_json) VALUES($1,$2::jsonb,$3::jsonb)
+                   ON CONFLICT(user_id) DO UPDATE SET skin_json=excluded.skin_json,files_json=excluded.files_json,updated_at=excluded.updated_at")
+             .bind(id).bind(skin.to_string()).bind(files.to_string()).execute(&mut *r.tx).await?;
+        } else {
+            query("DELETE FROM user_skins WHERE user_id=$1")
+                .bind(id)
+                .execute(&mut *r.tx)
+                .await?;
+            query("UPDATE users SET skin='' WHERE id=$1 AND skin='custom'")
+                .bind(id)
+                .execute(&mut *r.tx)
+                .await?;
+        }
+        r.tx.commit().await?;
+        Ok(serde_json::from_str(old.as_deref().unwrap_or("{}"))?)
     }
 }

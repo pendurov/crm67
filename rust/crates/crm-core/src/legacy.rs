@@ -33,5 +33,4 @@ pub mod outbound {
         allowed_url, expires_at, local_host, media_host, media_url, public_v4,
     };
 }
-pub mod skins;
 pub mod updates;

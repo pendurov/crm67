@@ -10,6 +10,7 @@ pub mod query;
 pub mod rate;
 mod response;
 pub mod room;
+pub mod skins;
 pub mod sql;
 pub mod uploads;
 pub use response::{error, json_bytes, ok};

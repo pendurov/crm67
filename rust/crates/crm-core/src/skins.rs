@@ -1,14 +1,18 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Свой скин сотрудника: проверка скина (src/skins/skin-check.ts), разбор тела загрузки
 //! и строки user_skins. Картинки
 //! пересохраняет и кладёт на диск today-crm-server.
 //!
 //! Скин приходит в JSON и уходит в ответ и в базу через JSON.stringify.
+#[cfg(feature = "legacy")]
 use crate::{
     access::{Policy, route::Declaration, route::Denial},
     auth::{self, JsonResponse, Principal},
     response::{error, forbidden, json_bytes},
 };
+#[cfg(feature = "legacy")]
 use http::{HeaderMap, Method};
+#[cfg(feature = "legacy")]
 use rusqlite::{Connection, OptionalExtension, Result, params};
 use serde_json::{Map, Value};
 use std::ops::Range;
@@ -615,6 +619,7 @@ pub fn read(body: &[u8]) -> Read {
 }
 
 /// signedIn для записи скина: вход сотрудника; гостю запись закрыта.
+#[cfg(feature = "legacy")]
 pub fn admit(
     db: &Connection,
     headers: &HeaderMap,
@@ -643,6 +648,7 @@ pub fn admit(
 
 // Object.values(JSON.parse(files_json)): имена файлов на диске. Испорченная строка —
 // ошибка, как исключение в транзакции Node.
+#[cfg(feature = "legacy")]
 fn stored_names(row: Option<String>) -> Result<Vec<String>> {
     let Some(raw) = row else {
         return Ok(Vec::new());
@@ -664,6 +670,7 @@ fn stored_names(row: Option<String>) -> Result<Vec<String>> {
     })
 }
 
+#[cfg(feature = "legacy")]
 fn files_json(db: &Connection, user: i64) -> Result<Option<String>> {
     db.prepare_cached("SELECT files_json FROM user_skins WHERE user_id=?")?
         .query_row([user], |r| r.get(0))
@@ -671,6 +678,7 @@ fn files_json(db: &Connection, user: i64) -> Result<Option<String>> {
 }
 
 /// Замена скина в одной транзакции с чтением прежнего: ответ — прежние файлы.
+#[cfg(feature = "legacy")]
 pub fn save(
     db: &Connection,
     user: i64,
@@ -696,6 +704,7 @@ pub fn save(
 }
 
 /// Удаление скина; включённый свой скин сотрудник меняет на свою тему.
+#[cfg(feature = "legacy")]
 pub fn delete(db: &Connection, user: i64) -> Result<Vec<String>> {
     let old = stored_names(files_json(db, user)?)?;
     db.prepare_cached("DELETE FROM user_skins WHERE user_id=?")?
@@ -706,10 +715,12 @@ pub fn delete(db: &Connection, user: i64) -> Result<Vec<String>> {
 }
 
 /// Файл картинки своего скина.
+#[cfg(feature = "legacy")]
 pub enum File {
     Found(String),
     Missing,
 }
+#[cfg(feature = "legacy")]
 pub fn file(db: &Connection, user: i64, name: &str) -> Result<File> {
     if !(image_name(name) || backdrop_name(name)) {
         return Ok(File::Missing);
@@ -728,6 +739,7 @@ pub fn file(db: &Connection, user: i64, name: &str) -> Result<File> {
 }
 
 /// Ответ { skin }.
+#[cfg(feature = "legacy")]
 pub fn saved(skin: &Value) -> JsonResponse {
     let mut out = Map::new();
     out.insert("skin".into(), skin.clone());
@@ -737,6 +749,7 @@ pub fn saved(skin: &Value) -> JsonResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::json_bytes;
     use serde_json::json;
 
     fn errors(raw: Value) -> Vec<String> {

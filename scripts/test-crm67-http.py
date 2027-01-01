@@ -158,6 +158,32 @@ with tempfile.TemporaryDirectory() as work:
         assert transfer(f"{fid}/download") == b"attachment"
         transfer(f"{fid}/view", status=415)
         png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        def set_skin(image,expected):
+            manifest=json.dumps(dict(skin=dict(format=1,name="Night",tokens={"--text":"#fff","--surface":"#000"},logo="logo.png"),
+                                     files=[dict(name="logo.png",size=len(image))])).encode()
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            conn.request("PUT","/api/me/custom-skin",len(manifest).to_bytes(4,"big")+manifest+image,
+                         {"Content-Type":"application/octet-stream","Cookie":cookie})
+            res=conn.getresponse()
+            body=res.read()
+            assert res.status==expected,(res.status,body[:150])
+            conn.close()
+        call("me/skin",dict(skin="custom"),"PUT",status=400)
+        set_skin(png,200)
+        call("me/skin",dict(skin="custom"),"PUT")
+        assert call("me")["skin"]=="custom"
+        set_skin(b"not an image",400)
+        assert call("me/custom-skin")["skin"]["name"]=="Night"
+        logo_path="me/custom-skin/files/logo.png"
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+        conn.request("GET","/api/"+logo_path,headers={"Cookie":cookie})
+        res=conn.getresponse()
+        logo=res.read()
+        assert res.status==200 and logo.startswith(png[:8]),(res.status,logo[:100])
+        conn.close()
+        call("me/custom-skin",method="DELETE")
+        assert call("me")["skin"]==""
+        call(logo_path,status=404)
         photo = json.loads(transfer(f"company/{company}", png, 201, "image.png"))["id"]
         assert transfer(f"{photo}/view").startswith(b"\x89PNG")
         assert transfer(f"{photo}/preview").startswith(b"\xff\xd8")

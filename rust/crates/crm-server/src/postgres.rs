@@ -19,6 +19,7 @@ mod export;
 mod files;
 mod live;
 mod media;
+mod skin;
 mod webhooks;
 struct App {
     live: Arc<live::Live>,
@@ -161,6 +162,16 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
             || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site"))
     {
         return error(403, "Недопустимый источник запроса");
+    }
+    if let Some(name) = parts.uri.path().strip_prefix("/api/me/custom-skin/files/")
+        && method == Method::GET
+    {
+        return respond(skin::file(&app.db, &h, name).await);
+    }
+    if parts.uri.path().trim_end_matches('/') == "/api/me/custom-skin"
+        && matches!(method, Method::PUT | Method::DELETE)
+    {
+        return respond(skin::save(&app.db, &h, &method, body).await);
     }
     if method == Method::GET
         && let Some(path) = parts.uri.path().strip_prefix("/api/communications/")

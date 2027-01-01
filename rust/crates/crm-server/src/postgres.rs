@@ -216,7 +216,9 @@ fn respond(result: Result<Response>) -> Response {
                 "Слишком много отправок" => error(429, &msg),
                 "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
-                "Email уже используется" => error(409, &msg),
+                "Контакт уже связан со сделкой" | "Email уже используется" => {
+                    error(409, &msg)
+                }
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
@@ -366,6 +368,39 @@ async fn dispatch(
             drop(req);
             db.update_report_config(h, b).await?;
             return Ok(ok(json!({"ok":true})));
+        }
+        (&Method::GET, ["deals", id, "related"]) => {
+            let num = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
+            let offset = num("offset");
+            let (items, n, _) = req
+                .related(
+                    id.parse().map_err(|_| "Проверьте номер")?,
+                    num("limit").unwrap_or(100).clamp(1, 200) as u16,
+                    offset.unwrap_or(0),
+                )
+                .await?;
+            return page(items, n, offset);
+        }
+        (&Method::POST, ["deals", id, "contacts"] | ["deals", id, "contacts", "new"])
+        | (&Method::DELETE, ["deals", id, "contacts", _]) => {
+            drop(req);
+            let del = m == Method::DELETE;
+            let remove = if del {
+                Some(parts[3].parse().map_err(|_| "Проверьте контакт")?)
+            } else {
+                None
+            };
+            return Ok(reply(
+                if del { 200 } else { 201 },
+                db.deal_link(
+                    h,
+                    id.parse().map_err(|_| "Проверьте номер")?,
+                    !del && parts.len() == 4,
+                    remove,
+                    b,
+                )
+                .await?,
+            ));
         }
         (&Method::POST, ["merge"] | ["merges", _, "undo"]) => {
             let undo = parts

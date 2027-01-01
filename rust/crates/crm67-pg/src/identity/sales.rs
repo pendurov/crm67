@@ -347,6 +347,10 @@ impl Request {
             .fetch_all(&mut *self.tx)
             .await?;
             row["contact_ids"] = json!(contacts);
+            let (items, n, twin) = self.related_rows(id, 100, 0).await?;
+            row["related_deals"] = json!(items);
+            row["related_total"] = json!(n);
+            row["open_twin"] = twin;
         }
         Ok(Some(row))
     }
@@ -438,6 +442,7 @@ impl Accounts {
 
 mod filters;
 mod inbox;
+mod links;
 mod tasks;
 mod timeline;
 mod workspace;

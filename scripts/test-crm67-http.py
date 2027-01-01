@@ -169,7 +169,15 @@ with tempfile.TemporaryDirectory() as work:
         call(f"deals/{deal}/restore", {})
         assert call("deals?stage_id=1")[0]["id"] == deal
         assert not call("deals?stage_id=2")
-        extra = call("contacts", dict(name="Retired", email="old@example.test"))["id"]
+        links=f"deals/{deal}/contacts"
+        call(links,dict(contact_id=contact),status=409)
+        extra=call(links+"/new",dict(name="Retired",email="old@example.test"),status=201)["id"]
+        call(links+f"/{contact}",method="DELETE")
+        assert call(f"deals/{deal}")["contact_id"]==extra
+        call(links,dict(contact_id=contact),status=201)
+        call(links+f"/{extra}",method="DELETE")
+        assert call(f"deals/{deal}")["contact_id"]==contact
+        assert call(f"deals/{deal}/related")==[]
         call(f"contacts/{extra}", method="DELETE")
         assert call("trash/entities?kind=contact")[0]["id"] == extra
         call(f"contacts/{extra}/restore", {})

@@ -264,7 +264,7 @@ impl Request {
         Ok(saved)
     }
 
-    async fn require_visible(&mut self, kind: Kind, id: i64) -> Result<()> {
+    pub(super) async fn require_visible(&mut self, kind: Kind, id: i64) -> Result<()> {
         if self.sales_rows(kind, 0, 1, Some(id)).await?.is_empty() {
             return Err("Запись не найдена".into());
         }

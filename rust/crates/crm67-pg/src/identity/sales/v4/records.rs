@@ -302,11 +302,38 @@ impl Request {
             "x.id"
         }
         .to_owned();
+        let mut nested = super::nested::Nested::default();
         for (key, v) in args {
+            if nested.take(area, key, v)? {
+                continue;
+            }
             let k = key.strip_suffix("[]").unwrap_or(key);
             let col = match k {
                 "page" | "limit" | "with_total" | "with" => continue,
                 "entity" | "group_by" | "tz_offset" if aggregate => continue,
+                "filter[preset]" if people => {
+                    conditions.push(super::nested::people_preset(area, v)?);
+                    continue;
+                }
+                "filter[name]" if area == "leads" => {
+                    conditions.push("strpos(crm67_lower(x.name),crm67_lower($1::text::jsonb->'filter[name]'->>0))>0".into());
+                    filters.insert(k.into(), vec![v.clone()]);
+                    continue;
+                }
+                "filter[tasks]" | "filter[preset]"
+                    if area == "leads"
+                        && (k == "filter[tasks]"
+                            || matches!(v.as_str(), "noTasks" | "overdue")) =>
+                {
+                    let (neg, due) = match v.as_str() {
+                        "noTasks" | "none" => ("NOT ", ""),
+                        "open" => ("", ""),
+                        "overdue" => ("", " AND crm67_due(t.due_at)<now()"),
+                        _ => return Err(BAD.into()),
+                    };
+                    conditions.push(format!("{neg}EXISTS(SELECT FROM tasks t WHERE t.deal_id=x.id AND t.deleted_at IS NULL AND t.completed_at IS NULL{due})"));
+                    continue;
+                }
                 "filter[preset]" if area == "leads" => {
                     conditions.push(
                         match v.as_str() {
@@ -336,7 +363,33 @@ impl Request {
                     "x.entity_id"
                 }
                 "filter[entity_type]" if matches!(area, "tasks" | "history") => "x.entity_type",
+                "filter[task_type]" if area == "tasks" => "x.task_type",
+                "filter[is_important]" if area == "tasks" => "x.important",
+                "filter[status_id]" if area == "tasks" => {
+                    "(SELECT stage_id FROM deals WHERE id=x.deal_id)"
+                }
+                "filter[pipeline_id]" if area == "tasks" => {
+                    "(SELECT s.pipeline_id FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=x.deal_id)"
+                }
+                "filter[state]" if area == "tasks" => {
+                    if !with.contains(&"only_deleted") {
+                        conditions.push(
+                            match v.as_str() {
+                                "all" => "true",
+                                "done" => "x.completed_at IS NOT NULL",
+                                "open" => "x.completed_at IS NULL",
+                                "overdue" => "x.completed_at IS NULL AND crm67_due(x.due_at)<now()",
+                                _ => return Err(BAD.into()),
+                            }
+                            .into(),
+                        )
+                    }
+                    continue;
+                }
                 "filter[is_completed]" if area == "tasks" => {
+                    if !arg("filter[state]").is_empty() || with.contains(&"only_deleted") {
+                        continue;
+                    }
                     conditions.push(
                         match v.as_str() {
                             "true" | "1" => "x.completed_at IS NOT NULL",
@@ -349,6 +402,7 @@ impl Request {
                 }
                 "filter[created_by]" if !people => "x.created_by",
                 "filter[updated_by]" if area == "leads" => "x.updated_by",
+                "filter[sources]" if area == "leads" => "x.source",
                 "filter[source]" if matches!(area, "leads" | "unsorted") => "x.source",
                 "filter[tags]" if cards => "tag",
                 "filter[note_type]" if area == "notes" => "'common'::text",
@@ -395,6 +449,10 @@ impl Request {
                         return Err(BAD.into());
                     };
                     let col = match base {
+                        "filter[complete_till]" if area == "tasks" => epoch("crm67_due(x.due_at)"),
+                        "filter[completed_at]" if area == "tasks" => {
+                            epoch("crm67_due(x.completed_at)")
+                        }
                         "filter[price]" if area == "leads" => "x.price".into(),
                         "filter[created_at]" => epoch(created),
                         "filter[updated_at]" => epoch(modified),
@@ -413,11 +471,12 @@ impl Request {
             };
             if !filters.contains_key(k) {
                 let values = format!("SELECT jsonb_array_elements_text($1::text::jsonb->'{k}')");
-                conditions.push(if col=="tag"{format!("EXISTS(SELECT FROM unnest(string_to_array(x.tags,',')) t WHERE trim(t) IN({values}))")}else{format!("({col})::text IN({values})")});
+                conditions.push(if col=="tag"{format!("EXISTS(SELECT FROM unnest(string_to_array(x.tags,',')) t WHERE crm67_lower(trim(t)) IN(SELECT crm67_lower(trim(val)) FROM ({values}) AS tags(val)))")}else{format!("({col})::text IN({values})")});
             }
             filters.entry(k.into()).or_default().push(v.clone());
         }
         let mut data = json!(filters);
+        nested.apply(&mut data, &mut conditions);
         data["query"] = json!(arg("query"));
         let total = matches!(area, "unsorted" | "history") || arg("with_total") == "1";
         let count = if total {

@@ -499,6 +499,9 @@ with tempfile.TemporaryDirectory() as work:
         api_keys = "integrations/keys"
         call(f"deals/{deal}/communications", dict(kind="call",direction="incoming",body="More"))
         sync = call(api_keys,dict(name="V4",scopes=["crm:read","fields:write"]),status=201)
+        # Exercise additional filter cases in a separate integration's quota.
+        filter_key = call(api_keys,dict(name="Filters",scopes=["crm:read"]),status=201)
+        filter_headers = {"Authorization":"Bearer "+filter_key["token"]}
         sync_headers = {"Authorization":"Bearer "+sync["token"]}
         writer = call(api_keys, dict(name="Site",scopes=["leads:write"]),status=201)
         reader = call(api_keys, dict(name="Sync",scopes=["deals:read","deals:write"]),status=201)
@@ -521,6 +524,18 @@ with tempfile.TemporaryDirectory() as work:
         card4=call(f"v4/leads/{deal}?with=contacts",**sync_headers)
         assert card4["_embedded"]["contacts"][0]["id"]==contact
         assert card4["custom_fields_values"][0]["values"][0]["value"]=="A"
+        stage4=card4["status_id"]
+        call(f"v4/contacts?filter[id]={contact}&filter[preset]=no_deals",**filter_headers,status=204)
+        call("v4/companies?filter[id]=999999&filter[preset]=overdue",**filter_headers,status=204)
+        call("v4/leads?filter[tags][]=nonexistent-63526",**filter_headers,status=204)
+        selector=f"v4/leads?filter[id]={deal}&filter[statuses][0][pipeline_id]=1&filter[statuses][0][status_id]={stage4}"
+        assert call(selector+f"&filter[custom_fields][{field}][]=B&filter[custom_fields][{field}][]=A",**filter_headers)["_embedded"]["leads"][0]["id"]==deal
+        call(selector+f"&filter[custom_fields][{field}]=B",**filter_headers,status=204)
+        call(selector.replace(f"status_id]={stage4}","status_id]=999999"),**filter_headers,status=204)
+        assert call(selector+"&filter[statuses][1][pipeline_id]=1",**filter_headers)["_embedded"]["leads"]
+        call("v4/tasks?filter[state]=overdue&filter[pipeline_id]=999999&filter[complete_till][from]=1",**filter_headers,status=204)
+        call("v4/events?filter[value_after][leads_statuses][0][status_id]=999999",**filter_headers,status=204)
+        assert call("v4/events?filter[value_after][leads_statuses][0][pipeline_id]=1",**filter_headers)["_embedded"]["events"]
         page4=call(f"v4/leads?limit=1&with_total=1&filter[id][]={deal}&filter[id][]={quick}&order[id]=asc",**sync_headers)
         assert page4["_total_items"]==2 and page4["_embedded"]["leads"][0]["id"]==deal
         assert call(page4["_links"]["next"]["href"].removeprefix("/api/"),**sync_headers)["_embedded"]["leads"][0]["id"]==quick

@@ -5,6 +5,7 @@ use super::*;
 mod aggregate;
 mod communications;
 mod fields;
+mod nested;
 mod records;
 mod report;
 const BAD: &str = "Проверьте параметры API v4";

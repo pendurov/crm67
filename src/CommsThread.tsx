@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 import type { Communication, Contact } from './types/api.ts';
 type Person = Pick<Contact, 'id' | 'name'>;
 type Props = {
@@ -37,7 +38,7 @@ const QUOTE_CHARS = 80;
 const isImage = (mime: string) => /^image\/(png|jpeg|gif|webp)$/.test(mime || '');
 
 // файлы, которые прислал собеседник: лежат у сервиса, CRM отдаёт их своим маршрутом (картинки — уменьшенными)
-function ServiceFiles({ row }: { row: Communication }) {
+export function ServiceFiles({ row }: { row: Communication }) {
   const files = row.external_files || [];
   if (!files.length) return null;
   return (

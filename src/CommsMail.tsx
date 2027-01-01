@@ -1,3 +1,5 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+import { ServiceFiles } from './CommsThread.tsx';
 import type { Communication, MailHeaders, CurrentUser, Contact } from './types/api.ts';
 type Entry = {
   item: Communication;
@@ -64,6 +66,7 @@ function MailText({ row, full }: { row: Communication; full: boolean }) {
         </>
       )}
       <AttachmentThumbs files={row.attachments || []} />
+      <ServiceFiles row={row} />
     </>
   );
 }

@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, parse_qs, urlsplit
 
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
@@ -56,7 +56,14 @@ def transfer(path, data=None, status=200, name="Test%20file.txt"):
 deliveries = []
 class Receiver(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        assert self.path in ("/sample","/photo")
+        if self.path.startswith("/hook/files/att-1?"):
+            q=parse_qs(urlsplit(self.path).query)
+            expires=q["expires"][0]
+            assert 0<int(expires)-time.time()<=301
+            data=f"crm67-file\nproject\natt-1\n{expires}".encode()
+            assert q["signature"][0]==hmac.new(ht["secret"].encode(),data,hashlib.sha256).hexdigest()
+        else:
+            assert self.path in ("/sample","/photo")
         payload=png if self.path=="/photo" else b"sample"
         self.send_response(200)
         self.send_header("Content-Type","audio/mpeg")
@@ -998,7 +1005,15 @@ with tempfile.TemporaryDirectory() as work:
         event=dict(channel="telegram",peer="ht:42",text="Request",direction="incoming",external_id="ht-1")
         got=call("v1/messages",event,status=201,**ht_auth)
         assert got["inbox_lead_id"] and got==call("v1/messages",event,**ht_auth)
+        with_file=dict(event,external_id="ht-file",attachments=[dict(file,id="att-1",url="https://expired.invalid/test")])
+        got=call("v1/messages",with_file,status=201,**ht_auth)
+        media_path=f"communications/{got['id']}/files/0"
+        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+        conn.request("GET","/api/"+media_path,headers={"Cookie":cookie})
+        assert conn.getresponse().read()==b"sample"
+        conn.close()
         call(hosted+"/project",dict(active=False))
+        call(media_path,status=404)
         assert not call(hosted)[0]["state"]["active"]
         letter={"channel":"email","message_id":"<start@remote.test>","direction":"incoming",
                 "from":"Buyer <buyer@remote.test>","to":["sales@example.test"],"subject":"Quote","text":"Hello"}
@@ -1009,7 +1024,7 @@ with tempfile.TemporaryDirectory() as work:
         call(hosted+"/sales",setup)
         first=call("v1/messages",letter,status=201,**mail_auth)
         assert first["inbox_lead_id"] and call("v1/messages",letter,**mail_auth)==first
-        received=call("v1/messages",dict(letter,deal_id=moving,message_id="quote@test"),status=201,**mail_auth)
+        received=call("v1/messages",dict(letter,deal_id=moving,message_id="quote@test",attachments=[file]),status=201,**mail_auth)
         second=call("v1/messages",dict(letter,in_reply_to="<quote@test>",message_id="again@test"),status=201,**mail_auth)
         assert second["deal_id"]==moving
         row=next(v for v in call(f"deals/{moving}")["communications"] if v["id"]==second["id"])

@@ -44,7 +44,7 @@ impl Request {
         if self.user().is_some() {
             return Err("Нет прав".into());
         }
-        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task,'box',l.mailbox,'personal',l.mail_personal,'owner',l.mail_owner_id,'inbox',l.mail_inbox)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
+        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task,'hosted',l.hosted_id,'box',l.mailbox,'personal',l.mail_personal,'owner',l.mail_owner_id,'inbox',l.mail_inbox)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
             .bind(key).fetch_optional(&mut *self.tx).await?.ok_or("Нет прав")?;
         let link: Value = serde_json::from_str(&raw)?;
         let id = link["id"].as_i64().ok_or(BAD)?;
@@ -113,28 +113,7 @@ impl Request {
             255,
         )?;
         let body = text(b, if call { "comment" } else { "text" }, 10000)?;
-        let mut files = vec![];
-        if !b["attachments"].is_null() {
-            for item in b["attachments"]
-                .as_array()
-                .filter(|v| v.len() <= 20)
-                .ok_or(BAD)?
-            {
-                let url = text(item, "url", 4096)?;
-                if call || !crm_core::egress::media_url(url) {
-                    return Err(BAD.into());
-                }
-                let size = &item["size"];
-                if !size.is_null()
-                    && !size
-                        .as_i64()
-                        .is_some_and(|v| (0..=9_007_199_254_740_991).contains(&v))
-                {
-                    return Err(BAD.into());
-                }
-                files.push(json!({"url":url,"name":text(item,"name",255)?,"mime":text(item,"mime",127)?,"size":size}));
-            }
-        }
+        let files = attachments(b, call, !link["hosted"].is_null())?;
         let recording = match text(b, "recording_url", 4096)? {
             "" => None,
             url if call && crm_core::egress::media_url(url) => Some(url),
@@ -359,4 +338,45 @@ impl Request {
         }
         Ok(())
     }
+}
+
+pub(super) fn file_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+}
+pub(super) fn attachments(b: &Value, call: bool, hosted: bool) -> Result<Vec<Value>> {
+    let mut files = vec![];
+    if !b["attachments"].is_null() {
+        for item in b["attachments"]
+            .as_array()
+            .filter(|v| v.len() <= 20)
+            .ok_or(BAD)?
+        {
+            let url = text(item, "url", 4096)?;
+            let key = if hosted && !item["id"].is_null() {
+                let id = text(item, "id", 128)?;
+                if !file_id(id) {
+                    return Err(BAD.into());
+                }
+                Some(id)
+            } else {
+                None
+            };
+            if call || (key.is_none() && !crm_core::egress::media_url(url)) {
+                return Err(BAD.into());
+            }
+            let size = &item["size"];
+            if !size.is_null()
+                && !size
+                    .as_i64()
+                    .is_some_and(|v| (0..=9_007_199_254_740_991).contains(&v))
+            {
+                return Err(BAD.into());
+            }
+            files.push(json!({"url":key.is_none().then_some(url),"hosted_file":key,"name":text(item,"name",255)?,"mime":text(item,"mime",127)?,"size":size}));
+        }
+    }
+    Ok(files)
 }

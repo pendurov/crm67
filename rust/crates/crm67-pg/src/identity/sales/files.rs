@@ -281,6 +281,28 @@ impl Accounts {
         } else {
             return Err(missing.into());
         }
+        let mut url = url;
+        if let Some(n) = index {
+            let resource:Option<(String,String,String,String)>=query_as("SELECT l.hosted_id,w.url,w.secret,c.external_files_json->$2::int->>'hosted_file' FROM deal_communications c
+              JOIN integration_links l ON l.id=c.integration_id JOIN webhook_endpoints w ON w.id=l.webhook_endpoint_id
+              WHERE c.id=$1 AND l.hosted_id IS NOT NULL AND l.active=1 AND w.active=1 AND c.external_files_json->$2::int->>'hosted_file' IS NOT NULL")
+                .bind(id).bind(n).fetch_optional(&mut *r.tx).await?;
+            if let Some((binding, base, secret, file)) = resource {
+                if !bridge::file_id(&file) {
+                    return Err(missing.into());
+                }
+                let exp = now() / 1000 + 300;
+                let data = format!("crm67-file\n{binding}\n{file}\n{exp}");
+                let sig: String = auth::hmac_sha256(secret.as_bytes(), data.as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect();
+                url = Some(format!(
+                    "{}/files/{file}?expires={exp}&signature={sig}",
+                    base.trim_end_matches('/')
+                ));
+            }
+        }
         Ok((
             actor,
             url.filter(|s| crm_core::egress::media_url(s))

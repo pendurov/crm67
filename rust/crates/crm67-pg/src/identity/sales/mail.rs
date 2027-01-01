@@ -58,6 +58,7 @@ if dir!=direction{return Err(BAD.into())}
 if dir=="outgoing"{self.bridge_status(link,id,&json!({"status":msg.status,"error":msg.error_text})).await?;}
 return Ok((200,receipt(id,d,a)))
 }
+        let files = bridge::attachments(b, false, !l["hosted"].is_null())?;
         let mut deal = b["deal_id"].as_i64();
         let mut lead = None;
         let mut contact = b["contact_id"].as_i64();
@@ -147,9 +148,9 @@ return Ok((200,receipt(id,d,a)))
         } else {
             None
         };
-        let id=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,user_id,kind,direction,subject,body,created_at,source,integration_id,external_id,channel,peer,conv_key,contact_id,status,thread_key,meta_json,reply_to_id,seen_at,error_text)
-VALUES($1,$2,$3,'email',$4,$5,$6,coalesce($7,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')),'integration',$8,$9,'email',$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18) RETURNING id")
-.bind(deal).bind(lead).bind(actor).bind(dir).bind(msg.subject).bind(msg.text).bind(msg.created_at).bind(link).bind(&msg.id).bind(peer).bind(conv).bind(contact).bind(msg.status).bind(key).bind(meta.to_string()).bind(reply).bind(seen).bind(msg.error_text).fetch_one(&mut *self.tx).await?;
+        let id=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,user_id,kind,direction,subject,body,created_at,source,integration_id,external_id,channel,peer,conv_key,contact_id,status,thread_key,meta_json,reply_to_id,seen_at,error_text,external_files_json)
+VALUES($1,$2,$3,'email',$4,$5,$6,coalesce($7,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')),'integration',$8,$9,'email',$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,$19::jsonb) RETURNING id")
+.bind(deal).bind(lead).bind(actor).bind(dir).bind(msg.subject).bind(msg.text).bind(msg.created_at).bind(link).bind(&msg.id).bind(peer).bind(conv).bind(contact).bind(msg.status).bind(key).bind(meta.to_string()).bind(reply).bind(seen).bind(msg.error_text).bind(json!(files).to_string()).fetch_one(&mut *self.tx).await?;
         Ok((201, receipt(id, deal, lead)))
     }
 }

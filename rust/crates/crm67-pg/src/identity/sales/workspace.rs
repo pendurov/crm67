@@ -153,7 +153,23 @@ impl Accounts {
             .request(h, &Method::POST, "/api/me", "local", &route)
             .await?;
         let me = req.user().ok_or("Нет прав")?.id;
-        let result = if resource == "me/report-prefs" {
+        let result = if resource == "me/entity-columns" {
+            let kind = b["kind"]
+                .as_str()
+                .filter(|s| matches!(*s, "contact" | "company" | "all"))
+                .ok_or("Проверьте список")?;
+            let columns = b["columns"]
+                .as_array()
+                .filter(|a| {
+                    !a.is_empty()
+                        && a.len() <= 100
+                        && a.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 120))
+                })
+                .ok_or("Проверьте столбцы")?;
+            query("INSERT INTO entity_list_columns(user_id,kind,columns_json) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,kind) DO UPDATE SET columns_json=excluded.columns_json")
+                .bind(me).bind(kind).bind(serde_json::to_string(columns)?).execute(&mut *req.tx).await?;
+            json!({"columns":columns})
+        } else if resource == "me/report-prefs" {
             if !b["state"].is_object() {
                 return Err("Проверьте фильтры отчётов".into());
             }
@@ -192,6 +208,15 @@ impl Request {
             "deals/next-number" if can(u, DEALS_CREATE) => {
                 let n:i64=query_scalar("SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('deals','id')::regclass)+1,(SELECT coalesce(max(id),0)+1 FROM deals))").fetch_one(&mut *self.tx).await?;
                 Ok(json!({"number":n}))
+            }
+            "me/custom-skin" => {
+                let me = u.id;
+                let raw: Option<String> =
+                    query_scalar("SELECT skin_json::text FROM user_skins WHERE user_id=$1")
+                        .bind(me)
+                        .fetch_optional(&mut *self.tx)
+                        .await?;
+                Ok(json!({"skin":raw.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}))
             }
             "me/report-prefs" => {
                 let me = u.id;

@@ -1,0 +1,148 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use super::*;
+use std::collections::HashMap;
+
+// A task can be visible through its assignee even when the deal itself is hidden.
+const SCOPE: &str = "WITH visible AS NOT MATERIALIZED (
+    SELECT d.id,d.contact_id,d.company_id,d.stage_id FROM deals d JOIN stages s ON s.id=d.stage_id
+    WHERE d.deleted_at IS NULL AND ($1::bigint[] IS NULL OR d.owner_id=ANY($1))
+    AND ($2::bigint[] IS NULL OR s.pipeline_id=ANY($2))
+), todo AS NOT MATERIALIZED (
+    SELECT t.* FROM tasks t WHERE t.deleted_at IS NULL AND (
+        ($3 AND (($1 IS NULL AND $2 IS NULL) OR EXISTS(SELECT FROM visible v WHERE v.id=t.deal_id)))
+        OR (NOT $4 AND (t.owner_id=$5 OR ($3 AND t.owner_id=ANY($1)))))
+)";
+
+impl Request {
+    pub async fn task_facets(&mut self) -> Result<Value> {
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нет прав")?;
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let sql=format!("{SCOPE}
+            SELECT jsonb_build_object(
+                'types',ARRAY(SELECT DISTINCT task_type FROM todo ORDER BY task_type),
+                'authors',ARRAY(SELECT jsonb_build_object('id',u.id,'name',u.name) FROM users u WHERE u.id IN(SELECT created_by FROM todo) ORDER BY u.name),
+                'stages',ARRAY(SELECT jsonb_build_object('id',s.id,'name',s.name,'pipeline_id',p.id,'pipeline_name',p.name)
+                    FROM stages s JOIN pipelines p ON s.pipeline_id=p.id
+                    WHERE s.id IN(SELECT v.stage_id FROM todo t JOIN visible v ON v.id=t.deal_id)
+                    ORDER BY p.sort_order,s.sort_order))::text");
+        let raw: String = query_scalar(&sql)
+            .bind(people)
+            .bind(u.pipeline_ids.clone())
+            .bind(can(u, SEE_NOTES))
+            .bind(u.role_kind == "guest")
+            .bind(u.id)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        let mut v: Value = serde_json::from_str(&raw)?;
+        if !details && let Some(types) = v["types"].as_array_mut() {
+            for t in types {
+                if let Some(s) = t.as_str() {
+                    *t = json!(crm_core::sql::mask(s))
+                }
+            }
+        }
+        Ok(v)
+    }
+    pub async fn entity_columns(&mut self, kind: &str) -> Result<Value> {
+        let me = self.user().ok_or("Нет прав")?.id;
+        let raw: Option<String> = query_scalar(
+            "SELECT columns_json::text FROM entity_list_columns WHERE user_id=$1 AND kind=$2",
+        )
+        .bind(me)
+        .bind(kind)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let columns = match raw {
+            Some(s) => serde_json::from_str::<Value>(&s)?,
+            None if kind == "company" => json!(["name", "owner", "phone", "email"]),
+            None => json!(["name", "company", "owner", "phone", "email"]),
+        };
+        Ok(json!({"columns":columns}))
+    }
+    pub async fn entities(&mut self, q: &HashMap<String, String>) -> Result<Value> {
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нет прав")?;
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let arg = |k: &str| q.get(k).map_or("", String::as_str);
+        let page = q
+            .get("page")
+            .map_or(Some(1), |s| s.parse::<i64>().ok())
+            .filter(|n| (1..=100000).contains(n))
+            .ok_or("Проверьте страницу")?;
+        let size = q
+            .get("page_size")
+            .map_or(Some(50), |s| s.parse::<i64>().ok())
+            .filter(|n| matches!(n, 25 | 50 | 100))
+            .ok_or("Проверьте размер страницы")?;
+        if !matches!(arg("kind"), "contact" | "company" | "all")
+            || !matches!(arg("preset"), "" | "overdue" | "no_tasks" | "no_deals")
+        {
+            return Err("Проверьте фильтр".into());
+        }
+        if !details && (!arg("q").is_empty() || !arg("tag").is_empty()) {
+            return Err("Нет прав".into());
+        }
+        let sql=format!("{SCOPE}, links AS NOT MATERIALIZED (
+            SELECT 'company' AS kind,company_id AS entity,id FROM visible WHERE company_id IS NOT NULL
+            UNION ALL SELECT 'contact',contact_id,id FROM visible WHERE contact_id IS NOT NULL
+            UNION ALL SELECT 'contact',l.contact_id,l.deal_id FROM deal_contacts l JOIN visible v ON v.id=l.deal_id
+        ), records AS NOT MATERIALIZED (
+            SELECT 'contact' AS _kind,id,name,company_id,owner_id,phone,email,position,'' AS website,tags,created_at FROM contacts WHERE deleted_at IS NULL
+            UNION ALL SELECT 'company',id,name,NULL,owner_id,phone,email,'',website,tags,created_at FROM companies WHERE deleted_at IS NULL
+        ), filtered AS MATERIALIZED (
+            SELECT r._kind,r.id,r.created_at FROM records r
+            WHERE ($6 OR (NOT $4 AND owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id))
+                AND ($7='all' OR r._kind=$7) AND ($8='' OR coalesce(r.owner_id::text,'unassigned')=$8)
+                AND ($9='' OR strpos(lower(concat_ws(' ',r.name,r.phone,r.email,r.website,r.position)),lower($9))>0)
+                AND ($10='' OR EXISTS(SELECT FROM unnest(string_to_array(r.tags,',')) tag WHERE lower(trim(tag))=lower($10)))
+                AND ($11='' OR r.created_at>=crm67_due($11)) AND ($12='' OR r.created_at<crm67_due($12)+interval '1 day')
+                AND CASE $13 WHEN '' THEN true WHEN 'no_deals' THEN NOT EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id)
+                    ELSE ($13='overdue')=EXISTS(SELECT FROM todo t WHERE t.completed_at IS NULL AND ($13<>'overdue' OR crm67_due(t.due_at)<now())
+                        AND ((r._kind='contact' AND t.contact_id=r.id) OR (r._kind='company' AND t.company_id=r.id)
+                        OR t.deal_id IN(SELECT l.id FROM links l WHERE l.entity=r.id AND l.kind=r._kind))) END
+        ), page AS (SELECT * FROM filtered ORDER BY created_at DESC,id DESC,_kind DESC LIMIT $14 OFFSET $15)
+        SELECT (SELECT count(*) FROM filtered),coalesce(jsonb_agg(to_jsonb(r)||jsonb_build_object(
+          'company_name',co.name,'owner_name',u.name,'custom_values',coalesce(
+          (SELECT jsonb_object_agg(f.id,v.value)::text FROM custom_field_values v JOIN custom_fields f ON f.id=v.field_id
+           WHERE f.entity_type=r._kind AND v.entity_id=r.id AND f.api_only=0 AND $16),'{{}}'))
+          ORDER BY r.created_at DESC,r.id DESC,r._kind DESC),'[]')::text
+          FROM page JOIN records r ON page.id=r.id AND page._kind=r._kind
+          LEFT JOIN users u ON u.id=r.owner_id LEFT JOIN companies co ON co.id=r.company_id AND co.deleted_at IS NULL
+          AND ($6 OR (NOT $4 AND co.owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind='company' AND l.entity=co.id))");
+        let (total, raw): (i64, String) = query_as(&sql)
+            .bind(people)
+            .bind(u.pipeline_ids.clone())
+            .bind(can(u, SEE_NOTES))
+            .bind(u.role_kind == "guest")
+            .bind(u.id)
+            .bind(can(u, SECTION_BASE))
+            .bind(arg("kind"))
+            .bind(arg("owner_id"))
+            .bind(arg("q"))
+            .bind(arg("tag"))
+            .bind(arg("created_from"))
+            .bind(arg("created_to"))
+            .bind(arg("preset"))
+            .bind(size)
+            .bind(size * (page - 1))
+            .bind(details)
+            .fetch_one(&mut *self.tx)
+            .await?;
+        let mut items: Vec<Value> = serde_json::from_str(&raw)?;
+        if !details {
+            for row in &mut items {
+                row["phone"] = json!("");
+                row["email"] = json!("");
+                for k in ["name", "company_name", "website", "position", "tags"] {
+                    if let Some(s) = row[k].as_str() {
+                        row[k] = json!(crm_core::sql::mask(s))
+                    }
+                }
+            }
+        }
+        Ok(
+            json!({"items":items,"page":page,"page_size":size,"total":total,"pages":((total+size-1)/size).max(1)}),
+        )
+    }
+}

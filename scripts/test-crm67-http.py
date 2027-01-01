@@ -78,6 +78,12 @@ with tempfile.TemporaryDirectory() as work:
         call(f"{base}/{first}", dict(done=True), "PATCH")
         assert call("tasks")[0]["checklist_done"] == 1
         assert len(call(f"{base}/{first}", method="DELETE")["items"]) == 1
+        assert call("tasks/facets")["stages"][0]["id"] == 1
+        assert call("entity-list?kind=all")["total"] == 2
+        assert not call("entity-list?kind=contact&preset=no_deals")["items"]
+        assert call("entity-list?kind=contact&preset=overdue")["items"][0]["id"] == contact
+        call("me/entity-columns", dict(kind="contact", columns=["name","phone"]), "PUT")
+        assert call("me/entity-columns?kind=contact")["columns"] == ["name","phone"]
         assert call("tasks/counts?important=1&owners=1")["overdue"] == 1
         assert not call("tasks?owners=2")
         assert call("tasks?state=today&today=2019-12-31~2020-01-02")[0]["id"] == task

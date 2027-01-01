@@ -220,7 +220,7 @@ async fn dispatch(
         || (m == Method::PUT
             && matches!(
                 resource,
-                "me/theme" | "me/lang" | "me/skin" | "me/report-prefs"
+                "me/theme" | "me/lang" | "me/skin" | "me/report-prefs" | "me/entity-columns"
             ))
     {
         drop(req);
@@ -389,8 +389,15 @@ async fn dispatch(
             "reports" if q.get("tab").is_some_and(|s| s == "ceo") => {
                 return Ok(ok(req.director(q).await?));
             }
-            "me/report-prefs" | "deals/next-number" | "settings" | "deal-field-order"
-            | "deal-fields-shown" | "tag-colors" | "notifications" => {
+            "entity-list" => return Ok(ok(req.entities(q).await?)),
+            "me/entity-columns" => {
+                return Ok(ok(req
+                    .entity_columns(q.get("kind").map_or("all", String::as_str))
+                    .await?));
+            }
+            "tasks/facets" => return Ok(ok(req.task_facets().await?)),
+            "me/custom-skin" | "me/report-prefs" | "deals/next-number" | "settings"
+            | "deal-field-order" | "deal-fields-shown" | "tag-colors" | "notifications" => {
                 return Ok(ok(req.preferences(resource).await?));
             }
             // The SQLite updater cannot install releases in PostgreSQL mode.

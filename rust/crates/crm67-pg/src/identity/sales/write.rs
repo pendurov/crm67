@@ -93,7 +93,11 @@ impl Accounts {
         for attempt in 0..3 {
             let result = async {
                 let mut req = self.request(h, &method, &path, "local", &route).await?;
-                let saved = req.save(kind, id, body).await?;
+                let saved = if kind == Kind::Deal && id.is_none() {
+                    req.create_deal(body).await?
+                } else {
+                    req.save(kind, id, body).await?
+                };
                 req.tx.commit().await?;
                 Ok(saved)
             }
@@ -112,6 +116,62 @@ fn retryable(result: &Result<i64>) -> bool {
 }
 
 impl Request {
+    async fn create_deal(&mut self, body: &Value) -> Result<i64> {
+        let mut data = body.clone();
+        let fields = data.as_object_mut().ok_or("Проверьте сделку")?;
+        let mut take = |key: &str, max: usize| -> Result<String> {
+            match fields.remove(key) {
+                Some(value) => Ok(clean(&value, max)?.to_string()),
+                None => Ok(String::new()),
+            }
+        };
+        let company = take("company_name", 255)?;
+        let address = take("company_address", 500)?;
+        let name = take("contact_name", 255)?;
+        let phone = take("contact_phone", 80)?;
+        let email = take("contact_email", 254)?;
+        let make_contact = !name.is_empty() || !phone.is_empty() || !email.is_empty();
+        if !company.is_empty() || make_contact {
+            let u = self.user().ok_or("Нет прав")?;
+            if !can(u, CONTACTS_CREATE) {
+                return Err("Нет прав".into());
+            }
+            let owner = if can(u, SECTION_BASE) {
+                data["owner_id"].as_i64().unwrap_or(u.id)
+            } else {
+                u.id
+            };
+            if !company.is_empty() {
+                if !data["company_id"].is_null() {
+                    return Err("Проверьте компанию".into());
+                }
+                let id = self
+                    .save(
+                        Kind::Company,
+                        None,
+                        &json!({"name":company,"address":address,"owner_id":owner}),
+                    )
+                    .await?;
+                data["company_id"] = id.into();
+            }
+            if make_contact {
+                if !data["contact_id"].is_null() {
+                    return Err("Проверьте контакт".into());
+                }
+                let id = self
+                    .save(
+                        Kind::Contact,
+                        None,
+                        &json!({"name":name,"phone":phone,"email":email,
+                    "company_id":data["company_id"],"owner_id":owner}),
+                    )
+                    .await?;
+                data["contact_id"] = id.into();
+            }
+        }
+        self.save(Kind::Deal, None, &data).await
+    }
+
     pub(super) async fn save(&mut self, kind: Kind, id: Option<i64>, body: &Value) -> Result<i64> {
         let actor = self.user().ok_or("Недостаточно прав")?.id;
         let (table, label) = kind.names();

@@ -247,6 +247,23 @@ async fn dispatch(
                 }
                 return Ok(ok(json!({"ok":true})));
             }
+            ["deals", "quick"] => {
+                drop(req);
+                return Ok(ok(json!({"id":db.save_sales(h,Kind::Deal,None,b).await?})));
+            }
+            ["me", "password"] => {
+                drop(req);
+                return Ok(
+                    if db
+                        .change_password(h, field("current").into(), field("next").into())
+                        .await?
+                    {
+                        ok(json!({"ok":true}))
+                    } else {
+                        error(400, "Проверьте пароль")
+                    },
+                );
+            }
             ["inbox"] => {
                 drop(req);
                 return Ok(ok(db.lead(h, None, "create", b).await?));
@@ -284,8 +301,8 @@ async fn dispatch(
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
-            "settings" | "deal-field-order" | "deal-fields-shown" | "tag-colors"
-            | "notifications" => return Ok(ok(req.preferences(resource).await?)),
+            "deals/next-number" | "settings" | "deal-field-order" | "deal-fields-shown"
+            | "tag-colors" | "notifications" => return Ok(ok(req.preferences(resource).await?)),
             // The SQLite updater cannot install releases in PostgreSQL mode.
             "updates/badge" => return Ok(ok(json!({"available":false,"due":false}))),
             "me" => return Ok(ok(req.profile()?)),

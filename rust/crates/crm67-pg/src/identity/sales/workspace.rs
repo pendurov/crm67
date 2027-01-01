@@ -20,6 +20,15 @@ impl Request {
         let details = can(u, SEE_CONTACT_DETAILS);
         let pipes = u.pipeline_ids.clone();
         let sql = match resource {
+            "loss-reasons" => {
+                "SELECT id,name,position,hidden FROM loss_reasons ORDER BY position,id"
+            }
+            "roles" if u.role_kind == "owner" => {
+                "SELECT r.id,r.name,r.kind,r.builtin,r.rights_json AS rights,r.deal_scope,r.pipeline_scope,(SELECT count(*) FROM users WHERE role_id=r.id) AS users FROM roles r ORDER BY id"
+            }
+            "users" if u.role_kind == "owner" => {
+                "SELECT u.id,u.name,u.group_id,u.email,u.disabled_at,u.access_until,u.role_id,r.name AS role_name,r.kind AS role_kind,ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipeline_ids FROM users u JOIN roles r ON r.id=u.role_id ORDER BY u.id"
+            }
             "pipelines" => {
                 "SELECT * FROM pipelines WHERE $2 IS NULL OR id=ANY($2) ORDER BY sort_order,id"
             }
@@ -173,6 +182,10 @@ impl Request {
     pub async fn preferences(&mut self, resource: &str) -> Result<Value> {
         let u = self.user().ok_or("Нет прав")?;
         match resource {
+            "deals/next-number" if can(u, DEALS_CREATE) => {
+                let n:i64=query_scalar("SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('deals','id')::regclass)+1,(SELECT coalesce(max(id),0)+1 FROM deals))").fetch_one(&mut *self.tx).await?;
+                Ok(json!({"number":n}))
+            }
             "settings" => {
                 let raw:String=query_scalar("SELECT coalesce(jsonb_object_agg(key,value),'{}')::text FROM app_settings WHERE key IN ('name','lang','currency','public_url')").fetch_one(&mut *self.tx).await?;
                 let data: Value = serde_json::from_str(&raw)?;

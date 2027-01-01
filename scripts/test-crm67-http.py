@@ -106,6 +106,12 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{converted}")["name"] == "Request"
         call(f"inbox/{lead}/accept", dict(stage_id=1), status=409)
         assert len(call("deals")) == 2
+        quick = call("deals/quick", dict(name="Quick", stage_id=1, company_name="Store",
+                                        contact_name="Ivan", contact_email="ivan@example.test"))["id"]
+        assert call(f"deals/{quick}")["contacts"][0]["name"] == "Ivan"
+        call("deals/quick", dict(stage_id=1, company_name="Rollback",
+                                contact_email="ivan@example.test"), status=409)
+        assert not call("companies?q=Rollback")
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

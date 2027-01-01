@@ -70,8 +70,14 @@ with tempfile.TemporaryDirectory() as work:
         card = call(f"deals/{deal}")
         assert card["notes"][0]["body"] == "Hello"
         assert card["communications"][0]["body"] == "Text"
-        task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True))["id"]
+        task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True, attachment_ids=[], checklist=["First"]))["id"]
         assert call("tasks")[0]["id"] == task
+        base = f"tasks/{task}/checklist"
+        first = call(base)["items"][0]["id"]
+        call(base, dict(text="Second"))
+        call(f"{base}/{first}", dict(done=True), "PATCH")
+        assert call("tasks")[0]["checklist_done"] == 1
+        assert len(call(f"{base}/{first}", method="DELETE")["items"]) == 1
         assert call("tasks/counts?important=1&owners=1")["overdue"] == 1
         assert not call("tasks?owners=2")
         assert call("tasks?state=today&today=2019-12-31~2020-01-02")[0]["id"] == task

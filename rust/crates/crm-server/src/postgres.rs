@@ -156,7 +156,9 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
-                "Заявка уже обработана" | "Запись с такими реквизитами уже существует" => {
+                "Задача выполнена"
+                | "Заявка уже обработана"
+                | "Запись с такими реквизитами уже существует" => {
                     error(409, &msg)
                 }
                 _ if msg == "Ответственный недоступен"
@@ -248,6 +250,18 @@ async fn dispatch(
                 .ok_or("Проверьте номер")?;
             return Ok(ok(json!(req.access_history(target, id).await?)));
         }
+    }
+    if let ["tasks", task, "checklist", tail @ ..] = parts.as_slice()
+        && tail.len() <= 1
+    {
+        drop(req);
+        let id = task.parse().map_err(|_| "Проверьте номер")?;
+        let item = tail
+            .first()
+            .map(|s| s.parse())
+            .transpose()
+            .map_err(|_| "Проверьте номер")?;
+        return Ok(ok(db.checklist(h, id, item, m, b).await?));
     }
     let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
     let pipeline = number("pipeline_id");
@@ -436,7 +450,37 @@ async fn dispatch(
         let saved = if let Some(kind) = kind {
             db.save_sales(h, kind, id, b).await?
         } else {
-            db.save_task(h, id, b).await?
+            let mut input = b.clone();
+            if let Some(obj) = input.as_object_mut() {
+                if id.is_some() {
+                    obj.remove("checklist");
+                }
+                obj.retain(|k, _| {
+                    matches!(
+                        k.as_str(),
+                        "title"
+                            | "task_type"
+                            | "due_at"
+                            | "duration_minutes"
+                            | "all_day"
+                            | "important"
+                            | "owner_id"
+                            | "deal_id"
+                            | "contact_id"
+                            | "company_id"
+                            | "completed"
+                            | "result"
+                            | "checklist"
+                            | "attachment_ids"
+                    )
+                });
+                if let Some(n) = obj.get("important").and_then(Value::as_i64)
+                    && matches!(n, 0 | 1)
+                {
+                    obj.insert("important".into(), json!(n == 1));
+                }
+            }
+            db.save_task(h, id, &input).await?
         };
         return Ok(ok(json!({"id":saved})));
     }

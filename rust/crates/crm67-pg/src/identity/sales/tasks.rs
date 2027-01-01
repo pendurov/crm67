@@ -93,6 +93,15 @@ impl Request {
         let rows: Vec<Value> = serde_json::from_str(&raw)?;
         let mut out = Vec::new();
         for mut item in rows {
+            if !notes {
+                item["checklist"] = json!([]);
+            }
+            if let Some(items) = item["checklist"].as_array() {
+                let total = items.len();
+                let done = items.iter().filter(|v| !v["done_at"].is_null()).count();
+                item["checklist_total"] = json!(total);
+                item["checklist_done"] = json!(done);
+            }
             if !details {
                 for key in ["title", "task_type", "completion_result"] {
                     if let Some(s) = item[key].as_str() {
@@ -171,6 +180,8 @@ impl Accounts {
                         | "company_id"
                         | "completed"
                         | "result"
+                        | "checklist"
+                        | "attachment_ids"
                         | "deleted"
                 )
             })
@@ -194,6 +205,16 @@ impl Accounts {
             .await?;
         let u = req.user().ok_or("Нет прав")?;
         let me = u.id;
+        let items =
+            crm_core::sales_values::checklist_items(&b["checklist"]).ok_or("Проверьте чек-лист")?;
+        if !items.is_empty() && (id.is_some() || !can(u, SEE_NOTES)) {
+            return Err("Нет прав".into());
+        }
+        if b.get("attachment_ids")
+            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
+        {
+            return Err("Проверьте вложения".into());
+        }
         let admin = u.role_kind == "owner";
         let details = can(u, SEE_CONTACT_DETAILS);
         let old: Value = if let Some(n) = id {
@@ -319,6 +340,10 @@ impl Accounts {
                 .fetch_one(&mut *req.tx)
                 .await?
         };
+        if !items.is_empty() {
+            query("INSERT INTO task_checklist_items(task_id,text,sort_order,created_by) SELECT $1,label,n,$2 FROM unnest($3::text[]) WITH ORDINALITY AS entry(label,n)")
+                .bind(saved).bind(me).bind(items).execute(&mut *req.tx).await?;
+        }
         req.tx.commit().await?;
         Ok(saved)
     }
@@ -351,5 +376,107 @@ impl Accounts {
         }
         r.tx.commit().await?;
         Ok(())
+    }
+}
+
+impl Accounts {
+    pub async fn checklist(
+        &self,
+        h: &HeaderMap,
+        task: i64,
+        item: Option<i64>,
+        m: &Method,
+        b: &Value,
+    ) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = if m == Method::GET {
+            Declaration::signed_in()
+        } else {
+            Declaration::need(&[TASKS_EDIT])
+        }
+        .with_handler(());
+        let mut r = self.request(h, m, "/api/tasks", "local", &route).await?;
+        let u = r.user().ok_or("Нет прав")?;
+        let me = u.id;
+        let details = can(u, SEE_CONTACT_DETAILS);
+        if !can(u, SEE_NOTES) {
+            return Err("Нет прав".into());
+        }
+        let before = r
+            .task_rows(Some(task), 0, 1, false, &Params::new())
+            .await?
+            .0
+            .pop()
+            .ok_or("Задача не найдена")?;
+        if m == Method::GET {
+            return Ok(json!({"items":before["checklist"]}));
+        }
+        if !before["completed_at"].is_null() {
+            return Err("Задача выполнена".into());
+        }
+        query("SELECT id FROM tasks WHERE id=$1 FOR UPDATE")
+            .bind(task)
+            .fetch_one(&mut *r.tx)
+            .await?;
+        let label = || {
+            crm_core::sales_values::checklist_item(&b["text"]).ok_or("Проверьте пункт чек-листа")
+        };
+        let affected = match (m, item) {
+            (&Method::POST, None) => {
+                if before["checklist_total"].as_i64().unwrap_or(0) >= 50 {
+                    return Err("Проверьте число пунктов".into());
+                }
+                query("INSERT INTO task_checklist_items(task_id,text,created_by,sort_order) SELECT $1,$2,$3,coalesce(max(sort_order),0)+1 FROM task_checklist_items WHERE task_id=$1")
+                    .bind(task).bind(label()?).bind(me).execute(&mut *r.tx).await?
+            }
+            (&Method::PATCH, Some(n)) => {
+                let text = b.get("text").map(|_| label()).transpose()?;
+                let done = b
+                    .get("done")
+                    .map(|v| v.as_bool().ok_or("Проверьте отметку"))
+                    .transpose()?;
+                if text.is_none() && done.is_none() {
+                    return Err("Проверьте пункт".into());
+                }
+                if text.is_some() && !details {
+                    let old: String = query_scalar(
+                        "SELECT text FROM task_checklist_items WHERE task_id=$1 AND id=$2",
+                    )
+                    .bind(task)
+                    .bind(n)
+                    .fetch_optional(&mut *r.tx)
+                    .await?
+                    .ok_or("Запись не найдена")?;
+                    if crm_core::sql::mask(&old) != old {
+                        return Err("Нет прав".into());
+                    }
+                }
+                query("UPDATE task_checklist_items SET text=coalesce($3,text),
+                       done_at=CASE WHEN $4::boolean IS NULL THEN done_at WHEN $4 THEN $5 ELSE NULL END,
+                       done_by=CASE WHEN $4 IS NULL THEN done_by WHEN $4 THEN $6 ELSE NULL END WHERE task_id=$1 AND id=$2")
+                    .bind(task).bind(n).bind(text).bind(done).bind(crm_core::sales_values::now_iso()).bind(me).execute(&mut *r.tx).await?
+            }
+            (&Method::DELETE, Some(n)) => {
+                query("DELETE FROM task_checklist_items WHERE task_id=$1 AND id=$2")
+                    .bind(task)
+                    .bind(n)
+                    .execute(&mut *r.tx)
+                    .await?
+            }
+            _ => return Err("Проверьте пункт".into()),
+        };
+        if affected.rows_affected() != 1 {
+            return Err("Запись не найдена".into());
+        }
+        let updated = r
+            .task_rows(Some(task), 0, 1, false, &Params::new())
+            .await?
+            .0
+            .pop()
+            .ok_or("Задача не найдена")?;
+        r.tx.commit().await?;
+        Ok(json!({"items":updated["checklist"]}))
     }
 }

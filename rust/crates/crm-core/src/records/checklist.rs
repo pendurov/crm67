@@ -1,13 +1,14 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use crate::{entities, query::Query};
 
 const BAD_ITEM: &str = "Проверьте пункт чек-листа";
-pub(super) fn item(v: &Value) -> Option<&str> {
+pub fn item(v: &Value) -> Option<&str> {
     let s = v.as_str()?.trim_matches(space);
     (1..=300).contains(&s.encode_utf16().count()).then_some(s)
 }
 
-pub(super) fn items(v: &Value) -> Option<Vec<&str>> {
+pub fn items(v: &Value) -> Option<Vec<&str>> {
     if v.is_null() {
         return Some(vec![]);
     }

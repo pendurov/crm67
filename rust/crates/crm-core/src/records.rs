@@ -18,7 +18,7 @@ use std::collections::HashSet;
 pub(crate) mod api;
 mod bulk;
 mod cards;
-mod checklist;
+pub(crate) mod checklist;
 pub mod copy;
 pub(crate) mod csv;
 mod deal;

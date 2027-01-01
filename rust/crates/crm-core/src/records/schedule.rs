@@ -1,13 +1,14 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use crate::query::number;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 
-pub(crate) fn now_iso() -> String {
+pub fn now_iso() -> String {
     DateTime::<Utc>::from(std::time::SystemTime::now()).to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Schedule {
+pub struct Schedule {
     pub due: Option<String>,
     pub duration: i64,
     pub all_day: bool,
@@ -53,7 +54,7 @@ fn zone() -> chrono_tz::Tz {
 }
 
 impl Schedule {
-    pub(super) fn parse(b: &Value, old: &Value) -> Option<Self> {
+    pub fn parse(b: &Value, old: &Value) -> Option<Self> {
         let get = |key: &str| b.get(key).unwrap_or(&old[key]);
         let raw = get("due_at");
         let kept = b.get("due_at").is_none();

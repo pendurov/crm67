@@ -335,7 +335,7 @@ impl Request {
         Ok(row)
     }
 
-    async fn check_owner(&mut self, kind: Kind, owner: Option<i64>) -> Result<()> {
+    pub(super) async fn check_owner(&mut self, kind: Kind, owner: Option<i64>) -> Result<()> {
         let allowed = if kind == Kind::Deal {
             self.people()
                 .await?

@@ -1,0 +1,245 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use super::*;
+use crm_core::sales_values::Schedule;
+
+impl Request {
+    async fn task_rows(
+        &mut self,
+        exact: Option<i64>,
+        after: i64,
+        limit: u16,
+        pending: bool,
+    ) -> Result<Vec<Value>> {
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нужен вход")?;
+        let guest = u.role_kind == "guest";
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let notes = can(u, SEE_NOTES);
+        let owners = if guest {
+            Some(vec![])
+        } else if notes {
+            people.clone().or_else(|| Some(vec![u.id]))
+        } else {
+            Some(vec![u.id])
+        };
+        let all = notes && people.is_none() && u.pipeline_ids.is_none();
+        let pipes = u.pipeline_ids.clone();
+        let rows: Vec<String>=query_scalar(
+            "SELECT (to_jsonb(t)-'attachments_json' || jsonb_build_object('checklist',coalesce(
+                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.sort_order,c.id) FROM task_checklist_items c WHERE c.task_id=t.id),'[]')))::text
+             FROM tasks t WHERE t.deleted_at IS NULL AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
+             AND (NOT $3 OR (t.completed_at IS NULL AND t.due_at IS NOT NULL))
+             AND ($4 OR t.owner_id=ANY($5) OR ($6 AND EXISTS(
+                 SELECT FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=t.deal_id AND d.deleted_at IS NULL
+                 AND ($7::bigint[] IS NULL OR d.owner_id=ANY($7)) AND ($8::bigint[] IS NULL OR s.pipeline_id=ANY($8)))))
+             ORDER BY t.id LIMIT $9")
+            .bind(after).bind(exact).bind(pending).bind(all).bind(owners).bind(notes).bind(people).bind(pipes)
+            .bind(i64::from(limit.clamp(1,200))).fetch_all(&mut *self.tx).await?;
+        let mut out = Vec::new();
+        for row in rows {
+            let mut item: Value = serde_json::from_str(&row)?;
+            if !details {
+                for key in ["title", "task_type", "completion_result"] {
+                    if let Some(s) = item[key].as_str() {
+                        item[key] = json!(crm_core::sql::mask(s))
+                    }
+                }
+                if let Some(items) = item["checklist"].as_array_mut() {
+                    for entry in items {
+                        if let Some(s) = entry["text"].as_str() {
+                            entry["text"] = json!(crm_core::sql::mask(s))
+                        }
+                    }
+                }
+            }
+            for (key, kind) in LINKS {
+                if let Some(n) = item[key].as_i64()
+                    && self.sales_rows(kind, 0, 1, Some(n)).await?.is_empty()
+                {
+                    item[key] = Value::Null;
+                }
+            }
+            out.push(item)
+        }
+        Ok(out)
+    }
+    /// Pending mode returns open, scheduled tasks for the calendar.
+    pub async fn tasks(&mut self, after: i64, limit: u16, pending: bool) -> Result<Vec<Value>> {
+        self.task_rows(None, after, limit, pending).await
+    }
+}
+const LINKS: [(&str, Kind); 3] = [
+    ("deal_id", Kind::Deal),
+    ("contact_id", Kind::Contact),
+    ("company_id", Kind::Company),
+];
+
+impl Accounts {
+    pub async fn save_task(&self, h: &HeaderMap, id: Option<i64>, b: &Value) -> Result<i64> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нужен вход через браузер".into());
+        }
+        let input = b.as_object().ok_or("Проверьте задачу")?;
+        if input.is_empty()
+            || input.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "title"
+                        | "task_type"
+                        | "due_at"
+                        | "duration_minutes"
+                        | "all_day"
+                        | "important"
+                        | "owner_id"
+                        | "deal_id"
+                        | "contact_id"
+                        | "company_id"
+                        | "completed"
+                        | "result"
+                        | "deleted"
+                )
+            })
+        {
+            return Err("Проверьте поля задачи".into());
+        }
+        let delete = b["deleted"] == true;
+        if input.contains_key("deleted") && (!delete || id.is_none() || input.len() != 1) {
+            return Err("Проверьте удаление".into());
+        }
+        let right = if delete {
+            TASKS_DELETE
+        } else if id.is_none() {
+            TASKS_CREATE
+        } else {
+            TASKS_EDIT
+        };
+        let route = Declaration::need(&[right]).with_handler(());
+        let mut req = self
+            .request(h, &Method::POST, "/api/tasks", "local", &route)
+            .await?;
+        let u = req.user().ok_or("Нет прав")?;
+        let me = u.id;
+        let admin = u.role_kind == "owner";
+        let details = can(u, SEE_CONTACT_DETAILS);
+        let old: Value = if let Some(n) = id {
+            if req.task_rows(Some(n), 0, 1, false).await?.is_empty() {
+                return Err("Задача не найдена".into());
+            }
+            let raw:String=query_scalar("SELECT to_jsonb(t)::text FROM tasks t WHERE id=$1 AND deleted_at IS NULL FOR UPDATE").bind(n).fetch_one(&mut *req.tx).await?;
+            if delete {
+                query("UPDATE tasks SET deleted_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),deleted_by=$1 WHERE id=$2").bind(me).bind(n).execute(&mut *req.tx).await?;
+                req.tx.commit().await?;
+                return Ok(n);
+            }
+            serde_json::from_str(&raw)?
+        } else {
+            json!({"owner_id":me,"task_type":"Связаться","title":"","created_by":me,"important":0,"completion_result":""})
+        };
+        let plan = Schedule::parse(b, &old).ok_or("Проверьте срок")?;
+        let mut row = old.clone();
+        for (k, v) in input {
+            row[k] = v.clone()
+        }
+        if id.is_some()
+            && !admin
+            && old["owner_id"] != me
+            && ["owner_id", "due_at", "duration_minutes", "all_day"]
+                .iter()
+                .any(|k| row[*k] != old[*k])
+        {
+            return Err("Изменить срок может исполнитель или владелец".into());
+        }
+        if id.is_none() || row["owner_id"] != old["owner_id"] {
+            let owner = row["owner_id"].as_i64().ok_or("Укажите исполнителя")?;
+            req.check_owner(Kind::Deal, Some(owner)).await?;
+        }
+        for (key, kind) in LINKS {
+            if row[key] != old[key] {
+                for value in [&row[key], &old[key]] {
+                    if !value.is_null()
+                        && req
+                            .sales_rows(kind, 0, 1, Some(value.as_i64().ok_or("Проверьте связь")?))
+                            .await?
+                            .is_empty()
+                    {
+                        return Err("Запись не найдена".into());
+                    }
+                }
+            }
+        }
+        if !row["company_id"].is_null()
+            && (!row["deal_id"].is_null() || !row["contact_id"].is_null())
+        {
+            return Err("Проверьте связи".into());
+        }
+        for (key, max) in [
+            ("title", 500),
+            ("task_type", 50),
+            ("completion_result", 5000),
+        ] {
+            let src = if key == "completion_result" {
+                "result"
+            } else {
+                key
+            };
+            if let Some(v) = b.get(src) {
+                let s = v.as_str().ok_or("Ожидается строка")?.trim();
+                if s.encode_utf16().count() > max {
+                    return Err("Слишком длинное значение".into());
+                }
+                if !details
+                    && let Some(prev) = old[key].as_str()
+                    && crm_core::sql::mask(prev) != prev
+                {
+                    return Err("Поле скрыто".into());
+                }
+                row[key] = json!(s);
+            }
+        }
+        if row["task_type"] == "" {
+            row["task_type"] = json!("Связаться")
+        }
+        if row["title"] == ""
+            && !matches!(row["task_type"].as_str(), Some("пинг" | "Встреча" | "КП"))
+        {
+            return Err("Укажите задачу".into());
+        }
+        if b.get("result").is_some() && b["completed"] != true {
+            return Err("Сначала завершите задачу".into());
+        }
+        if let Some(v) = b.get("completed") {
+            if v.as_bool().ok_or("Проверьте статус")? {
+                if old["completed_at"].is_null() {
+                    row["completed_at"] = json!(crm_core::sales_values::now_iso());
+                }
+            } else {
+                row["completed_at"] = Value::Null;
+                row["completion_result"] = json!("");
+            }
+        }
+        if let Some(v) = b.get("important") {
+            row["important"] = json!(i64::from(v.as_bool().ok_or("Проверьте важность")?))
+        }
+        row["due_at"] = json!(plan.due);
+        row["duration_minutes"] = json!(plan.duration);
+        row["all_day"] = json!(i64::from(plan.all_day));
+        let cols = "title,task_type,deal_id,contact_id,company_id,owner_id,created_by,due_at,duration_minutes,all_day,important,completed_at,completion_result";
+        let select = format!("SELECT {cols} FROM jsonb_populate_record(NULL::tasks,$1::jsonb)");
+        let saved = if let Some(n) = id {
+            query_scalar(&format!(
+                "UPDATE tasks SET ({cols})=({select}) WHERE id=$2 RETURNING id"
+            ))
+            .bind(row.to_string())
+            .bind(n)
+            .fetch_one(&mut *req.tx)
+            .await?
+        } else {
+            query_scalar(&format!("INSERT INTO tasks({cols}) {select} RETURNING id"))
+                .bind(row.to_string())
+                .fetch_one(&mut *req.tx)
+                .await?
+        };
+        req.tx.commit().await?;
+        Ok(saved)
+    }
+}

@@ -241,6 +241,7 @@ async fn sales_parity() -> Result<()> {
         1
     );
     writes(&accounts, &pool).await?;
+    tasks(&accounts, &pool).await?;
     Ok(())
 }
 
@@ -414,5 +415,66 @@ async fn writes(a: &Accounts, pool: &PgPool) -> Result<()> {
             .await?,
         1
     );
+    Ok(())
+}
+
+async fn tasks(a: &Accounts, pool: &PgPool) -> Result<()> {
+    use serde_json::json;
+    let owner = cookie(1);
+    let mgr = cookie(2);
+    let guest = cookie(3);
+    query(
+        r#"UPDATE roles SET rights_json='["tasks.create","tasks.edit"]' WHERE builtin='manager'"#,
+    )
+    .execute(pool)
+    .await?;
+    let task = json!({"title":"Call","owner_id":2,"deal_id":1,"duration_minutes":30,"due_at":"2027-01-03T13:00:00+03:00"});
+    let id = a.save_task(&owner, None, &task).await?;
+    let read = Declaration::signed_in().with_handler(());
+    let mut r = a
+        .request(&mgr, &Method::GET, "/api/tasks", "local", &read)
+        .await?;
+    let rows = r.tasks(0, 20, true).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["due_at"], "2027-01-03T10:00:00.000Z");
+    drop(r);
+    let mut r = a
+        .request(&guest, &Method::GET, "/api/tasks", "local", &read)
+        .await?;
+    assert!(r.tasks(0, 20, false).await?.is_empty());
+    drop(r);
+    assert!(
+        a.save_task(&mgr, Some(id), &json!({"owner_id":5}))
+            .await
+            .is_err()
+    );
+    assert!(
+        a.save_task(&mgr, Some(id), &json!({"duration_minutes":1441}))
+            .await
+            .is_err()
+    );
+    assert!(
+        a.save_task(&guest, Some(id), &json!({"completed":true}))
+            .await
+            .is_err()
+    );
+    a.save_task(&mgr, Some(id), &json!({"completed":true,"result":"Done"}))
+        .await?;
+    let mut r = a
+        .request(&mgr, &Method::GET, "/api/tasks", "local", &read)
+        .await?;
+    assert!(r.tasks(0, 20, true).await?.is_empty());
+    assert_eq!(r.tasks(0, 20, false).await?[0]["completion_result"], "Done");
+    drop(r);
+    a.save_task(&owner, Some(id), &json!({"completed":false,"all_day":true}))
+        .await?;
+    assert!(
+        a.save_task(&mgr, Some(id), &json!({"deleted":true}))
+            .await
+            .is_err()
+    );
+    a.save_task(&owner, Some(id), &json!({"deleted":true}))
+        .await?;
+    assert!(a.save_task(&owner, Some(id), &task).await.is_err());
     Ok(())
 }

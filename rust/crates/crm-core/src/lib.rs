@@ -56,6 +56,7 @@ pub fn space(c: char) -> bool {
 pub mod sales_values {
     pub use crate::records::{
         fields::validate,
+        schedule::{Schedule, now_iso},
         values::{mail, person, phone},
     };
     pub use crate::sql::duplicates::{company, dup_keys, inn, inn_field, person as person_key};

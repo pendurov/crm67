@@ -283,4 +283,5 @@ impl Accounts {
 }
 
 mod tasks;
+mod workspace;
 mod write;

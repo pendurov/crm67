@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Вход: адрес клиента, порядок обработчиков и отметка записи. Дальше отвечает Native.
 mod socket;
 use crate::native::{Native, reply};
@@ -124,6 +125,14 @@ pub async fn serve(
     connections: &GracefulShutdown,
 ) -> io::Result<()> {
     let app = Router::new().fallback(answer).with_state(front);
+    serve_router(listener, app, connections).await
+}
+
+pub async fn serve_router(
+    listener: TcpListener,
+    app: Router,
+    connections: &GracefulShutdown,
+) -> io::Result<()> {
     let mut http = http1::Builder::new();
     // Срок приёма тела задаём отдельно. Выгрузка CSV и ожидание записи могут идти минутами.
     http.timer(TokioTimer::new())

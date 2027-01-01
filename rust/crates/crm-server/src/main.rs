@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 mod body;
 mod budget;
 mod child;
@@ -18,6 +19,7 @@ mod native;
 #[cfg(test)]
 mod node_answers;
 mod picture;
+mod postgres;
 mod queue;
 mod search;
 mod search_worker;
@@ -66,7 +68,6 @@ async fn watch_lag(queue: queue::Queue) {
 }
 
 async fn work(connections: &GracefulShutdown) -> Result<()> {
-    prepare().await?;
     let host = env::var("HOST").unwrap_or_default();
     let host = if host.is_empty() { "127.0.0.1" } else { &host };
     let port = env::var("PORT").unwrap_or_default();
@@ -79,6 +80,15 @@ async fn work(connections: &GracefulShutdown) -> Result<()> {
         value if value.parse::<u32>().is_ok_and(|n| n > 0) => Access::Proxied(value.parse()?),
         _ => return Err("TRUST_PROXY должен быть числом прокси перед CRM".into()),
     };
+    if env::var_os("CRM67_DATABASE_URL").is_some() {
+        let accounts = crm67_pg::identity::Accounts::connect(&env::var("CRM67_DATABASE_URL")?)
+            .await
+            .map_err(|_| "PostgreSQL недоступен или схема не подготовлена")?;
+        let listener = TcpListener::bind((host, port)).await?;
+        println!("CRM 67 PostgreSQL http://{}", listener.local_addr()?);
+        return Ok(front::serve_router(listener, postgres::router(accounts), connections).await?);
+    }
+    prepare().await?;
     let portal = telegram::Portal::from_env()?;
     let listener = TcpListener::bind((host, port)).await?;
     let limit = Limiter::from_env();

@@ -318,3 +318,23 @@ pub use admin::Staff;
 mod password;
 
 pub mod sales;
+
+impl Accounts {
+    pub async fn connect(url: &str) -> Result<Self> {
+        if url.trim().is_empty() {
+            return Err("Пустой адрес PostgreSQL".into());
+        }
+        let pool = sqlx_postgres::PgPoolOptions::new()
+            .max_connections(12)
+            .connect(url)
+            .await?;
+        crate::migrate(&pool).await?;
+        crate::transfer::init(&pool).await?;
+        Ok(Self::new(pool))
+    }
+    pub async fn needs_setup(&self) -> Result<bool> {
+        Ok(query_scalar("SELECT NOT EXISTS(SELECT FROM users)")
+            .fetch_one(&self.pool)
+            .await?)
+    }
+}

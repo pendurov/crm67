@@ -271,6 +271,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "crm-core",
+ "crm67-pg",
  "futures-util",
  "getrandom 0.4.4",
  "httpdate",

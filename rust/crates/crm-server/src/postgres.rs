@@ -1,0 +1,252 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+//! Isolated PostgreSQL runtime. Never delegate an unsupported route to SQLite.
+use axum::{
+    Router,
+    body::to_bytes,
+    extract::{Request, State},
+    http::{HeaderMap, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use crm_core::access::route::Declaration;
+use crm67_pg::{
+    Result,
+    identity::{Accounts, sales::Kind},
+};
+use serde_json::{Value, json};
+use std::{collections::HashMap, sync::Arc, time::Duration};
+
+struct App {
+    db: Accounts,
+    files: Arc<crate::files::Files>,
+    slots: tokio::sync::Semaphore,
+}
+
+pub fn router(db: Accounts) -> Router {
+    Router::new().fallback(answer).with_state(Arc::new(App {
+        db,
+        files: Arc::new(crate::files::Files::from_env()),
+        slots: tokio::sync::Semaphore::new(64),
+    }))
+}
+fn reply(status: u16, v: Value) -> Response {
+    (
+        StatusCode::from_u16(status).unwrap(),
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        v.to_string(),
+    )
+        .into_response()
+}
+fn error(status: u16, s: &str) -> Response {
+    reply(status, json!({"error":s}))
+}
+fn ok(v: Value) -> Response {
+    reply(200, v)
+}
+fn cookie(mut response: Response, token: &str) -> Response {
+    let secure = if std::env::var("COOKIE_SECURE").as_deref() == Ok("1") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let ttl = if token.is_empty() { 0 } else { 2592000 };
+    response.headers_mut().insert(
+        header::SET_COOKIE,
+        format!("today_session={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={ttl}{secure}")
+            .parse()
+            .unwrap(),
+    );
+    response
+}
+async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
+    if let Some(res) = app
+        .files
+        .handle(req.method(), req.uri(), req.headers())
+        .await
+    {
+        return res;
+    }
+    let Ok(_permit) = app.slots.try_acquire() else {
+        return error(503, "Сервер занят");
+    };
+    let (parts, body) = req.into_parts();
+    let h = parts.headers;
+    if h.contains_key(header::AUTHORIZATION) {
+        return error(403, "Нужен вход через браузер");
+    }
+    let method = parts.method;
+    let data = if method == Method::GET {
+        Value::Null
+    } else {
+        if crate::native::site(&h).is_some()
+            || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site")
+        {
+            return error(403, "Недопустимый источник запроса");
+        }
+        let Ok(Ok(bytes)) =
+            tokio::time::timeout(Duration::from_secs(15), to_bytes(body, 1024 * 1024)).await
+        else {
+            return error(413, "Ошибка чтения запроса");
+        };
+        if bytes.is_empty() {
+            json!({})
+        } else {
+            if !h
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.split(';').next() == Some("application/json"))
+            {
+                return error(415, "Ожидается JSON");
+            }
+            let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
+                return error(400, "Проверьте JSON");
+            };
+            value
+        }
+    };
+    let path = parts.uri.path().trim_end_matches('/');
+    let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
+        .into_owned()
+        .collect();
+    match dispatch(&app.db, &method, path, &h, &params, &data).await {
+        Ok(res) => res,
+        Err(e) => {
+            // Never expose SQL diagnostics or row contents over HTTP.
+            let msg = e.to_string();
+            match msg.as_str() {
+                "Нужен вход" | "Нужен вход в систему" => {
+                    error(401, "Войдите в CRM")
+                }
+                "Нет прав" | "Недостаточно прав" | "Нельзя назначить ответственного" => {
+                    error(403, "Нет прав")
+                }
+                "Запись не найдена" | "Задача не найдена" => {
+                    error(404, "Запись не найдена")
+                }
+                "Запись с такими реквизитами уже существует" => {
+                    error(409, &msg)
+                }
+                _ if msg.starts_with("Проверьте ") || msg.starts_with("Укажите ") => {
+                    error(400, &msg)
+                }
+                _ => error(500, "Не удалось выполнить операцию"),
+            }
+        }
+    }
+}
+
+async fn dispatch(
+    db: &Accounts,
+    m: &Method,
+    path: &str,
+    h: &HeaderMap,
+    q: &HashMap<String, String>,
+    b: &Value,
+) -> Result<Response> {
+    let resource = path.strip_prefix("/api/").unwrap_or("");
+    let read = Declaration::signed_in().with_handler(());
+    let field = |k: &str| b[k].as_str().unwrap_or_default();
+    if m == Method::GET && resource == "status" {
+        return Ok(ok(
+            json!({"setup":db.needs_setup().await?,"database":"postgresql"}),
+        ));
+    }
+    if m == Method::POST && matches!(resource, "setup" | "login") {
+        let email = field("email");
+        if resource == "setup" {
+            if !db.needs_setup().await? {
+                return Ok(error(409, "Владелец уже создан"));
+            }
+            db.setup(field("name"), email, field("password").into())
+                .await?;
+        }
+        let Some(token) = db.login(email, field("password").into()).await? else {
+            return Ok(error(401, "Вход отклонён"));
+        };
+        let mut session = HeaderMap::new();
+        session.insert(header::COOKIE, format!("today_session={token}").parse()?);
+        let req = db
+            .request(&session, &Method::GET, "/api/me", "local", &read)
+            .await?;
+        return Ok(cookie(ok(req.profile()?), &token));
+    }
+    if m == Method::POST && resource == "logout" {
+        db.logout(h).await?;
+        return Ok(cookie(ok(json!({"ok":true})), ""));
+    }
+    let mut req = db.request(h, &Method::GET, path, "local", &read).await?;
+    if req.user().is_none() {
+        return Ok(error(401, "Войдите в CRM"));
+    }
+    let parts = resource.split('/').collect::<Vec<_>>();
+    let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
+    let pipeline = number("pipeline_id");
+    let limit = number("limit").unwrap_or(100).clamp(1, 200) as u16;
+    let after = number("after").unwrap_or(0);
+    if m == Method::GET {
+        match resource {
+            "me" => return Ok(ok(req.profile()?)),
+            "deals/board" => {
+                return Ok(ok(req
+                    .board(pipeline, number("per").unwrap_or(50).clamp(0, 200) as u16)
+                    .await?));
+            }
+            "tasks" => return Ok(ok(json!(req.tasks(after, limit, false).await?))),
+            _ => {}
+        }
+        if let ["pipelines", id, "card-layout"] = parts.as_slice() {
+            return Ok(match req.directory("card-layout", id.parse().ok()).await? {
+                Some(v) => ok(v),
+                None => error(404, "Воронка не найдена"),
+            });
+        }
+        if let Some(v) = req.directory(resource, pipeline).await? {
+            return Ok(ok(v));
+        }
+    }
+    let unsupported = || error(501, "Маршрут пока недоступен в PostgreSQL");
+    let (name, id) = match parts.as_slice() {
+        [name] => (*name, None),
+        [name, raw] => match raw.parse::<i64>() {
+            Ok(n) if n > 0 => (*name, Some(n)),
+            _ => return Ok(unsupported()),
+        },
+        _ => return Ok(unsupported()),
+    };
+    let kind = match name {
+        "deals" => Some(Kind::Deal),
+        "contacts" => Some(Kind::Contact),
+        "companies" => Some(Kind::Company),
+        "tasks" => None,
+        _ => return Ok(unsupported()),
+    };
+    if m == Method::GET
+        && let Some(kind) = kind
+    {
+        return Ok(if let Some(id) = id {
+            match req.sales_card(kind, id).await? {
+                Some(v) => ok(v),
+                None => error(404, "Запись не найдена"),
+            }
+        } else {
+            ok(json!(req.sales_page(kind, after, limit).await?))
+        });
+    }
+    drop(req);
+    if (m == Method::POST && id.is_none()) || (m == Method::PATCH && id.is_some()) {
+        let saved = if let Some(kind) = kind {
+            db.save_sales(h, kind, id, b).await?
+        } else {
+            db.save_task(h, id, b).await?
+        };
+        return Ok(ok(json!({"id":saved})));
+    }
+    if m == Method::DELETE && kind.is_none() && id.is_some() {
+        db.save_task(h, id, &json!({"deleted":true})).await?;
+        return Ok(ok(json!({"ok":true})));
+    }
+    Ok(unsupported())
+}

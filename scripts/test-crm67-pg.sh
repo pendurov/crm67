@@ -98,4 +98,8 @@ sqlite3 "$tmp/sales.db" 'UPDATE task_checklist_items SET task_id=70'
 [[ $(sql "INSERT INTO message_templates(name,text) VALUES('Test','Text') RETURNING id") == 89 ]]
 [[ $(sql "SELECT title FROM inbox_leads") == Lead ]]
 if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
+createdb http_test
+export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
+cargo build --locked -q -p crm-server
+python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server"
 echo 'CRM 67 PostgreSQL OK'

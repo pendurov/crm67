@@ -1,0 +1,74 @@
+"""Run only against the disposable cluster created by test-crm67-pg.sh."""
+import http.client
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+
+cookie = ""
+
+
+def call(path, body=None, method=None, status=200, **headers):
+    global cookie
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request(method or ("GET" if body is None else "POST"), "/api/" + path,
+                 None if body is None else json.dumps(body),
+                 {"Content-Type": "application/json", "Cookie": cookie, **headers})
+    res = conn.getresponse()
+    content = res.read()
+    assert res.status == status, (path, res.status, content[:200])
+    if res.getheader("Set-Cookie"):
+        cookie = res.getheader("Set-Cookie").split(";")[0]
+    conn.close()
+    return json.loads(content)
+
+
+with tempfile.TemporaryDirectory() as work:
+    server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
+                              env=dict(os.environ, HOST="127.0.0.1", PORT=str(port)))
+    try:
+        for i in range(150):
+            assert server.poll() is None
+            try:
+                assert call("status") == {"setup": True, "database": "postgresql"}
+                break
+            except ConnectionRefusedError:
+                time.sleep(.1)
+        else:
+            raise TimeoutError("server")
+        call("me", status=401)
+        credentials = dict(email="pg@example.test", password="Example-pass-12345")
+        call("setup", dict(credentials, name="Test"), status=403, Origin="https://other.invalid")
+        assert call("setup", dict(credentials, name="Test"))["role_kind"] == "owner"
+        assert call("me")["email"] == credentials["email"]
+        assert call("status")["setup"] is False
+        for path in ["pipelines", "pipeline-groups", "pipeline-favorites", "users", "user-groups",
+                     "custom-fields", "me/deal-filters", "stages?pipeline_id=1", "tasks", "inbox"]:
+            assert isinstance(call(path), list)
+        company = call("companies", dict(name="Test"))["id"]
+        contact = call("contacts", dict(name="A", company_id=company))["id"]
+        deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact))["id"]
+        call(f"deals/{deal}", dict(price=450), "PATCH")
+        assert call("deals/board?pipeline_id=1")["amount"] == 450
+        assert call(f"deals/{deal}")["contact_ids"] == [contact]
+        task = call("tasks", dict(title="Call", deal_id=deal))["id"]
+        assert call("tasks")[0]["id"] == task
+        call(f"tasks/{task}", method="DELETE")
+        assert not call("tasks")
+        call("unknown", status=501)
+        previous = cookie
+        call("logout", {})
+        cookie = previous
+        call("me", status=401)
+        assert call("login", credentials)["id"] == 1
+        print("CRM 67 HTTP PostgreSQL OK")
+    finally:
+        server.terminate()
+        server.wait(timeout=10)

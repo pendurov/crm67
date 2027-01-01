@@ -146,12 +146,15 @@ COPY --from=telegram --chown=node:node /app/connectors ./connectors
 COPY --from=telegram --chown=node:node --chmod=0700 /app/telegram-data ./telegram-data
 RUN --network=none node -e "import('./connectors/telegram/serve.mjs')"
 
-# Публичное демо, окно отчётов и скрипты нагрузки: они на Node и запускают ту же программу CRM. Пакеты npm им не нужны.
-# Демо собирают с --build-arg VITE_PUBLIC_DEMO=1: без этого признака scripts/public-demo.mjs не стартует
+# Публичное демо со своим временным кластером, без подключения к рабочей базе
 FROM crm AS demo
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-15 && rm -rf /var/lib/apt/lists/*
+ENV PATH=/usr/lib/postgresql/15/bin:$PATH
+USER node
 COPY --from=dependencies /usr/local/bin/node /usr/local/bin/node
-COPY scripts ./scripts
-RUN --network=none node -e "import('./scripts/lib/crm.mjs')"
+COPY scripts/public-demo.mjs ./scripts/
+COPY scripts/lib/free-port.mjs scripts/lib/pg-demo.mjs scripts/lib/server-bin.mjs ./scripts/lib/
 CMD ["node", "scripts/public-demo.mjs"]
 
 # Последняя стадия — то, что собирает docker build . без указания цели

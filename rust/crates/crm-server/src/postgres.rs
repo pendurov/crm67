@@ -348,7 +348,9 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
-                "Шаг пинга — от 1 до 30 рабочих дней" => error(400, &msg),
+                "Подтвердите удаление навсегда" | "Шаг пинга — от 1 до 30 рабочих дней" => {
+                    error(400, &msg)
+                }
                 "Отменить уже нельзя: прошло больше 15 минут или действие уже отменено" => {
                     error(410, &msg)
                 }
@@ -904,6 +906,17 @@ async fn dispatch(
                 return Err("Нет прав".into());
             }
             return Ok(ok(req.migration_view(rest).await?));
+        }
+        (&Method::POST, ["trash", "purge"]) => {
+            drop(req);
+            let dir = crm_core::maintenance::upload_dir().ok_or("Нет каталога")?;
+            let (response, names) = db.purge_trash(h, b).await?;
+            for name in names {
+                if name.len() == 48 && name.bytes().all(|c| c.is_ascii_hexdigit()) {
+                    crate::native::upload::discard(dir.clone(), name).await;
+                }
+            }
+            return Ok(ok(response));
         }
         (&Method::GET, ["trash", "expiring"]) => return Ok(ok(req.old_trash().await?)),
         (&Method::GET, ["notifications"]) => {

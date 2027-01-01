@@ -268,4 +268,3 @@ pub fn run(job: &CsvJob) -> Result<Value, Fail> {
     }
     Ok(json!({"overview": overview(&model, &job.name), "summaries": summaries}))
 }
-

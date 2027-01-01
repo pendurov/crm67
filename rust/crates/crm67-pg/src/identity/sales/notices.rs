@@ -79,7 +79,11 @@ impl Request {
         }
         let u = self.user().ok_or("Нет прав")?;
         let details = can(u, SEE_CONTACT_DETAILS);
-        let raw:Vec<String>=query_scalar(&format!("{OLD} SELECT (to_jsonb(a)||jsonb_build_object('review_only',true))::text FROM aged a ORDER BY deleted_at,kind,id")).fetch_all(&mut *self.tx).await?;
+        let raw: Vec<String> = query_scalar(&format!(
+            "{OLD} SELECT to_jsonb(a)::text FROM aged a ORDER BY deleted_at,kind,id"
+        ))
+        .fetch_all(&mut *self.tx)
+        .await?;
         let mut out = vec![];
         for s in raw {
             let mut item: Value = serde_json::from_str(&s)?;
@@ -106,7 +110,7 @@ impl Request {
                 .fetch_one(&mut *self.tx)
                 .await?;
             if n > 0 {
-                out.push(json!({"id":"trash","title":"Записи в корзине старше 90 дней","text":"Проверьте, какие записи нужно восстановить. Автоматическое удаление отключено.","count":n,"review_only":true}))
+                out.push(json!({"id":"trash","title":"Записи в корзине старше 90 дней","text":"Проверьте, какие записи нужно восстановить. Автоматическое удаление отключено.","count":n}))
             }
         }
         Ok(out)
@@ -132,6 +136,97 @@ impl Accounts {
         query("DELETE FROM undo_actions WHERE created_at<to_char((now()-interval '15 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')").execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
+    }
+    // The UI can request only explicit IDs. Lock each root and recheck deletion before
+    // touching related rows. Leave physical files alone until the whole batch commits.
+    pub async fn purge_trash(&self, h: &HeaderMap, b: &Value) -> Result<(Value, Vec<String>)> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[SETTINGS_MAINTENANCE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/trash/purge", "local", &route)
+            .await?;
+        if !r.maintenance_access() {
+            return Err("Нет прав".into());
+        }
+        if b["confirm"] != true {
+            return Err("Подтвердите удаление навсегда".into());
+        }
+        let mut files = Vec::new();
+        let mut counts = json!({"deal":0,"contact":0,"company":0,"task":0});
+        let mut roots = std::collections::BTreeSet::new();
+        for v in b["items"].as_array().into_iter().flatten().take(5000) {
+            let Some(id) = v["id"]
+                .as_i64()
+                .or_else(|| v["id"].as_str()?.parse().ok())
+                .filter(|n| *n > 0)
+            else {
+                continue;
+            };
+            let Some(kind) = v["kind"].as_str() else {
+                continue;
+            };
+            roots.insert((kind, id));
+        }
+        for (kind, id) in roots {
+            let table = match kind {
+                "deal" => "deals",
+                "company" => "companies",
+                "contact" => "contacts",
+                "task" => "tasks",
+                _ => continue,
+            };
+            let merged = matches!(kind, "company" | "contact");
+            let root = if merged {
+                " AND merged_into IS NULL"
+            } else {
+                ""
+            };
+            let found: Option<i64> = query_scalar(&format!(
+                "SELECT id FROM {table} WHERE id=$1 AND deleted_at IS NOT NULL{root} FOR UPDATE"
+            ))
+            .bind(id)
+            .fetch_optional(&mut *r.tx)
+            .await?;
+            if found.is_none() {
+                continue;
+            }
+            let ids = if merged {
+                query_scalar(&format!("WITH RECURSIVE tree(id) AS (SELECT $1::bigint UNION SELECT t.id FROM {table} t JOIN tree ON t.merged_into=tree.id WHERE t.deleted_at IS NOT NULL)
+                    SELECT id FROM {table} WHERE id IN (SELECT id FROM tree) AND deleted_at IS NOT NULL ORDER BY id FOR UPDATE")).bind(id).fetch_all(&mut *r.tx).await?
+            } else {
+                vec![id]
+            };
+            if kind != "task" {
+                query("DELETE FROM custom_field_values v USING custom_fields f WHERE f.id=v.field_id AND f.entity_type=$1 AND v.entity_id=ANY($2)").bind(kind).bind(&ids).execute(&mut *r.tx).await?;
+                files.extend(query_scalar::<_,String>("DELETE FROM attachments WHERE entity_type=$1 AND entity_id=ANY($2) RETURNING stored_name").bind(kind).bind(&ids).fetch_all(&mut *r.tx).await?);
+            }
+            if merged {
+                for sql in [
+                    "DELETE FROM entity_notes WHERE entity_type=$1 AND entity_id=ANY($2)",
+                    "DELETE FROM entity_activity WHERE entity_type=$1 AND entity_id=ANY($2)",
+                    "DELETE FROM entity_keys WHERE kind=$1 AND entity_id=ANY($2)",
+                ] {
+                    query(sql).bind(kind).bind(&ids).execute(&mut *r.tx).await?;
+                }
+                if kind == "company" {
+                    query("UPDATE entity_keys SET company_id=NULL WHERE company_id=ANY($1)")
+                        .bind(&ids)
+                        .execute(&mut *r.tx)
+                        .await?;
+                }
+            }
+            query(&format!(
+                "DELETE FROM {table} WHERE id=ANY($1) AND deleted_at IS NOT NULL"
+            ))
+            .bind(&ids)
+            .execute(&mut *r.tx)
+            .await?;
+            counts[kind] = json!(counts[kind].as_i64().unwrap_or_default() + 1);
+        }
+        r.tx.commit().await?;
+        Ok((json!({"purged":counts}), files))
     }
     pub async fn migration_seen(&self, h: &HeaderMap) -> Result<Value> {
         if h.contains_key(http::header::AUTHORIZATION) {

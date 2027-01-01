@@ -77,7 +77,6 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                   <tr>
                     <th>{t('Запись')}</th>
                     <th>{t('В корзине с')}</th>
-                    {!notice.review_only && <th>{t('Удалится')}</th>}
                     <th aria-label={t('Действия')} />
                   </tr>
                 </thead>
@@ -90,41 +89,25 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                           <small>{item.kind_label}</small> {item.name}
                         </td>
                         <td>{day(item.deleted_at)}</td>
-                        {!notice.review_only && (
-                          <td>
-                            {item.days_left > 0
-                              ? t('{0}, через {1} дн.', { 0: day(item.purge_at), 1: item.days_left })
-                              : t('этой ночью')}
-                          </td>
-                        )}
                         <td>
                           <div className="notice-actions">
                             <button className="btn btn-sm" disabled={busy} onClick={() => restore(item)}>
                               <Undo size="sm" /> {t('Восстановить')}
                             </button>
-                            {!notice.review_only &&
-                              (confirm === key ? (
-                                <>
-                                  <button
-                                    className="btn btn-sm btn-danger"
-                                    disabled={busy}
-                                    onClick={() => purge([item])}
-                                  >
-                                    {t('Удалить навсегда')}
-                                  </button>
-                                  <button className="btn btn-sm btn-ghost" onClick={() => setConfirm(null)}>
-                                    {t('Отмена')}
-                                  </button>
-                                </>
-                              ) : (
-                                <button
-                                  className="btn btn-sm btn-ghost"
-                                  disabled={busy}
-                                  onClick={() => setConfirm(key)}
-                                >
-                                  <Delete size="sm" /> {t('Удалить сейчас')}
+                            {confirm === key ? (
+                              <>
+                                <button className="btn btn-sm btn-danger" disabled={busy} onClick={() => purge([item])}>
+                                  {t('Удалить навсегда')}
                                 </button>
-                              ))}
+                                <button className="btn btn-sm btn-ghost" onClick={() => setConfirm(null)}>
+                                  {t('Отмена')}
+                                </button>
+                              </>
+                            ) : (
+                              <button className="btn btn-sm btn-ghost" disabled={busy} onClick={() => setConfirm(key)}>
+                                <Delete size="sm" /> {t('Удалить сейчас')}
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -132,7 +115,7 @@ export function NotificationsSettings({ api, onError, onChanged }: SettingsProps
                   })}
                 </tbody>
               </table>
-              {!notice.review_only && items.length > 1 && (
+              {items.length > 1 && (
                 <div className="notice-footer">
                   {confirm === 'all' ? (
                     <>

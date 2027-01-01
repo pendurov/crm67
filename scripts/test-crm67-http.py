@@ -530,6 +530,7 @@ with tempfile.TemporaryDirectory() as work:
         call("migration",status=403)
         source_csv(status=403)
         call("trash/expiring",status=403)
+        call("trash/purge",dict(confirm=True,items=[]),status=403)
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
         call("pipelines/1/forms",status=403)
@@ -812,6 +813,21 @@ with tempfile.TemporaryDirectory() as work:
             "INSERT INTO migration_jobs(owner_id,status,token,report_json) VALUES (1,'done','source-secret',jsonb_build_object('totals',42)); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
         assert any(t["name"]=="Expired" for t in call("trash/expiring"))
         assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
+        doomed=call("contacts",dict(name="Trash fixture"))["id"]
+        attached=json.loads(transfer(f"contact/{doomed}",b"Trash attachment",201))["id"]
+        stored=subprocess.check_output(["psql","-XAtq","-d","http_test","-c",f"SELECT stored_name FROM attachments WHERE id={attached}"]).decode().strip()
+        local,=Path(work).rglob(stored)
+        call(f"contacts/{doomed}",method="DELETE")
+        purge_contact=dict(confirm=True,items=[dict(kind="contact",id=doomed)])
+        assert call("trash/purge",purge_contact)["purged"]["contact"]==1
+        assert not local.exists()
+        assert call("trash/purge",purge_contact)["purged"]["contact"]==0
+        expired=next(t for t in call("trash/expiring") if t["name"]=="Expired")
+        batch=[dict(kind="task",id=expired["id"])]*2+[dict(kind="contact",id=contact)]
+        call("trash/purge",dict(items=batch),status=400)
+        assert call("trash/purge",dict(confirm=True,items=batch))["purged"]==dict(task=1,contact=0,company=0,deal=0)
+        assert not any(t["name"]=="Expired" for t in call("trash/expiring"))
+        assert call("trash/purge",dict(confirm=True,items=batch))["purged"]["task"]==0
         job=call("migration")
         report=call("migration/report")
         assert job["status"]=="done" and job["hasReport"] and report["report"]["totals"]==42

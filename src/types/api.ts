@@ -638,7 +638,6 @@ export type WebhookDelivery = {
 };
 
 export type Notification = {
-  review_only?: boolean;
   id: 'migration' | 'trash' | 'suspicious';
   title: string;
   text: string;
@@ -651,8 +650,6 @@ export type ExpiringItem = {
   kind_label: string;
   name: string;
   deleted_at: string;
-  purge_at: string;
-  days_left: number;
 };
 export type AccessHistoryEntry = { id: number; author_name: string | null; created_at: string; text: string };
 export type Right = { code: string; short: string; guest: boolean };

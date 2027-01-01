@@ -363,6 +363,30 @@ with tempfile.TemporaryDirectory() as work:
         call("me", status=401)
         cookie = owner
         call("users/1/disable", {}, status=403)
+        api_keys = "integrations/keys"
+        writer = call(api_keys, dict(name="Site",scopes=["leads:write"]),status=201)
+        reader = call(api_keys, dict(name="Sync",scopes=["deals:read","deals:write"]),status=201)
+        assert all("token" not in k and "token_hash" not in k for k in call(api_keys))
+        write_headers = {"Authorization":"Bearer "+writer["token"],"Idempotency-Key":"test-id"}
+        read_headers = {"Authorization":"Bearer "+reader["token"]}
+        cookie = ""
+        call("v1/deals",**write_headers,status=403)
+        call("v1/leads",dict(pipeline_id=1),**read_headers,status=403)
+        payload = dict(pipeline_id=1,contact_name="API")
+        created = call("v1/leads",payload,**write_headers,status=201)
+        assert not created["repeated"]
+        assert call("v1/leads",payload,**write_headers) == dict(created,repeated=True)
+        call("v1/leads",dict(payload,title="Changed"),**write_headers,status=409)
+        assert call("v1/pipelines",**read_headers)["items"][0]["stages"]
+        page = call("v1/deals?limit=1",**read_headers)
+        assert len(page["items"])==1 and page["next_after"]==page["items"][0]["id"]
+        assert call(f"v1/deals/{deal}",**read_headers)["id"]==deal
+        call(f"v1/deals/{deal}/stage",dict(stage_id=stage),"PATCH",status=400,**read_headers)
+        assert not call(f"v1/deals/{deal}/stage",dict(stage_id=1),"PATCH",**read_headers)["unchanged"]
+        assert call(f"v1/deals/{deal}/stage",dict(stage_id=1),"PATCH",**read_headers)["unchanged"]
+        cookie = owner
+        call(api_keys+"/"+str(reader["id"]),method="DELETE")
+        call("v1/deals",**read_headers,status=401)
         key = call("me/keys", dict(kind="personal", name="Read"), status=201)
         bearer = {"Authorization":"Bearer " + key["token"]}
         cookie = ""

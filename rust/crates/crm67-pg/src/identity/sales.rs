@@ -522,3 +522,5 @@ mod views;
 mod duplicates;
 
 mod forms;
+
+mod v1;

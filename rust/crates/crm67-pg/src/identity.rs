@@ -23,6 +23,7 @@ fn now() -> i64 {
 pub struct Accounts {
     pool: PgPool,
     attempts: Attempts,
+    api_rate: crm_core::rate::Limiter,
     passwords: tokio::sync::Semaphore,
 }
 impl Accounts {
@@ -30,6 +31,7 @@ impl Accounts {
         Self {
             pool,
             attempts: Attempts::default(),
+            api_rate: crm_core::rate::Limiter::from_env(),
             passwords: tokio::sync::Semaphore::new(2),
         }
     }

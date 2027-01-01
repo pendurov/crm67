@@ -120,6 +120,7 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     let (parts, body) = req.into_parts();
     let h = parts.headers;
     if h.contains_key(header::AUTHORIZATION)
+        && !parts.uri.path().starts_with("/api/v1/")
         && (parts.method != Method::GET || !key_read(parts.uri.path()))
     {
         return error(403, "Нужен вход через браузер");
@@ -175,6 +176,19 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect();
+    if path.starts_with("/api/v1/") {
+        let ip = parts
+            .extensions
+            .get::<std::net::SocketAddr>()
+            .map(|a| a.ip().to_string())
+            .unwrap_or_default();
+        return respond(
+            app.db
+                .version_one(&h, &method, path, &params, &data, &ip)
+                .await
+                .map(|(code, v)| reply(code, v)),
+        );
+    }
     let result = dispatch(&app.db, &method, path, &h, &params, &data).await;
     if h.contains_key(header::AUTHORIZATION)
         && result.as_ref().is_ok_and(|r| r.status().is_success())

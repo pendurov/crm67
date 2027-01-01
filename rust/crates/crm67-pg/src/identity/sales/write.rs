@@ -110,7 +110,7 @@ impl Accounts {
     }
 }
 
-fn retryable(result: &Result<i64>) -> bool {
+pub(super) fn retryable<T>(result: &Result<T>) -> bool {
     matches!(result.as_ref().err().and_then(|e|e.downcast_ref::<sqlx_core::error::Error>()),
         Some(sqlx_core::error::Error::Database(db)) if matches!(db.code().as_deref(),Some("40001"|"40P01")))
 }

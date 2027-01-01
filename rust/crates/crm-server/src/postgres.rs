@@ -551,6 +551,9 @@ async fn dispatch(
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
+            "reports/day" | "reports/team" => {
+                return Ok(ok(req.workday(q, resource == "reports/team").await?));
+            }
             "reports/journal" | "reports/journal/summary" => {
                 let summary = resource.ends_with("summary");
                 let (value, total) = req

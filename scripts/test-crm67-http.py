@@ -214,6 +214,13 @@ with tempfile.TemporaryDirectory() as work:
         call("reports/settings",dict(options,roles={"999999":"ping"},work_start="08:00"),"PUT",status=400)
         config = call("reports/settings?pipeline_id=1")
         assert config["roles"]["1"] == "first_touch" and config["settings"]["work_start"] == "09:30"
+        day = call("reports/day?pipeline_ids=1")
+        assert day["owner"]["id"] == 1 and day["overdue"]["ids"] == [task]
+        assert day["important"]["total"] == 1 and len(day["work"]["hours"]) == 24
+        week = call("reports/day?period=week&pipeline_ids=1")
+        assert len(week["timeline"]["days"]) == 7
+        assert call("reports/team?pipeline_ids=1")["rows"][0]["overdue"] == 1
+        call("reports/day?pipeline_ids=98765",status=403)
         journal = "reports/journal"
         assert call(journal+"?"+period+"&types=created&limit=1")[0]["type"] == "created"
         assert not call(journal+"?"+period+"&types=none")

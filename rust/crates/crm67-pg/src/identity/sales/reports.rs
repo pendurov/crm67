@@ -106,3 +106,5 @@ impl Request {
 mod config;
 
 mod journal;
+
+mod day;

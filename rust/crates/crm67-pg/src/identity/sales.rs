@@ -469,6 +469,7 @@ mod filters;
 mod history;
 mod inbox;
 mod links;
+mod mcp;
 mod notices;
 mod options;
 mod tags;

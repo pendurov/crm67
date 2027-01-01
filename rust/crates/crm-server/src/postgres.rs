@@ -90,7 +90,7 @@ fn page(items: Vec<Value>, total: i64, offset: Option<i64>) -> Result<Response> 
     }
     Ok(res)
 }
-fn ok(v: Value) -> Response {
+pub(crate) fn ok(v: Value) -> Response {
     reply(200, v)
 }
 fn cookie(mut response: Response, token: &str) -> Response {

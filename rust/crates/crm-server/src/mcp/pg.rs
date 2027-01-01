@@ -20,6 +20,21 @@ pub(crate) struct Front<'a>(&'a Accounts);
 
 impl Front<'_> {
     async fn internal(&self, req: Request, _reserved: bool, _paid: usize) -> Response {
+        if req.method() != Method::GET {
+            let (parts, body) = req.into_parts();
+            let Ok(raw) = to_bytes(body, 1024 * 1024).await else {
+                return denied(413);
+            };
+            let Ok(b) = serde_json::from_slice(&raw) else {
+                return denied(400);
+            };
+            return crate::postgres::respond(
+                self.0
+                    .mcp_write(&parts.headers, &parts.method, parts.uri.path(), &b)
+                    .await
+                    .map(crate::postgres::ok),
+            );
+        }
         let path = req.uri().path();
         if !path.starts_with("/api/v4/") || req.method() != Method::GET {
             return denied(403);
@@ -67,10 +82,17 @@ pub(crate) async fn handle(db: &Accounts, method: Method, h: HeaderMap, body: Bo
         .tools
         .iter()
         .map(|t| {
-            !t.write
-                && u.role_kind == "owner"
-                && u.pipeline_ids.is_none()
-                && t.routes.iter().all(|s| s.starts_with("GET /api/v4/"))
+            let supported = if t.write {
+                matches!(
+                    t.name(),
+                    "add_task" | "complete_task" | "add_note" | "move_lead_stage"
+                )
+            } else {
+                u.role_kind == "owner"
+                    && u.pipeline_ids.is_none()
+                    && t.routes.iter().all(|s| s.starts_with("GET /api/v4/"))
+            };
+            supported
                 && t.rights
                     .iter()
                     .all(|r| u.rights.iter().any(|v| v == r.code()))

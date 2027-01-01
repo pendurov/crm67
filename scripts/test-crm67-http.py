@@ -543,7 +543,17 @@ with tempfile.TemporaryDirectory() as work:
         result=call("mcp",rpc("tools/call",name="get_lead",arguments=dict(lead_id=deal)),**agent)["result"]
         assert not result["isError"] and json.loads(result["content"][0]["text"])["id"]==deal,result
         assert call("mcp",rpc("tools/call",name="unknown"),**agent)["error"]["code"]==-32602
+        def invoke(name,**args):
+            result=call("mcp",rpc("tools/call",name=name,arguments=args),**agent)["result"]
+            assert not result["isError"],result
+            return json.loads(result["content"][0]["text"])
+        taskid=invoke("add_task",text="From MCP",complete_till=1900000000,lead_id=deal)["id"]
+        invoke("complete_task",task_id=taskid,result="Done")
+        invoke("add_note",lead_id=deal,text="MCP note")
+        invoke("move_lead_stage",lead_id=deal,status_id=1)
         cookie=owner
+        assert call(f"tasks/{taskid}")["completed_at"]
+        assert any(n["body"]=="MCP note" for n in call(f"deals/{deal}")["notes"])
         call("me/keys/"+str(mcp["id"]),method="DELETE")
         call("mcp",rpc("ping"),status=401,**agent)
         call("me/keys/" + str(key["id"]), method="DELETE")

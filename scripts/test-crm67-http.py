@@ -78,6 +78,21 @@ with tempfile.TemporaryDirectory() as work:
         assert not call("tasks?state=open&due=~2019-01-01")
         call(f"tasks/{task}", method="DELETE")
         assert not call("tasks")
+        assert call("trash/tasks")[0]["name"] == "Call"
+        call(f"tasks/{task}/restore", {})
+        assert call("tasks")[0]["id"] == task
+        assert call("search?q=sale")["totals"]["deals"] == 1
+        call(f"deals/{deal}", method="DELETE")
+        assert not call("deals")
+        assert call("trash/deals")[0]["id"] == deal
+        call(f"deals/{deal}/restore", {})
+        assert call("deals?stage_id=1")[0]["id"] == deal
+        assert not call("deals?stage_id=2")
+        extra = call("contacts", dict(name="Retired", email="old@example.test"))["id"]
+        call(f"contacts/{extra}", method="DELETE")
+        assert call("trash/entities?kind=contact")[0]["id"] == extra
+        call(f"contacts/{extra}/restore", {})
+        assert call("search?q=old%40example.test")["contacts"][0]["id"] == extra
         lead = call("inbox", dict(title="Request", pipeline_id=1, company_name="New",
                                    contact_name="Guest", email="guest@example.test"))["id"]
         call(f"inbox/{lead}/reject", {})

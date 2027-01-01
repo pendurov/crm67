@@ -479,7 +479,7 @@ impl Request {
         Ok(())
     }
 
-    async fn index_entity(&mut self, kind: Kind, id: i64, row: &Value) -> Result<()> {
+    pub(super) async fn index_entity(&mut self, kind: Kind, id: i64, row: &Value) -> Result<()> {
         let label = kind.names().1;
         let mail = ["email", "email2", "email3"]
             .map(|k| text(&row[k]))

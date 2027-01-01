@@ -43,6 +43,20 @@ fn reply(status: u16, v: Value) -> Response {
 fn error(status: u16, s: &str) -> Response {
     reply(status, json!({"error":s}))
 }
+fn page(items: Vec<Value>, total: i64, offset: Option<i64>) -> Result<Response> {
+    let next = offset
+        .unwrap_or(0)
+        .max(0)
+        .saturating_add(items.len() as i64);
+    let mut res = ok(Value::Array(items));
+    res.headers_mut()
+        .insert("x-total-count", total.to_string().parse()?);
+    if next < total {
+        res.headers_mut()
+            .insert("x-next-offset", next.to_string().parse()?);
+    }
+    Ok(res)
+}
 fn ok(v: Value) -> Response {
     reply(200, v)
 }
@@ -214,6 +228,25 @@ async fn dispatch(
                     .await?;
                 return Ok(ok(json!({"id":n})));
             }
+            [
+                name @ ("tasks" | "deals" | "companies" | "contacts"),
+                raw,
+                "restore",
+            ] => {
+                let id = raw.parse::<i64>().map_err(|_| "Проверьте номер")?;
+                drop(req);
+                if *name == "tasks" {
+                    db.restore_task(h, id).await?
+                } else {
+                    let kind = match *name {
+                        "deals" => Kind::Deal,
+                        "companies" => Kind::Company,
+                        _ => Kind::Contact,
+                    };
+                    db.trash_sales(h, kind, id, true).await?
+                }
+                return Ok(ok(json!({"ok":true})));
+            }
             ["inbox"] => {
                 drop(req);
                 return Ok(ok(db.lead(h, None, "create", b).await?));
@@ -264,18 +297,32 @@ async fn dispatch(
             "tasks/counts" => return Ok(ok(req.task_counts(q).await?)),
             "tasks" => {
                 let (items, total) = req.task_page(after, limit, q).await?;
-                let next = number("offset")
-                    .unwrap_or(0)
-                    .max(0)
-                    .saturating_add(items.len() as i64);
-                let mut res = ok(Value::Array(items));
-                res.headers_mut()
-                    .insert("x-total-count", total.to_string().parse()?);
-                if next < total {
-                    res.headers_mut()
-                        .insert("x-next-offset", next.to_string().parse()?);
+                return page(items, total, number("offset"));
+            }
+            "search" => {
+                return Ok(ok(req
+                    .search(q.get("q").map_or("", String::as_str), limit)
+                    .await?));
+            }
+            "trash/tasks" => {
+                let mut args = q.clone();
+                args.insert("state".into(), "deleted".into());
+                let (mut items, total) = req.task_page(after, limit, &args).await?;
+                for item in &mut items {
+                    item["name"] = item["title"].clone()
                 }
-                return Ok(res);
+                return page(items, total, number("offset"));
+            }
+            "trash/deals" | "trash/entities" => {
+                let kind = if resource == "trash/deals" {
+                    Kind::Deal
+                } else if q.get("kind").is_some_and(|s| s == "contact") {
+                    Kind::Contact
+                } else {
+                    Kind::Company
+                };
+                let (items, total) = req.list_sales(kind, q, true).await?;
+                return page(items, total, number("offset"));
             }
             _ => {}
         }
@@ -314,7 +361,8 @@ async fn dispatch(
                 None => error(404, "Запись не найдена"),
             }
         } else {
-            ok(json!(req.sales_page(kind, after, limit).await?))
+            let (items, total) = req.list_sales(kind, q, false).await?;
+            page(items, total, number("offset"))?
         });
     }
     drop(req);
@@ -325,6 +373,12 @@ async fn dispatch(
             db.save_task(h, id, b).await?
         };
         return Ok(ok(json!({"id":saved})));
+    }
+    if m == Method::DELETE
+        && let (Some(k), Some(n)) = (kind, id)
+    {
+        db.trash_sales(h, k, n, false).await?;
+        return Ok(ok(json!({"ok":true})));
     }
     if m == Method::DELETE && kind.is_none() && id.is_some() {
         db.save_task(h, id, &json!({"deleted":true})).await?;

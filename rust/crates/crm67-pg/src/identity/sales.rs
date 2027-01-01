@@ -24,6 +24,20 @@ fn can(user: &User, right: Right) -> bool {
     user.rights.iter().any(|r| r == right.code())
 }
 
+#[derive(Default)]
+struct Selection<'a> {
+    exact: Option<i64>,
+    after: i64,
+    limit: u16,
+    offset: i64,
+    pipeline: Option<i64>,
+    stage: Option<i64>,
+    search: &'a str,
+    deleted: bool,
+    count: bool,
+    board: bool,
+}
+
 impl Request {
     /// Keyset pagination, with no arbitrary filter text from callers.
     pub async fn sales_page(&mut self, kind: Kind, after: i64, limit: u16) -> Result<Vec<Value>> {
@@ -37,6 +51,83 @@ impl Request {
         limit: u16,
         exact: Option<i64>,
     ) -> Result<Vec<Value>> {
+        Ok(self
+            .select_sales(
+                kind,
+                Selection {
+                    exact,
+                    after,
+                    limit,
+                    ..Default::default()
+                },
+            )
+            .await?
+            .0)
+    }
+
+    pub async fn list_sales(
+        &mut self,
+        kind: Kind,
+        params: &std::collections::HashMap<String, String>,
+        deleted: bool,
+    ) -> Result<(Vec<Value>, i64)> {
+        let number = |key: &str| params.get(key).and_then(|s| s.parse::<i64>().ok());
+        self.select_sales(
+            kind,
+            Selection {
+                after: number("after").unwrap_or(0),
+                limit: number("limit").unwrap_or(100).clamp(1, 200) as u16,
+                offset: number("offset").unwrap_or(0).max(0),
+                pipeline: number("pipeline_id"),
+                stage: number("stage_id"),
+                search: params.get("q").map_or("", String::as_str).trim(),
+                deleted,
+                count: true,
+                board: params.get("order").is_some_and(|s| s == "board"),
+                ..Default::default()
+            },
+        )
+        .await
+    }
+
+    pub async fn search(&mut self, text: &str, limit: u16) -> Result<Value> {
+        let mut result = json!({"totals":{}});
+        for kind in [Kind::Deal, Kind::Contact, Kind::Company] {
+            let (rows, total) = self
+                .select_sales(
+                    kind,
+                    Selection {
+                        search: text.trim(),
+                        limit: limit.clamp(1, 50),
+                        count: true,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let key = kind.names().0;
+            result[key] = Value::Array(rows);
+            result["totals"][key] = json!(total);
+        }
+        Ok(result)
+    }
+
+    async fn select_sales(
+        &mut self,
+        kind: Kind,
+        selection: Selection<'_>,
+    ) -> Result<(Vec<Value>, i64)> {
+        let Selection {
+            exact,
+            after,
+            limit,
+            offset,
+            pipeline,
+            stage,
+            search,
+            deleted,
+            count,
+            board,
+        } = selection;
         let people = self.people().await?;
         let user = self.user().ok_or("Нужен вход в систему")?;
         let pipes = user.pipeline_ids.clone();
@@ -54,6 +145,8 @@ impl Request {
             ""
         };
         let restricted = people.is_some() || pipes.is_some();
+        let live = if deleted { "IS NOT NULL" } else { "IS NULL" };
+        let deals_live = if kind == Kind::Deal { live } else { "IS NULL" };
         let short_list =
             exact.is_none() && restricted && kind != Kind::Deal && !can(user, SECTION_BASE);
         let source = if kind == Kind::Deal { "visible" } else { table };
@@ -75,7 +168,7 @@ impl Request {
             let mut ids = vec![format!("SELECT {name}_id FROM visible")];
             if user.role_kind != "guest" {
                 ids.push(format!(
-                    "SELECT id FROM {table} WHERE owner_id=$3 AND deleted_at IS NULL"
+                    "SELECT id FROM {table} WHERE owner_id=$3 AND deleted_at {live}"
                 ));
             }
             if kind == Kind::Contact {
@@ -98,7 +191,13 @@ impl Request {
             }
             format!("({})", parts.join(" OR "))
         };
-        let fields = if exact.is_some() {
+        let fields = if deleted {
+            "jsonb_build_object('id',e.id,'name',e.name,'deleted_at',e.deleted_at)::text"
+        } else if count && kind == Kind::Deal {
+            "(to_jsonb(e)||jsonb_build_object('pipeline_id',st.pipeline_id,'stage_name',st.name,'stage_kind',st.kind,'stage_color',st.color,'pipeline_name',p.name,'owner_name',u.name))::text"
+        } else if count {
+            "(to_jsonb(e)-'notes'-'duplicate_ok'-'merged_into')::text"
+        } else if exact.is_some() {
             "to_jsonb(e)::text"
         } else if kind == Kind::Deal {
             "jsonb_build_object('id',e.id,'name',e.name,'stage_id',e.stage_id,'price',e.price,'owner_id',e.owner_id)::text"
@@ -110,22 +209,62 @@ impl Request {
         } else {
             "e.id>$4"
         };
+        let mut constraints = String::new();
+        let mut extra = "";
+        if count && kind == Kind::Deal {
+            extra = "JOIN stages st ON st.id=e.stage_id JOIN pipelines p ON p.id=st.pipeline_id LEFT JOIN users u ON u.id=e.owner_id";
+            constraints.push_str(
+                " AND ($7 IS NULL OR st.pipeline_id=$7) AND ($8 IS NULL OR e.stage_id=$8)",
+            );
+        }
+        if !search.is_empty() {
+            // Hidden phones and email addresses must not become searchable through result counts.
+            if !details {
+                return Ok((vec![], 0));
+            }
+            let expression = match kind {
+                Kind::Deal => "concat_ws(' ',e.name,e.tags,e.source)",
+                Kind::Company => {
+                    "concat_ws(' ',e.name,e.phone,e.email,e.email2,e.email3,e.website)"
+                }
+                Kind::Contact => {
+                    "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3)"
+                }
+            };
+            constraints.push_str(&format!(" AND strpos(lower({expression}),lower($9))>0"));
+        }
+        let order = if kind == Kind::Deal && board {
+            "coalesce(e.board_position,-e.id),e.updated_at DESC,e.id DESC"
+        } else {
+            "e.id"
+        };
+        let total = if count {
+            "count(*) OVER()"
+        } else {
+            "0::bigint"
+        };
         let sql = format!(
-            "WITH visible AS {materialize} (SELECT {projection} FROM deals d {join} WHERE d.deleted_at IS NULL {owners}),
-            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint)
-            SELECT {fields} FROM {source} e WHERE {range} AND e.deleted_at IS NULL AND {predicate}
-            ORDER BY e.id LIMIT $5"
+            "WITH visible AS {materialize} (SELECT {projection} FROM deals d {join} WHERE d.deleted_at {deals_live} {owners}),
+            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text)
+            SELECT {fields},{total} FROM {source} e {extra} WHERE {range} AND e.deleted_at {live} AND {predicate} {constraints}
+            ORDER BY {order} LIMIT $5 OFFSET $6"
         );
-        let raw: Vec<String> = query_scalar(&sql)
+        let raw: Vec<(String, i64)> = query_as(&sql)
             .bind(people)
             .bind(pipes)
             .bind(user.id)
             .bind(exact.unwrap_or(after))
             .bind(i64::from(limit.min(200)))
+            .bind(offset)
+            .bind(pipeline)
+            .bind(stage)
+            .bind(search)
             .fetch_all(&mut *self.tx)
             .await?;
-        raw.into_iter()
-            .map(|text| {
+        let n = raw.first().map_or(0, |r| r.1);
+        let rows = raw
+            .into_iter()
+            .map(|(text, _)| -> Result<Value> {
                 let mut row: Value = serde_json::from_str(&text)?;
                 if !details {
                     for key in ["phone", "work_phone", "email", "email2", "email3"] {
@@ -156,7 +295,8 @@ impl Request {
                 }
                 Ok(row)
             })
-            .collect()
+            .collect::<Result<Vec<_>>>()?;
+        Ok((rows, n))
     }
 
     /// Missing, deleted and invisible records have the same result.
@@ -287,3 +427,87 @@ mod tasks;
 mod timeline;
 mod workspace;
 mod write;
+
+impl Accounts {
+    pub async fn trash_sales(
+        &self,
+        h: &HeaderMap,
+        kind: Kind,
+        id: i64,
+        restore: bool,
+    ) -> Result<()> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let right = match (kind, restore) {
+            (Kind::Deal, true) => DEALS_CREATE,
+            (Kind::Deal, false) => DEALS_DELETE,
+            (_, true) => CONTACTS_CREATE,
+            (_, false) => CONTACTS_DELETE,
+        };
+        let route = Declaration::need(&[right]).with_handler(());
+        let (table, label) = kind.names();
+        let method = if restore {
+            Method::POST
+        } else {
+            Method::DELETE
+        };
+        let mut r = self
+            .request(h, &method, &format!("/api/{table}"), "local", &route)
+            .await?;
+        let me = r.user().ok_or("Нет прав")?.id;
+        if r.select_sales(
+            kind,
+            Selection {
+                exact: Some(id),
+                deleted: restore,
+                limit: 1,
+                ..Default::default()
+            },
+        )
+        .await?
+        .0
+        .is_empty()
+        {
+            return Err("Запись не найдена".into());
+        }
+        query("SELECT set_config('crm67.actor',$1,true)")
+            .bind(me.to_string())
+            .execute(&mut *r.tx)
+            .await?;
+        let guard = if kind == Kind::Deal {
+            ""
+        } else {
+            "AND merged_into IS NULL"
+        };
+        let raw:String=query_scalar(&format!("UPDATE {table} e SET deleted_at=CASE WHEN $2 THEN NULL ELSE now() END WHERE id=$1 {guard} RETURNING to_jsonb(e)::text"))
+            .bind(id).bind(restore).fetch_optional(&mut *r.tx).await?.ok_or("Запись не найдена")?;
+        let event = if restore {
+            "Карточка восстановлена"
+        } else {
+            "Карточка удалена"
+        };
+        if kind == Kind::Deal {
+            query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
+                .bind(id)
+                .bind(me)
+                .bind(event)
+                .execute(&mut *r.tx)
+                .await?;
+        } else {
+            if restore {
+                r.index_entity(kind, id, &serde_json::from_str(&raw)?)
+                    .await?
+            } else {
+                query("DELETE FROM entity_keys WHERE kind=$1 AND entity_id=$2")
+                    .bind(label)
+                    .bind(id)
+                    .execute(&mut *r.tx)
+                    .await?;
+            }
+            query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) VALUES($1,$2,$3,$4)").bind(label).bind(id).bind(me).bind(event).execute(&mut *r.tx).await?;
+        }
+        r.tx.commit().await?;
+        Ok(())
+    }
+}

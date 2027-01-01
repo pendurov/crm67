@@ -41,7 +41,10 @@ impl Request {
         let all = notes && people.is_none() && u.pipeline_ids.is_none();
         let pipes = u.pipeline_ids.clone();
         let state = q.get("state").map_or("all", String::as_str);
-        if !matches!(state, "all" | "open" | "overdue" | "today" | "done") {
+        if !matches!(
+            state,
+            "all" | "open" | "overdue" | "today" | "done" | "deleted"
+        ) {
             return Err("Проверьте состояние задачи".into());
         }
         let (start, end) = q
@@ -61,7 +64,7 @@ impl Request {
         }
         let (total,raw):(i64,String)=query_as(
             "WITH selected AS MATERIALIZED (
-             SELECT t.id FROM tasks t WHERE t.deleted_at IS NULL AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
+             SELECT t.id FROM tasks t WHERE (t.deleted_at IS NOT NULL)=($14='deleted') AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
              AND (NOT $3 OR (t.completed_at IS NULL AND t.due_at IS NOT NULL))
              AND ($4 OR t.owner_id=ANY($5) OR ($6 AND EXISTS(
                  SELECT FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=t.deal_id AND d.deleted_at IS NULL
@@ -69,7 +72,7 @@ impl Request {
              AND ($11::bigint[] IS NULL OR t.owner_id=ANY($11))
              AND ($12::bigint[] IS NULL OR t.created_by=ANY($12))
              AND (NOT $13 OR t.important=1)
-             AND ($14='all' OR (t.completed_at IS NULL)=($14<>'done'))
+             AND ($14 IN ('all','deleted') OR (t.completed_at IS NULL)=($14<>'done'))
              AND ($14<>'overdue' OR crm67_due(t.due_at)<now())
              AND ($15='' OR crm67_due(t.due_at)>=crm67_due($15))
              AND ($16='' OR crm67_due(t.due_at)<=crm67_due($16))
@@ -318,5 +321,35 @@ impl Accounts {
         };
         req.tx.commit().await?;
         Ok(saved)
+    }
+}
+
+impl Accounts {
+    pub async fn restore_task(&self, h: &HeaderMap, id: i64) -> Result<()> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[TASKS_CREATE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/tasks", "local", &route)
+            .await?;
+        let args = Params::from([("state".into(), "deleted".into())]);
+        if r.task_rows(Some(id), 0, 1, false, &args)
+            .await?
+            .0
+            .is_empty()
+        {
+            return Err("Задача не найдена".into());
+        }
+        let result=query("UPDATE tasks t SET deleted_at=NULL,deleted_by=NULL WHERE t.id=$1 AND t.deleted_at IS NOT NULL
+            AND NOT EXISTS(SELECT FROM deals WHERE id=t.deal_id AND deleted_at IS NOT NULL)
+            AND NOT EXISTS(SELECT FROM contacts WHERE id=t.contact_id AND deleted_at IS NOT NULL)
+            AND NOT EXISTS(SELECT FROM companies WHERE id=t.company_id AND deleted_at IS NOT NULL)")
+            .bind(id).execute(&mut *r.tx).await?;
+        if result.rows_affected() != 1 {
+            return Err("Проверьте связанные записи".into());
+        }
+        r.tx.commit().await?;
+        Ok(())
     }
 }

@@ -134,6 +134,17 @@ impl Accounts {
     }
 
     pub async fn assign(&self, h: &HeaderMap, id: i64, role_id: i64, pipes: &[i64]) -> Result<()> {
+        self.update_staff(h, id, role_id, pipes, None).await
+    }
+
+    pub async fn update_staff(
+        &self,
+        h: &HeaderMap,
+        id: i64,
+        role_id: i64,
+        pipes: &[i64],
+        profile: Option<(&str, &str, Option<i64>)>,
+    ) -> Result<()> {
         let mut edit = self.owner(h).await?;
         let target = edit.role(role_id).await?;
         let (name, kind): (String, String) = query_as(
@@ -150,6 +161,24 @@ impl Accounts {
         }
         if kind == "owner" && !target.owner() {
             edit.protect_owner(id).await?;
+        }
+        if let Some((display, email, group)) = profile {
+            let display = display.trim_matches(crm_core::space);
+            let email = email.trim_matches(crm_core::space).to_lowercase();
+            if !(1..=120).contains(&display.encode_utf16().count())
+                || !email.contains('@')
+                || email.encode_utf16().count() > 254
+                || target.guest()
+            {
+                return Err("Проверьте данные сотрудника".into());
+            }
+            query("UPDATE users SET name=$1,email=$2,group_id=$3 WHERE id=$4")
+                .bind(display)
+                .bind(email)
+                .bind(group)
+                .bind(id)
+                .execute(&mut *edit.tx)
+                .await?;
         }
         query("UPDATE users SET role_id=$1 WHERE id=$2")
             .bind(role_id)
@@ -200,5 +229,18 @@ impl Accounts {
             },
         )
         .await
+    }
+}
+
+impl Request {
+    pub async fn access_history(&mut self, kind: &str, id: i64) -> Result<Vec<serde_json::Value>> {
+        if self.user().is_none_or(|u| u.role_kind != "owner") {
+            return Err("Нет прав".into());
+        }
+        let rows: Vec<String>=query_scalar("SELECT jsonb_build_object('id',a.id,'text',a.event,'author_name',u.name,'created_at',a.created_at)::text FROM access_activity a LEFT JOIN users u ON u.id=a.user_id WHERE a.target_type=$1 AND a.target_id=$2 ORDER BY a.id DESC LIMIT 100")
+            .bind(kind).bind(id).fetch_all(&mut *self.tx).await?;
+        rows.into_iter()
+            .map(|s| Ok(serde_json::from_str(&s)?))
+            .collect()
     }
 }

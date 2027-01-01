@@ -118,6 +118,27 @@ with tempfile.TemporaryDirectory() as work:
         cookie = previous
         call("me", status=401)
         assert call("login", credentials)["id"] == 1
+        assert call("deals/next-number")["number"] > quick
+        assert any(r["code"] == "tasks.edit" for r in call("rights"))
+        role = call("roles", dict(kind="staff", name="Team", deal_scope="own",
+                                  pipeline_scope="assigned", rights=["tasks.create"]))["id"]
+        employee = dict(name="Employee", email="staff@example.test", password="Example-pass-12345",
+                        pipeline_ids=[1], role_id=role)
+        uid = call("users", employee)["id"]
+        assert call(f"access-history?type=user&id={uid}")
+        owner = cookie
+        call("login", employee)
+        assert call("me")["role_id"] == role
+        assert not call("deals")
+        call("roles", status=403)
+        call("users/1/disable", {}, status=403)
+        staff = cookie
+        cookie = owner
+        call(f"users/{uid}/disable", {})
+        cookie = staff
+        call("me", status=401)
+        cookie = owner
+        call("users/1/disable", {}, status=403)
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

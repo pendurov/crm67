@@ -134,7 +134,10 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
                 "Нужен вход" | "Нужен вход в систему" => {
                     error(401, "Войдите в CRM")
                 }
-                "Нет прав" | "Недостаточно прав" | "Нельзя назначить ответственного" => {
+                "Нет прав"
+                | "Нужен хотя бы один действующий владелец"
+                | "Недостаточно прав"
+                | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
                 "Запись не найдена" | "Задача не найдена" => {
@@ -205,6 +208,30 @@ async fn dispatch(
         return Ok(ok(db.preference(h, resource, b).await?));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
+    if matches!(
+        parts.first(),
+        Some(&"roles" | &"rights" | &"access-history")
+    ) || (parts.first() == Some(&"users") && m != Method::GET)
+    {
+        if req.user().is_none_or(|u| u.role_kind != "owner") {
+            return Ok(error(403, "Нужны права владельца"));
+        }
+        if m != Method::GET {
+            drop(req);
+            return admin(db, h, m, &parts, b).await;
+        }
+        if resource == "rights" {
+            return Ok(ok(Value::Array(crm_core::access::catalog::RIGHTS.iter().map(|r|json!({"code":r.code,"guest":r.guest,"title":r.title,"section":r.section,"short":r.short})).collect())));
+        }
+        if resource == "access-history" {
+            let target = q.get("type").map_or("", String::as_str);
+            let id = q
+                .get("id")
+                .and_then(|v| v.parse().ok())
+                .ok_or("Проверьте номер")?;
+            return Ok(ok(json!(req.access_history(target, id).await?)));
+        }
+    }
     let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
     let pipeline = number("pipeline_id");
     let limit = number("limit").unwrap_or(100).clamp(1, 200) as u16;
@@ -402,4 +429,84 @@ async fn dispatch(
         return Ok(ok(json!({"ok":true})));
     }
     Ok(unsupported())
+}
+
+async fn admin(
+    db: &Accounts,
+    h: &HeaderMap,
+    m: &Method,
+    parts: &[&str],
+    b: &Value,
+) -> Result<Response> {
+    use crm_core::access::catalog::Right;
+    use crm67_pg::identity::Staff;
+    let field = |key: &str| b[key].as_str().unwrap_or_default();
+    let number = |raw: &str| raw.parse::<i64>().map_err(|_| "Проверьте номер");
+    let name = field("name");
+    match (m, parts) {
+        (&Method::POST, ["users", id, mode @ ("disable" | "enable")]) => {
+            db.set_enabled(h, number(id)?, *mode == "enable").await?;
+            Ok(ok(json!({"ok":true})))
+        }
+        (&Method::POST, ["users"]) | (&Method::PATCH, ["users", _]) => {
+            if b.get("access_until").is_some() {
+                return Ok(error(501, "Срок доступа гостя пока не поддерживается"));
+            }
+            let pipes = match b.get("pipeline_ids") {
+                None => Vec::new(),
+                Some(v) => serde_json::from_value::<Vec<i64>>(v.clone())
+                    .map_err(|_| "Проверьте воронки")?,
+            };
+            let email = field("email");
+            let role = b["role_id"].as_i64().ok_or("Укажите роль")?;
+            let group = b["group_id"].as_i64();
+            let id = if let Some(raw) = parts.get(1) {
+                let id = number(raw)?;
+                db.update_staff(h, id, role, &pipes, Some((name, email, group)))
+                    .await?;
+                id
+            } else {
+                db.create_staff(
+                    h,
+                    Staff {
+                        name,
+                        email,
+                        password: field("password").into(),
+                        group_id: group,
+                        role_id: role,
+                        pipelines: &pipes,
+                    },
+                )
+                .await?
+            };
+            Ok(ok(json!({"id":id})))
+        }
+        (&Method::POST, ["roles"]) if field("kind") == "staff" => {
+            let rights = b["rights"]
+                .as_array()
+                .ok_or("Проверьте права")?
+                .iter()
+                .map(|s| {
+                    Right::parse(s.as_str().unwrap_or_default()).map_err(|_| "Проверьте права")
+                })
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let scope = serde_json::from_value(b["deal_scope"].clone())
+                .map_err(|_| "Проверьте видимость")?;
+            let assigned = match field("pipeline_scope") {
+                "assigned" => true,
+                "all" => false,
+                _ => return Err("Проверьте воронки".into()),
+            };
+            let id = db
+                .create_staff_role(h, name, &rights, scope, assigned)
+                .await?;
+            Ok(ok(
+                json!({"id":id,"name":name,"kind":"staff","rights":rights,"deal_scope":scope,"pipeline_scope":field("pipeline_scope"),"builtin":null,"users":0}),
+            ))
+        }
+        _ => Ok(error(
+            501,
+            "Действие с сотрудником или ролью пока не поддерживается",
+        )),
+    }
 }

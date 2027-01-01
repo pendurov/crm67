@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use sqlx_core::migrate::{Migration, MigrationType, Migrator};
 use sqlx_postgres::PgPool;
 
@@ -12,6 +13,7 @@ pub async fn migrate(pool: &PgPool) -> Result<()> {
             include_str!("../migrations/0001_pipelines.sql"),
         ),
         (2, "access", include_str!("../migrations/0002_access.sql")),
+        (3, "sales", include_str!("../migrations/0003_sales.sql")),
     ]
     .into_iter()
     .map(|(id, name, sql)| {

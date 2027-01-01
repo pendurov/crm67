@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 pub(crate) mod duplicates;
 pub mod search;
 mod trace;
@@ -126,7 +127,7 @@ pub(crate) fn match_key(raw: &str) -> String {
     PREFIX.replace(&lower, "").trim_end_matches('/').to_owned()
 }
 
-pub(crate) fn mask(s: &str) -> String {
+pub fn mask(s: &str) -> String {
     static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
         let part = r#"[^[\s--\x85]\u{feff}@<>()\[\]",;:]"#;
         Regex::new(&format!(r"{part}+@{part}+\.[{part}--.]+")).unwrap()

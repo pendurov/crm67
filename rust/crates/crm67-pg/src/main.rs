@@ -48,12 +48,14 @@ async fn run() -> Result<()> {
         [cmd, _, _] if cmd == "setup-owner" => (cmd, None),
         [cmd, _] if cmd == "check-login" => (cmd, None),
         [cmd] if cmd == "init" || cmd == "migrate" => (cmd, None),
-        [cmd, file] if cmd == "import-pipelines" || cmd == "import-access" => {
+        [cmd, file]
+            if cmd == "import-pipelines" || cmd == "import-access" || cmd == "import-sales" =>
+        {
             (cmd, Some(file.as_str()))
         }
         _ => {
             return Err(
-                "crm67-pg migrate | init | import-pipelines <SQLite> | import-access <SQLite> | setup-owner <name> <email> | check-login <email>"
+                "crm67-pg migrate | init | import-pipelines <SQLite> | import-access <SQLite> | import-sales <SQLite> | setup-owner <name> <email> | check-login <email>"
                     .into(),
             );
         }
@@ -64,6 +66,19 @@ async fn run() -> Result<()> {
         .await?;
     migrate(&pool).await?;
     match action {
+        (cmd, Some(file)) if cmd == "import-sales" => {
+            transfer::import_sales(&pool, file).await?;
+            let counts: (i64, i64, i64) = query_as(
+                "SELECT (SELECT count(*) FROM companies), (SELECT count(*) FROM contacts),
+                 (SELECT count(*) FROM deals)",
+            )
+            .fetch_one(&pool)
+            .await?;
+            println!(
+                "Компаний {} · контактов {} · сделок {}",
+                counts.0, counts.1, counts.2
+            );
+        }
         (cmd, Some(file)) => transfer::import(&pool, file, cmd == "import-access").await?,
         (cmd, None) if cmd == "init" => transfer::init(&pool).await?,
         (cmd, None) if cmd == "setup-owner" => {

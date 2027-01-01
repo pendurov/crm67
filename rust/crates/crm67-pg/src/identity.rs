@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! PostgreSQL account operations. Do not mix their snapshots with SQLite business data.
 use crate::Result;
 use crm_core::{
@@ -128,9 +129,15 @@ impl Accounts {
         route: &Declared<H>,
     ) -> Result<Request> {
         let mut tx = self.pool.begin().await?;
-        query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-            .execute(&mut *tx)
-            .await?;
+        query(
+            if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+            } else {
+                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+            },
+        )
+        .execute(&mut *tx)
+        .await?;
         let bearer = auth::bearer_digest(h);
         let session = auth::session_digest(h);
         let key = if let Some(digest) = &bearer {
@@ -307,3 +314,5 @@ impl Request {
 mod admin;
 pub use admin::Staff;
 mod password;
+
+pub mod sales;

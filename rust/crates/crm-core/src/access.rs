@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Права действуют в пределах одного снимка вместе с результатом auth::authenticate.
 pub mod catalog;
 
@@ -137,7 +138,7 @@ pub struct Policy<'db> {
     hidden: Vec<i64>,
 }
 
-pub(crate) fn messenger(s: &str) -> bool {
+pub fn messenger(s: &str) -> bool {
     static FIELD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new("telegram|телеграм|^tg$|whats ?app|ватсап|вотсап").unwrap());
     FIELD.is_match(&s.to_lowercase())

@@ -21,7 +21,7 @@ export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 2 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 3 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql
@@ -63,4 +63,12 @@ export PGDATABASE=owner_test CRM67_DATABASE_URL="postgres://$PGUSER@localhost/ow
 printf '%s\n' 'example test owner' | "$bin" setup-owner Owner owner@example.test
 printf '%s\n' 'example test owner' | "$bin" check-login owner@example.test
 [[ $(sql 'SELECT count(*) FROM sessions') == 0 ]]
+createdb sales_test
+export CRM67_SALES_FIXTURE="$tmp/sales.db"
+export CRM67_SALES_URL="postgres://$PGUSER@localhost/sales_test?host=$tmp"
+cargo test --locked -p crm67-pg --test sales -- --ignored
+createdb sales_cli
+export PGDATABASE=sales_cli CRM67_DATABASE_URL="postgres://$PGUSER@localhost/sales_cli?host=$tmp"
+"$bin" import-sales "$tmp/sales.db"
+[[ $(sql "SELECT count(*),sum(price) FROM deals") == '4|620' ]]
 echo 'CRM 67 PostgreSQL OK'

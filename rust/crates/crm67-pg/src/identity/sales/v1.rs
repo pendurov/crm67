@@ -37,6 +37,8 @@ impl Accounts {
             .collect::<Vec<_>>();
         let (scope, rights): (_, &[_]) = match (m, parts.as_slice()) {
             (&Method::GET, ["deals"] | ["deals", _] | ["pipelines"]) => ("deals:read", &[]),
+            (&Method::POST, ["calls" | "messages" | "channel-status"])
+            | (&Method::PATCH, ["messages", _]) => ("comms:write", &[]),
             (&Method::POST, ["leads"]) => ("leads:write", &[DEALS_CREATE]),
             (&Method::PATCH, ["deals", _, "stage"]) => ("deals:write", &[DEALS_EDIT]),
             _ => return Err(MISSING.into()),
@@ -60,6 +62,9 @@ impl Accounts {
         };
         let pipes = r.user().and_then(|u| u.pipeline_ids.clone());
         let result = match parts.as_slice() {
+            ["calls" | "messages" | "channel-status"] | ["messages", _] => {
+                r.receive(key, &parts, body).await?
+            }
             ["pipelines"] => {
                 let raw:String=query_scalar("SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name,'sort_order',p.sort_order,'stages',
                 (SELECT coalesce(jsonb_agg(jsonb_build_object('id',s.id,'pipeline_id',s.pipeline_id,'name',s.name,'kind',s.kind,'sort_order',s.sort_order) ORDER BY s.sort_order,s.id),'[]') FROM stages s WHERE s.pipeline_id=p.id)) ORDER BY p.sort_order,p.id),'[]')::text FROM pipelines p WHERE $1::bigint[] IS NULL OR p.id=ANY($1)").bind(pipes).fetch_one(&mut *r.tx).await?;

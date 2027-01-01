@@ -736,6 +736,29 @@ with tempfile.TemporaryDirectory() as work:
         call(bridge,dict(active=True),"PATCH")
         rotated=call(bridge+"/rotate-key",{})
         assert rotated["token"]!=service["token"]
+        hook_auth={"Authorization":"Bearer "+rotated["token"]}
+        incoming=dict(external_id="example",channel="helpdesk",peer="customer",peer_name="Sender",
+                      direction="incoming",text="Hello")
+        call("v1/messages",incoming,status=401,Authorization="Bearer "+service["token"])
+        call("v1/messages",dict(incoming,channel="other"),status=400,**hook_auth)
+        call("v1/channel-status",dict(channel="helpdesk",status="online"),**hook_auth)
+        got=call("v1/messages",incoming,status=201,**hook_auth)
+        assert got["inbox_lead_id"] and call("v1/messages",incoming,**hook_auth)==got
+        assert call("chats?channel=helpdesk")[0]["last_id"]==got["id"]
+        attached=call("v1/messages",dict(incoming,external_id="new",deal_id=moving),status=201,**hook_auth)
+        assert attached["deal_id"]==moving
+        sent=call("v1/messages",dict(incoming,external_id="out",deal_id=moving,direction="outgoing"),status=201,**hook_auth)
+        patch=f"v1/messages/{sent['id']}"
+        assert call(patch,dict(status="read"),"PATCH",**hook_auth)["status"]=="read"
+        assert call(patch,dict(status="sent"),"PATCH",**hook_auth)["status"]=="read"
+        voice=call(links,dict(config,name="Voice",kind="telephony",channels=[]),status=201)
+        voice_auth={"Authorization":"Bearer "+voice["token"]}
+        missed=dict(external_id="missed",direction="incoming",status="missed",deal_id=moving)
+        missed["from"]="+79991234567"
+        saved=call("v1/calls",missed,status=201,**voice_auth)
+        assert call("v1/calls",missed,**voice_auth)==saved
+        assert len([t for t in call("tasks") if t["deal_id"]==moving and t["title"]=="Перезвонить"])==1
+        call(links+"/"+str(voice["id"]),method="DELETE")
         call(bridge,method="DELETE")
         assert not any(v["id"]==service["id"] for v in call(links))
         print("CRM 67 HTTP PostgreSQL OK")

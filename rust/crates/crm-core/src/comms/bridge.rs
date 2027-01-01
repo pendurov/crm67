@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! API мостика: звонки, сообщения, состояние канала и
 //! статус отправленного. Ключ подключения проверяет объявление маршрута,
 //! подключение ключа — здесь. Письма (канал email, подключение mail) сохраняет
@@ -530,24 +531,7 @@ fn message_input(link: &Row, b: &Value) -> Result<Input> {
     })
 }
 
-// Порядок статусов отправленного: поздний «доставлено» после «прочитано» не понижает.
-fn rank(s: &str) -> Option<u8> {
-    match s {
-        "pending" | "failed" => Some(0),
-        "sent" => Some(1),
-        "delivered" => Some(2),
-        "read" => Some(3),
-        _ => None,
-    }
-}
-
-fn raises(current: Option<&str>, next: &str) -> bool {
-    if next == "failed" {
-        return current.is_none_or(|c| matches!(c, "pending" | "sent" | "failed"));
-    }
-    matches!((rank(next), rank(current.unwrap_or("pending"))), (Some(a), Some(b)) if a > b)
-}
-
+use crate::peers::raises;
 // Поднять статус исходящего; текст ошибки — только у failed. Ответ — статус после правки.
 fn raise_status(
     db: &Connection,

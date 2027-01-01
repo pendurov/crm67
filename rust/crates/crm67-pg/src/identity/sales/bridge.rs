@@ -1,0 +1,242 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use super::*;
+use crm_core::peers;
+const BAD: &str = "Проверьте событие подключения";
+const MISSING: &str = "Запись не найдена";
+fn text<'a>(b: &'a Value, k: &str, max: usize) -> Result<&'a str> {
+    let s = match b.get(k) {
+        None | Some(Value::Null) => "",
+        Some(v) => v.as_str().ok_or(BAD)?.trim(),
+    };
+    if s.encode_utf16().count() > max {
+        return Err(BAD.into());
+    }
+    Ok(s)
+}
+fn external(b: &Value) -> Result<String> {
+    let id = &b["external_id"];
+    let s = if id.is_i64() {
+        id.to_string()
+    } else {
+        text(b, "external_id", 255)?.to_owned()
+    };
+    if s.is_empty() {
+        return Err(BAD.into());
+    }
+    Ok(s)
+}
+fn location(v: &Value) -> Value {
+    for k in ["deal_id", "inbox_lead_id", "chat_id"] {
+        if !v[k].is_null() {
+            return json!({"id":v["id"],(k):v[k]});
+        }
+    }
+    Value::Null
+}
+
+impl Request {
+    pub(super) async fn receive(
+        &mut self,
+        key: i64,
+        path: &[&str],
+        b: &Value,
+    ) -> Result<(u16, Value)> {
+        if self.user().is_some() {
+            return Err("Нет прав".into());
+        }
+        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
+            .bind(key).fetch_optional(&mut *self.tx).await?.ok_or("Нет прав")?;
+        let link: Value = serde_json::from_str(&raw)?;
+        let id = link["id"].as_i64().ok_or(BAD)?;
+        let pipe = link["pipe"].as_i64().ok_or(BAD)?;
+        let call = path == ["calls"];
+        if link["kind"] != if call { "telephony" } else { "messaging" } {
+            return Err("Нет прав".into());
+        }
+        if let ["messages", raw] = path {
+            let mid = raw.parse().map_err(|_| BAD)?;
+            return self.bridge_status(id, mid, b).await;
+        }
+        let channel = text(b, "channel", 32)?;
+        if !call {
+            let mut channels = link["channels"].as_array().ok_or(BAD)?.clone();
+            let item = channels
+                .iter_mut()
+                .find(|v| v["code"] == channel || v.as_str() == Some(channel))
+                .ok_or(BAD)?;
+            if path == ["channel-status"] {
+                let status = text(b, "status", 12)?;
+                if !matches!(status, "online" | "offline" | "reauth") {
+                    return Err(BAD.into());
+                }
+                if item.is_string() {
+                    *item = json!({"code":channel,"title":channel})
+                }
+                item["status"] = json!(status);
+                item["status_at"] = json!(crm_core::sales_values::now_iso());
+                query("UPDATE integration_links SET channels_json=$2::jsonb WHERE id=$1")
+                    .bind(id)
+                    .bind(serde_json::to_string(&channels)?)
+                    .execute(&mut *self.tx)
+                    .await?;
+                return Ok((200, json!({"ok":true,"channel":channel,"status":status})));
+            }
+        }
+        let ext = external(b)?;
+        let dir = text(b, "direction", 10)?;
+        if !matches!(dir, "incoming" | "outgoing") {
+            return Err(BAD.into());
+        }
+        let peer = text(
+            b,
+            if !call {
+                "peer"
+            } else if dir == "incoming" {
+                "from"
+            } else {
+                "to"
+            },
+            255,
+        )?;
+        let body = text(b, if call { "comment" } else { "text" }, 10000)?;
+        if peer.is_empty()
+            || (!call && body.is_empty())
+            || b["attachments"].as_array().is_some_and(|a| !a.is_empty())
+        {
+            return Err(BAD.into());
+        }
+        let creation = text(b, if call { "started_at" } else { "sent_at" }, 64)?;
+        let at = if creation.is_empty() {
+            None
+        } else {
+            Some(peers::sql_time(creation).ok_or(BAD)?)
+        };
+        let kind = if call { "call" } else { "message" };
+        let status = match text(b, "status", 16)? {
+            "" if !call && dir == "outgoing" => Some("sent"),
+            "" => None,
+            s @ ("answered" | "missed" | "busy" | "failed") if call => Some(s),
+            s @ ("pending" | "sent" | "delivered" | "read" | "failed")
+                if !call && dir == "outgoing" =>
+            {
+                Some(s)
+            }
+            _ => return Err(BAD.into()),
+        };
+        let duration = if call && !b["duration_sec"].is_null() {
+            Some(b["duration_sec"].as_i64().filter(|v| *v >= 0).ok_or(BAD)?)
+        } else {
+            None
+        };
+        if let Some(raw)=query_scalar::<_,String>("SELECT to_jsonb(c)::text FROM deal_communications c WHERE integration_id=$1 AND external_id=$2").bind(id).bind(&ext).fetch_optional(&mut *self.tx).await?{
+            let old:Value=serde_json::from_str(&raw)?;
+            if old["kind"]!=kind || old["direction"]!=dir || old["peer"]!=peer || (!call && old["channel"]!=channel){return Err(BAD.into())}
+            let mid=old["id"].as_i64().ok_or(BAD)?;
+            if call{
+                query("UPDATE deal_communications SET status=coalesce($2,status),duration_sec=coalesce($3,duration_sec) WHERE id=$1").bind(mid).bind(status).bind(duration).execute(&mut *self.tx).await?;
+            }else if dir=="outgoing" && !b["status"].is_null(){self.bridge_status(id,mid,b).await?;}
+            return Ok((200,location(&old)))
+        }
+        let channel = (!call).then_some(channel);
+        let peer_key = peers::peer_key(id, channel, peer, None);
+        let conv = if let Some(ch) = channel {
+            Some(self.conversation_key(id, ch, peer).await?)
+        } else {
+            None
+        };
+        let mut contact = b["contact_id"].as_i64();
+        if contact.is_none() {
+            contact=query_scalar("SELECT cp.contact_id FROM channel_peers cp JOIN contacts c ON cp.contact_id=c.id AND c.deleted_at IS NULL WHERE integration_id=$1 AND channel=$2 AND peer=$3").bind(id).bind(channel).bind(peer).fetch_optional(&mut *self.tx).await?;
+        }
+        if contact.is_none() {
+            let ids:Vec<i64>=query_scalar("SELECT DISTINCT k.entity_id FROM entity_keys k JOIN contacts c ON c.id=k.entity_id AND c.deleted_at IS NULL WHERE k.kind='contact' AND k.key=$1 LIMIT 2").bind(&peer_key).fetch_all(&mut *self.tx).await?;
+            if ids.len() == 1 {
+                contact = Some(ids[0])
+            }
+        }
+        let mut deal = b["deal_id"].as_i64();
+        if deal.is_none() {
+            deal=query_scalar("SELECT d.id FROM deals d JOIN stages s ON d.stage_id=s.id WHERE d.deleted_at IS NULL AND s.pipeline_id=$1 AND s.kind='active' AND (d.contact_id=$2 OR EXISTS(SELECT FROM deal_contacts WHERE deal_id=d.id AND contact_id=$2) OR EXISTS(SELECT FROM deal_communications WHERE deal_id=d.id AND conv_key=$3)) ORDER BY d.updated_at DESC,d.id DESC LIMIT 1")
+                .bind(pipe).bind(contact).bind(&conv).fetch_optional(&mut *self.tx).await?;
+        }
+        if let Some(n) = deal {
+            let primary:Option<i64>=query_scalar("SELECT d.contact_id FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=$1 AND s.pipeline_id=$2 AND d.deleted_at IS NULL").bind(n).bind(pipe).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
+            contact = contact.or(primary);
+        }
+        let mut lead: Option<i64> = None;
+        let mut chat: Option<i64> = None;
+        if deal.is_none() {
+            lead=query_scalar("SELECT id FROM inbox_leads WHERE peer_key=$1 AND status='pending' AND pipeline_id=$2 ORDER BY id DESC LIMIT 1").bind(&peer_key).bind(pipe).fetch_optional(&mut *self.tx).await?;
+            if lead.is_none() {
+                let name = text(b, "peer_name", 120)?;
+                let title = if name.is_empty() { peer } else { name };
+                let source = link["name"].as_str().ok_or(BAD)?;
+                if channel.is_some_and(|ch| peers::standalone(ch, peer)) {
+                    chat=Some(query_scalar("INSERT INTO chat_rooms(conv_key,peer_key,pipeline_id,title,contact_name,source,contact_id) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(conv_key) DO UPDATE SET title=chat_rooms.title RETURNING id")
+                    .bind(&conv).bind(&peer_key).bind(pipe).bind(title).bind(name).bind(source).bind(contact).fetch_one(&mut *self.tx).await?);
+                } else {
+                    lead=Some(query_scalar("INSERT INTO inbox_leads(pipeline_id,title,contact_name,phone,source,message,peer_key,contact_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
+                        .bind(pipe).bind(title).bind(name).bind(if peer_key.starts_with("phone:"){peer}else{""}).bind(source).bind(body).bind(&peer_key).bind(contact).fetch_one(&mut *self.tx).await?);
+                }
+            }
+        }
+        let seen = if dir == "outgoing" || call || b["history"] == true {
+            Some(crm_core::sales_values::now_iso())
+        } else {
+            None
+        };
+        let mid:i64=query_scalar("INSERT INTO deal_communications(deal_id,inbox_lead_id,chat_id,kind,direction,body,source,integration_id,external_id,channel,peer,contact_id,status,duration_sec,seen_at,conv_key,created_at)
+           VALUES($1,$2,$3,$4,$5,$6,'integration',$7,$8,$9,$10,$11,$12,$13,$14,$15,coalesce($16,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'))) RETURNING id")
+           .bind(deal).bind(lead).bind(chat).bind(kind).bind(dir).bind(body).bind(id).bind(ext).bind(channel).bind(peer).bind(contact).bind(status).bind(duration).bind(seen).bind(conv).bind(at).fetch_one(&mut *self.tx).await?;
+        if dir == "incoming"
+            && status == Some("missed")
+            && link["task"] == 1
+            && let Some(n) = deal
+        {
+            query("INSERT INTO tasks(title,deal_id,owner_id,due_at) SELECT 'Перезвонить',id,owner_id,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') FROM deals WHERE id=$1").bind(n).execute(&mut *self.tx).await?;
+        }
+        Ok((
+            201,
+            location(&json!({"id":mid,"deal_id":deal,"inbox_lead_id":lead,"chat_id":chat})),
+        ))
+    }
+    pub(super) async fn conversation_key(
+        &mut self,
+        link: i64,
+        channel: &str,
+        peer: &str,
+    ) -> Result<String> {
+        let secret: Option<String> = query_scalar(
+            "SELECT value FROM app_settings WHERE key='comms_thread_secret' AND value<>''",
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let secret=match secret{Some(v)=>v,None=>query_scalar("INSERT INTO app_settings(key,value) VALUES('comms_thread_secret',$1) ON CONFLICT(key) DO UPDATE SET value=CASE WHEN app_settings.value='' THEN excluded.value ELSE app_settings.value END RETURNING value").bind(auth::session_token()?).fetch_one(&mut *self.tx).await?};
+        Ok(peers::thread(&secret, link, channel, peer))
+    }
+    async fn bridge_status(&mut self, link: i64, id: i64, b: &Value) -> Result<(u16, Value)> {
+        let status = text(b, "status", 16)?;
+        if !matches!(status, "sent" | "delivered" | "read" | "failed" | "pending") {
+            return Err(BAD.into());
+        }
+        let ext = if b["external_id"].is_null() {
+            None
+        } else {
+            Some(external(b)?)
+        };
+        let old:Option<String>=query_scalar("SELECT status FROM deal_communications WHERE id=$1 AND integration_id=$2 AND direction='outgoing' AND kind='message' AND (external_id IS NULL OR $3::text IS NULL OR external_id=$3) FOR UPDATE")
+        .bind(id).bind(link).bind(&ext).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
+        let next = if peers::raises(old.as_deref(), status) {
+            Some(status)
+        } else {
+            old.as_deref()
+        };
+        let error = if next == Some("failed") {
+            Some(text(b, "error", 1000)?)
+        } else {
+            None
+        };
+        query("UPDATE deal_communications SET external_id=coalesce(external_id,$2),status=$3,error_text=$4 WHERE id=$1").bind(id).bind(ext).bind(next).bind(error).execute(&mut *self.tx).await?;
+        Ok((200, json!({"id":id,"status":next})))
+    }
+}

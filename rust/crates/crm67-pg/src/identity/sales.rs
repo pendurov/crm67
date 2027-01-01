@@ -462,6 +462,7 @@ impl Accounts {
     }
 }
 
+mod bridge;
 mod bulk;
 mod copy;
 mod csv;

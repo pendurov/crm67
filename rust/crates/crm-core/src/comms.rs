@@ -11,49 +11,13 @@ pub mod mailings;
 mod resolve;
 pub use bridge::Bridge;
 
-use crate::{space, sql::duplicates::phone as phone_key};
-use base64::prelude::{BASE64_URL_SAFE_NO_PAD, Engine as _};
-use regex::Regex;
+pub(crate) use crate::peers::{peer_phones,peer_key};
 use rusqlite::{Connection, OptionalExtension, Result};
 use serde_json::{Map, Value};
 
-use std::sync::LazyLock;
+
 
 pub use crate::auth::hmac_sha256;
-// peerPhones: телефоны собеседника. У telegram и email без «+» номера нет;
-// суффикс мостика WhatsApp («79161234567@c.us») к номеру не относится.
-pub(crate) fn peer_phones(channel: Option<&str>, peer: &str) -> Vec<String> {
-    static SUFFIX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"@[A-Za-z0-9_.-]+$").unwrap());
-    let text = peer.trim_matches(space);
-    if text.is_empty() || (matches!(channel, Some("telegram" | "email")) && !text.starts_with('+'))
-    {
-        return Vec::new();
-    }
-    SUFFIX
-        .replace(text, "")
-        .split([',', ';', '/', '\n'])
-        .filter_map(phone_key)
-        .collect()
-}
-
-// peerKeyOf: ключ собеседника заявки (inbox_leads.peer_key).
-pub(crate) fn peer_key(
-    link: i64,
-    channel: Option<&str>,
-    peer: &str,
-    contact: Option<i64>,
-) -> String {
-    let handle = peer.trim_matches(space);
-    match peer_phones(channel, peer).first() {
-        Some(p) => format!("phone:{p}"),
-        None if !handle.is_empty() => format!("{link}:{}:{handle}", channel.unwrap_or("")),
-        None => format!(
-            "contact:{}",
-            contact.map_or_else(|| "null".into(), |c| c.to_string())
-        ),
-    }
-}
-
 // threadKey: непрозрачный ключ разговора «подключение, канал, собеседник».
 // Секрет хранится в app_settings; нет секрета — нет ключа.
 pub(crate) fn thread_key(
@@ -75,15 +39,7 @@ pub(crate) fn thread_key(
     let Some(secret) = secret.filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
-    let identity = match peer_phones(Some(channel), peer).first() {
-        Some(p) => format!("phone:{p}"),
-        None => peer.trim_matches(space).to_owned(),
-    };
-    let mac = hmac_sha256(
-        secret.as_bytes(),
-        format!("{link}\n{channel}\n{identity}").as_bytes(),
-    );
-    Ok(Some(BASE64_URL_SAFE_NO_PAD.encode(mac)[..22].to_owned()))
+    Ok(Some(crate::peers::thread(&secret,link,channel,peer)))
 }
 
 // Коды каналов строками или { code, title, status }.

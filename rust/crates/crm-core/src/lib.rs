@@ -5,6 +5,7 @@ pub mod access;
 pub mod auth;
 pub mod csv_input;
 pub mod json;
+pub mod peers;
 pub mod query;
 pub mod rate;
 mod response;

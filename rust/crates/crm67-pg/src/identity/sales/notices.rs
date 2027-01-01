@@ -76,9 +76,14 @@ impl Request {
         if !self.maintenance_access() {
             return Err("Нет прав".into());
         }
+        let saved: Option<String> =
+            query_scalar("SELECT value FROM app_settings WHERE key='pg_cleanup'")
+                .fetch_optional(&mut *self.tx)
+                .await?;
+        let cleanup = saved.and_then(|s| serde_json::from_str::<Value>(&s).ok());
         let (db,files):(i64,i64)=query_as("SELECT pg_database_size(current_database()),coalesce(sum(byte_size),0)::bigint FROM attachments").fetch_one(&mut *self.tx).await?;
         Ok(
-            json!({"postgresql":true,"now":{"uploads_disk":true,"db_bytes":db,"uploads_bytes":files},"last":null,"compress":null}),
+            json!({"postgresql":true,"cleanup":cleanup,"now":{"uploads_disk":true,"db_bytes":db,"uploads_bytes":files},"last":null,"compress":null}),
         )
     }
     pub async fn old_trash(&mut self) -> Result<Value> {
@@ -122,6 +127,39 @@ impl Request {
 }
 
 impl Accounts {
+    /// Only ephemeral server state. Business records and uploaded files are excluded.
+    pub async fn run_maintenance(&self, h: &HeaderMap) -> Result<Value> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[SETTINGS_MAINTENANCE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/maintenance/run", "local", &route)
+            .await?;
+        if !r.maintenance_access() {
+            return Err("Нет прав".into());
+        }
+        let ms = now();
+        let sessions = query("DELETE FROM sessions WHERE expires_at<=$1")
+            .bind(ms)
+            .execute(&mut *r.tx)
+            .await?
+            .rows_affected();
+        let plans = query("DELETE FROM import_plans WHERE expires_at<=$1")
+            .bind(ms)
+            .execute(&mut *r.tx)
+            .await?
+            .rows_affected();
+        let cursors = query("DELETE FROM crm67_cursors WHERE expires_at<=now()")
+            .execute(&mut *r.tx)
+            .await?
+            .rows_affected();
+        let undo=query("DELETE FROM undo_actions WHERE created_at<to_char((now()-interval '15 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')").execute(&mut *r.tx).await?.rows_affected();
+        let summary = json!({"at":ms,"sessions":sessions,"plans":plans,"cursors":cursors,"undo":undo,"total":sessions+plans+cursors+undo});
+        query("INSERT INTO app_settings(key,value) VALUES('pg_cleanup',$1) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(summary.to_string()).execute(&mut *r.tx).await?;
+        r.tx.commit().await?;
+        Ok(summary)
+    }
     pub async fn migration_seen(&self, h: &HeaderMap) -> Result<Value> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());

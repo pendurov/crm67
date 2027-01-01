@@ -444,6 +444,7 @@ with tempfile.TemporaryDirectory() as work:
         call("reports/compare?pipeline_ids=1&"+period,status=403)
         call("integrations/webhooks",status=403)
         call("maintenance",status=403)
+        call("maintenance/run",{},status=403)
         call("migration",status=403)
         call("trash/expiring",status=403)
         call("settings/message-templates",status=403)
@@ -705,6 +706,14 @@ with tempfile.TemporaryDirectory() as work:
         assert call("maintenance")["now"]["db_bytes"]>0
         subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
             "INSERT INTO migration_jobs(owner_id,status,token,report_json) VALUES (1,'done','source-secret',jsonb_build_object('totals',42)); INSERT INTO tasks(title,deleted_at) VALUES ('Expired','2020-01-01')"],check=True)
+        subprocess.run(["psql","-X","-d","http_test","-v","ON_ERROR_STOP=1","-c",
+            """INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ('expired',1,1);
+               INSERT INTO undo_actions(token,user_id,label,changes_json,created_at) VALUES ('expired',1,'Test','{}','2001-01-01');
+               INSERT INTO import_plans(user_id,kind,settings_json,created_at,expires_at) VALUES (1,'new_deals','{}',0,1)"""],check=True)
+        cleanup=call("maintenance/run",{})
+        assert min(cleanup[k] for k in ("sessions","undo","plans"))>=1
+        assert call("maintenance")["cleanup"]==cleanup
+        assert call("maintenance/run",{})["total"]==0
         assert any(t["name"]=="Expired" for t in call("trash/expiring"))
         assert {"migration","trash"}.issubset({n["id"] for n in call("notifications")})
         job=call("migration")

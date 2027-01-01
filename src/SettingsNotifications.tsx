@@ -473,7 +473,7 @@ export function MaintenanceSettings({ api, onError }: SettingsProps) {
             <p>
               {data.postgresql
                 ? t(
-                    'Показаны размер базы PostgreSQL и суммарный размер вложений. Автоматическое удаление из корзины отключено.',
+                    'Очистка удаляет просроченные сеансы, планы импорта, ссылки на страницы списков и данные для отмены действий. Корзина и вложения сохраняются.',
                   )
                 : t(
                     'CRM каждую ночь в 03:00 по Москве удаляет из корзины записи старше 100 дней, убирает файлы без записей и приводит в порядок базу.',
@@ -489,28 +489,38 @@ export function MaintenanceSettings({ api, onError }: SettingsProps) {
           <span>{t('Файлы')}</span>
           <span className="settings-readonly">{size(data.now.uploads_bytes)}</span>
         </div>
-        {!data.postgresql && (
-          <>
-            <div className="settings-form-row">
-              <span>{t('Последний прогон')}</span>
-              <span className="settings-readonly">
-                {last
-                  ? t('{0}: из корзины удалено {1}, файлов в карантин {2}, удалено из карантина {3}', {
-                      0: new Date(last.at).toLocaleString(intlLocale()),
-                      1: purged,
-                      2: last.files.quarantined,
-                      3: last.files.removed,
-                    })
-                  : t('ещё не было')}
-              </span>
-            </div>
-            <div className="settings-save">
-              <button className="btn" disabled={busy} onClick={run}>
-                {busy ? t('Идёт…') : t('Запустить сейчас')}
-              </button>
-            </div>
-          </>
+        {data.postgresql ? (
+          <div className="settings-form-row">
+            <span>{t('Последний прогон')}</span>
+            <span className="settings-readonly">
+              {data.cleanup
+                ? t('{0}: удалено служебных записей {1}', {
+                    0: new Date(data.cleanup.at).toLocaleString(intlLocale()),
+                    1: data.cleanup.total,
+                  })
+                : t('ещё не было')}
+            </span>
+          </div>
+        ) : (
+          <div className="settings-form-row">
+            <span>{t('Последний прогон')}</span>
+            <span className="settings-readonly">
+              {last
+                ? t('{0}: из корзины удалено {1}, файлов в карантин {2}, удалено из карантина {3}', {
+                    0: new Date(last.at).toLocaleString(intlLocale()),
+                    1: purged,
+                    2: last.files.quarantined,
+                    3: last.files.removed,
+                  })
+                : t('ещё не было')}
+            </span>
+          </div>
         )}
+        <div className="settings-save">
+          <button className="btn" disabled={busy} onClick={run}>
+            {busy ? t('Идёт…') : t('Запустить сейчас')}
+          </button>
+        </div>
       </section>
       {data.compress && <CompressCard compress={data.compress} api={api} onError={onError} reload={load} />}
     </div>

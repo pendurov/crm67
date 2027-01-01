@@ -858,6 +858,10 @@ async fn dispatch(
             }
             return Ok(ok(req.migration_view(rest).await?));
         }
+        (&Method::POST, ["maintenance", "run"]) => {
+            drop(req);
+            return Ok(ok(db.run_maintenance(h).await?));
+        }
         (&Method::GET, ["maintenance"]) => {
             let mut stats = req.maintenance_stats().await?;
             let (total, free) = upload_disk();

@@ -675,6 +675,7 @@ export type ExpiringItem = {
   days_left: number;
 };
 export type Maintenance = {
+  cleanup?: { at: number; total: number } | null;
   postgresql?: boolean;
   now: {
     uploads_disk?: boolean;

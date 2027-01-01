@@ -124,3 +124,5 @@ playwright-report/
 
 # сборка Rust: в target/ есть .js и .html документации, белый список выше взял бы их в git
 /rust/target/
+
+!rust/crates/crm67-pg/src/identity/sales/**/*.sql

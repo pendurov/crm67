@@ -139,13 +139,8 @@ export default function IntegrationSettings({ onError, api }: { api: Api; onErro
       <div className="settings-section-heading">
         <div>
           <h2>{t('Интеграции')}</h2>
-          <p>{t('Подключайте сайт, автоматизации и внешние сервисы через API и webhooks.')}</p>
+          <p>{t('Выберите, откуда принимать обращения и письма клиентов.')}</p>
         </div>
-      </div>
-      <div className="integrations-note">
-        {t(
-          'Доступ к настройкам есть только у администратора. Ключи и секреты показываются один раз — сохраните их в менеджере секретов. Используйте HTTPS для внешних webhook-адресов.',
-        )}
       </div>
       {revealed && (
         <section className="integrations-revealed">
@@ -168,232 +163,240 @@ export default function IntegrationSettings({ onError, api }: { api: Api; onErro
       )}
       {/* подключение заводит и меняет ключ и вебхук: общие списки ниже перечитываются */}
       <CommsLinks api={api} onError={onError} onReveal={setRevealed} onChanged={() => load().catch(onError)} />
-      <section className="settings-card integrations-card">
-        <div className="settings-card-title">
-          <div>
-            <h2>{t('Ключи API')}</h2>
-            <p>{t('Для серверных систем. Права ключа ограничивают доступ к данным.')}</p>
-            <p>{t('Общий ключ видит всю базу.')}</p>
-          </div>
+      <details className="integration-options">
+        <summary>{t('Для разработчиков')}</summary>
+        <div className="integrations-note">
+          {t(
+            'Доступ к настройкам есть только у администратора. Ключи и секреты показываются один раз — сохраните их в менеджере секретов. Используйте HTTPS для внешних webhook-адресов.',
+          )}
         </div>
-        <form onSubmit={createKey} className="integrations-form">
-          <label>
-            {t('Название ключа')}
-            <input
-              className="field required-hint"
-              value={keyName}
-              onChange={event => setKeyName(event.target.value)}
-              maxLength={120}
-              placeholder={t('Например, сайт')}
-              required
-            />
-          </label>
-          <fieldset>
-            <legend>{t('Права')}</legend>
-            {formScopes.map(scope => (
-              <label key={scope}>
-                <input
-                  type="checkbox"
-                  className="check"
-                  checked={selectedScopes.includes(scope)}
-                  onChange={() => toggle(scope, selectedScopes, setSelectedScopes)}
-                />
-                {scopeLabels[scope]}
-              </label>
-            ))}
-          </fieldset>
-          <button className="btn btn-primary" disabled={busy || !selectedScopes.length}>
-            <Add size="sm" /> {t('СОЗДАТЬ КЛЮЧ')}
-          </button>
-        </form>
-        <div className="integrations-list">
-          {keys.map(key => (
-            <div className="integrations-row" key={key.id}>
-              <div>
-                <strong>{key.name}</strong>
-                <small>
-                  {key.prefix}… · {key.scopes.map(scope => scopeLabels[scope]).join(', ')}
-                  {key.revoked_at ? t(' · отозван') : ''}
-                </small>
-                {key.link_name && <small>{t('подключение «{0}»', { 0: key.link_name })}</small>}
-              </div>
-              {/* ключ подключения меняется только в «Звонках и переписке» */}
-              {!key.revoked_at && !key.link_name && (
-                <button type="button" disabled={busy} onClick={() => revokeKey(key.id)} title={t('Отозвать ключ')}>
-                  <Delete size="sm" /> {t('Отозвать')}
-                </button>
-              )}
-            </div>
-          ))}
-          {!keys.length && <p className="integrations-empty">{t('Ключей пока нет.')}</p>}
-        </div>
-        <p className="integrations-help">
-          {t('В запросах передавайте')}{' '}
-          <code>
-            {t('Authorization: Bearer <ключ>')}
-            {t('юч>')}gt;
-          </code>
-          {t('. Доступны')} <code>POST /api/v1/leads</code>, <code>GET /api/v1/pipelines</code>,{' '}
-          <code>GET /api/v1/deals</code> {t('и')} <code>PATCH /api/v1/deals/:id/stage</code>.
-        </p>
-      </section>
-      <section className="settings-card integrations-card">
-        <div className="settings-card-title">
-          <div>
-            <h2>{t('Исходящие webhooks')}</h2>
-            <p>
-              {t('today CRM отправляет подписанные JSON-события на ваш HTTPS-адрес и повторяет неудачные доставки.')}
-            </p>
-          </div>
-        </div>
-        <form onSubmit={createHook} className="integrations-form">
-          <label>
-            {t('Название')}
-            <input
-              className="field required-hint"
-              value={hookName}
-              onChange={event => setHookName(event.target.value)}
-              maxLength={120}
-              placeholder={t('Например, n8n')}
-              required
-            />
-          </label>
-          <label>
-            {t('Адрес HTTPS')}
-            <input
-              className="field required-hint"
-              type="url"
-              value={hookUrl}
-              onChange={event => setHookUrl(event.target.value)}
-              placeholder="https://example.com/webhook"
-              required
-            />
-          </label>
-          <fieldset>
-            <legend>{t('События')}</legend>
-            <AllCheckbox
-              className="integrations-all"
-              total={GENERAL_EVENTS.length}
-              count={selectedEvents.length}
-              onAll={() => setSelectedEvents(GENERAL_EVENTS)}
-              onNone={() => setSelectedEvents([])}
-            />
-            {GENERAL_EVENTS.map(type => (
-              <label key={type}>
-                <input
-                  type="checkbox"
-                  className="check"
-                  checked={selectedEvents.includes(type)}
-                  onChange={() => toggle(type, selectedEvents, setSelectedEvents)}
-                />
-                {eventLabels[type]}
-              </label>
-            ))}
-          </fieldset>
-          <button className="btn btn-primary" disabled={busy || !selectedEvents.length}>
-            <Add size="sm" /> {t('ДОБАВИТЬ WEBHOOK')}
-          </button>
-        </form>
-        <div className="integrations-list">
-          {hooks.map(hook => (
-            <div className="integrations-row integrations-hook" key={hook.id}>
-              <div>
-                <strong>{hook.name}</strong>
-                <small>{hook.url}</small>
-                <small>{hook.events.map(type => eventLabels[type]).join(', ')}</small>
-                {hook.link_name && <small>{t('подключение «{0}»', { 0: hook.link_name })}</small>}
-              </div>
-              <div className="integrations-actions">
-                {!hook.link_name && (
-                  <label>
-                    <input
-                      className="check"
-                      type="checkbox"
-                      checked={!!hook.active}
-                      disabled={busy}
-                      onChange={() => toggleHook(hook)}
-                    />{' '}
-                    {t('Включён')}
-                  </label>
-                )}
-                <button type="button" disabled={busy || !hook.active} onClick={() => test(hook)}>
-                  <Send size="sm" /> {t('Тест')}
-                </button>
-                <button type="button" disabled={busy} onClick={() => setSelectedHook(hook.id)}>
-                  <Refresh size="sm" /> {t('Доставки')}
-                </button>
-                {/* вебхук подключения включается, меняет секрет и удаляется в «Звонках и переписке» */}
-                {!hook.link_name && (
-                  <>
-                    <button type="button" disabled={busy} onClick={() => rotate(hook)}>
-                      {t('Сменить секрет')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => removeHook(hook.id)}
-                      title={t('Удалить webhook')}
-                    >
-                      <Delete size="sm" />
-                    </button>
-                  </>
-                )}
-              </div>
-            </div>
-          ))}
-          {!hooks.length && <p className="integrations-empty">{t('Webhook-адресов пока нет.')}</p>}
-        </div>
-      </section>
-      {selectedHook && (
         <section className="settings-card integrations-card">
           <div className="settings-card-title">
             <div>
-              <h2>{t('Последние доставки')}</h2>
-              <p>{hooks.find(hook => hook.id === selectedHook)?.name || 'Webhook'}</p>
+              <h2>{t('Ключи API')}</h2>
+              <p>{t('Для серверных систем. Права ключа ограничивают доступ к данным.')}</p>
+              <p>{t('Общий ключ видит всю базу.')}</p>
             </div>
-            <button type="button" onClick={() => loadDeliveries(selectedHook).catch(onError)}>
-              <Refresh size="sm" /> {t('Обновить')}
-            </button>
           </div>
+          <form onSubmit={createKey} className="integrations-form">
+            <label>
+              {t('Название ключа')}
+              <input
+                className="field required-hint"
+                value={keyName}
+                onChange={event => setKeyName(event.target.value)}
+                maxLength={120}
+                placeholder={t('Например, сайт')}
+                required
+              />
+            </label>
+            <fieldset>
+              <legend>{t('Права')}</legend>
+              {formScopes.map(scope => (
+                <label key={scope}>
+                  <input
+                    type="checkbox"
+                    className="check"
+                    checked={selectedScopes.includes(scope)}
+                    onChange={() => toggle(scope, selectedScopes, setSelectedScopes)}
+                  />
+                  {scopeLabels[scope]}
+                </label>
+              ))}
+            </fieldset>
+            <button className="btn btn-primary" disabled={busy || !selectedScopes.length}>
+              <Add size="sm" /> {t('СОЗДАТЬ КЛЮЧ')}
+            </button>
+          </form>
           <div className="integrations-list">
-            {deliveries.map(item => (
-              <div className="integrations-row" key={item.id}>
+            {keys.map(key => (
+              <div className="integrations-row" key={key.id}>
                 <div>
-                  <strong>{item.event_type}</strong>
+                  <strong>{key.name}</strong>
                   <small>
-                    #{item.id} {t('· попыток:')} {item.attempts} · {item.created_at}
+                    {key.prefix}… · {key.scopes.map(scope => scopeLabels[scope]).join(', ')}
+                    {key.revoked_at ? t(' · отозван') : ''}
                   </small>
-                  {item.last_error && <small className="integrations-error">{item.last_error}</small>}
+                  {key.link_name && <small>{t('подключение «{0}»', { 0: key.link_name })}</small>}
                 </div>
-                <span className={`integrations-status ${item.status}`}>
-                  {item.status === 'delivered'
-                    ? t('Доставлено')
-                    : item.status === 'failed'
-                      ? t('Ошибка')
-                      : t('В очереди')}
-                  {item.response_status ? ` · HTTP ${item.response_status}` : ''}
-                </span>
-                {item.status === 'failed' && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void action(async () => {
-                        await api(`/integrations/webhooks/${selectedHook}/deliveries/${item.id}/retry`, {
-                          method: 'POST',
-                        });
-                        await loadDeliveries(selectedHook);
-                      })
-                    }
-                  >
-                    {t('Повторить')}
+                {/* ключ подключения меняется только в «Звонках и переписке» */}
+                {!key.revoked_at && !key.link_name && (
+                  <button type="button" disabled={busy} onClick={() => revokeKey(key.id)} title={t('Отозвать ключ')}>
+                    <Delete size="sm" /> {t('Отозвать')}
                   </button>
                 )}
               </div>
             ))}
-            {!deliveries.length && <p className="integrations-empty">{t('Доставок пока нет.')}</p>}
+            {!keys.length && <p className="integrations-empty">{t('Ключей пока нет.')}</p>}
+          </div>
+          <p className="integrations-help">
+            {t('В запросах передавайте')}{' '}
+            <code>
+              {t('Authorization: Bearer <ключ>')}
+              {t('юч>')}gt;
+            </code>
+            {t('. Доступны')} <code>POST /api/v1/leads</code>, <code>GET /api/v1/pipelines</code>,{' '}
+            <code>GET /api/v1/deals</code> {t('и')} <code>PATCH /api/v1/deals/:id/stage</code>.
+          </p>
+        </section>
+        <section className="settings-card integrations-card">
+          <div className="settings-card-title">
+            <div>
+              <h2>{t('Исходящие webhooks')}</h2>
+              <p>
+                {t('today CRM отправляет подписанные JSON-события на ваш HTTPS-адрес и повторяет неудачные доставки.')}
+              </p>
+            </div>
+          </div>
+          <form onSubmit={createHook} className="integrations-form">
+            <label>
+              {t('Название')}
+              <input
+                className="field required-hint"
+                value={hookName}
+                onChange={event => setHookName(event.target.value)}
+                maxLength={120}
+                placeholder={t('Например, n8n')}
+                required
+              />
+            </label>
+            <label>
+              {t('Адрес HTTPS')}
+              <input
+                className="field required-hint"
+                type="url"
+                value={hookUrl}
+                onChange={event => setHookUrl(event.target.value)}
+                placeholder="https://example.com/webhook"
+                required
+              />
+            </label>
+            <fieldset>
+              <legend>{t('События')}</legend>
+              <AllCheckbox
+                className="integrations-all"
+                total={GENERAL_EVENTS.length}
+                count={selectedEvents.length}
+                onAll={() => setSelectedEvents(GENERAL_EVENTS)}
+                onNone={() => setSelectedEvents([])}
+              />
+              {GENERAL_EVENTS.map(type => (
+                <label key={type}>
+                  <input
+                    type="checkbox"
+                    className="check"
+                    checked={selectedEvents.includes(type)}
+                    onChange={() => toggle(type, selectedEvents, setSelectedEvents)}
+                  />
+                  {eventLabels[type]}
+                </label>
+              ))}
+            </fieldset>
+            <button className="btn btn-primary" disabled={busy || !selectedEvents.length}>
+              <Add size="sm" /> {t('ДОБАВИТЬ WEBHOOK')}
+            </button>
+          </form>
+          <div className="integrations-list">
+            {hooks.map(hook => (
+              <div className="integrations-row integrations-hook" key={hook.id}>
+                <div>
+                  <strong>{hook.name}</strong>
+                  <small>{hook.url}</small>
+                  <small>{hook.events.map(type => eventLabels[type]).join(', ')}</small>
+                  {hook.link_name && <small>{t('подключение «{0}»', { 0: hook.link_name })}</small>}
+                </div>
+                <div className="integrations-actions">
+                  {!hook.link_name && (
+                    <label>
+                      <input
+                        className="check"
+                        type="checkbox"
+                        checked={!!hook.active}
+                        disabled={busy}
+                        onChange={() => toggleHook(hook)}
+                      />{' '}
+                      {t('Включён')}
+                    </label>
+                  )}
+                  <button type="button" disabled={busy || !hook.active} onClick={() => test(hook)}>
+                    <Send size="sm" /> {t('Тест')}
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => setSelectedHook(hook.id)}>
+                    <Refresh size="sm" /> {t('Доставки')}
+                  </button>
+                  {/* вебхук подключения включается, меняет секрет и удаляется в «Звонках и переписке» */}
+                  {!hook.link_name && (
+                    <>
+                      <button type="button" disabled={busy} onClick={() => rotate(hook)}>
+                        {t('Сменить секрет')}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => removeHook(hook.id)}
+                        title={t('Удалить webhook')}
+                      >
+                        <Delete size="sm" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+            {!hooks.length && <p className="integrations-empty">{t('Webhook-адресов пока нет.')}</p>}
           </div>
         </section>
-      )}
+        {selectedHook && (
+          <section className="settings-card integrations-card">
+            <div className="settings-card-title">
+              <div>
+                <h2>{t('Последние доставки')}</h2>
+                <p>{hooks.find(hook => hook.id === selectedHook)?.name || 'Webhook'}</p>
+              </div>
+              <button type="button" onClick={() => loadDeliveries(selectedHook).catch(onError)}>
+                <Refresh size="sm" /> {t('Обновить')}
+              </button>
+            </div>
+            <div className="integrations-list">
+              {deliveries.map(item => (
+                <div className="integrations-row" key={item.id}>
+                  <div>
+                    <strong>{item.event_type}</strong>
+                    <small>
+                      #{item.id} {t('· попыток:')} {item.attempts} · {item.created_at}
+                    </small>
+                    {item.last_error && <small className="integrations-error">{item.last_error}</small>}
+                  </div>
+                  <span className={`integrations-status ${item.status}`}>
+                    {item.status === 'delivered'
+                      ? t('Доставлено')
+                      : item.status === 'failed'
+                        ? t('Ошибка')
+                        : t('В очереди')}
+                    {item.response_status ? ` · HTTP ${item.response_status}` : ''}
+                  </span>
+                  {item.status === 'failed' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void action(async () => {
+                          await api(`/integrations/webhooks/${selectedHook}/deliveries/${item.id}/retry`, {
+                            method: 'POST',
+                          });
+                          await loadDeliveries(selectedHook);
+                        })
+                      }
+                    >
+                      {t('Повторить')}
+                    </button>
+                  )}
+                </div>
+              ))}
+              {!deliveries.length && <p className="integrations-empty">{t('Доставок пока нет.')}</p>}
+            </div>
+          </section>
+        )}
+      </details>
     </div>
   );
 }

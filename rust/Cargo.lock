@@ -301,7 +301,10 @@ dependencies = [
 name = "crm67-pg"
 version = "0.1.0"
 dependencies = [
+ "crm-core",
+ "http",
  "rusqlite",
+ "serde_json",
  "sqlx-core",
  "sqlx-postgres",
  "tokio",

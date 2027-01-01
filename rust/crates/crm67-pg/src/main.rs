@@ -1,118 +1,113 @@
-use rusqlite::{Connection, OpenFlags};
-use sqlx_core::{
-    migrate::{Migration, MigrationType, Migrator},
-    query::query,
-    query_scalar::query_scalar,
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use crm67_pg::identity::Accounts;
+use crm67_pg::{Result, migrate, transfer};
+use sqlx_core::query_as::query_as;
+use sqlx_postgres::PgPoolOptions;
+use std::{
+    env,
+    io::{self, IsTerminal, Read},
 };
-use sqlx_postgres::{PgConnection, PgPoolOptions};
-use std::{env, error::Error};
 
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
-
-// Read the three configuration tables in a single SQLite snapshot.
-// Only constants below supply SQL identifiers. Values always travel as parameters.
-fn snapshot(path: &str) -> Result<[String; 3]> {
-    let mut db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let tx = db.transaction()?;
-    let read = |sql| tx.query_row(sql, [], |row| row.get::<_, String>(0));
-    let data = [
-        read(
-            "SELECT json_group_array(json_object('id',id,'name',name,'sort_order',sort_order)) FROM pipeline_groups",
-        )?,
-        read(
-            "SELECT json_group_array(json_object('id',id,'name',name,'sort_order',sort_order,'archived_at',archived_at,'group_id',group_id)) FROM pipelines",
-        )?,
-        read(
-            "SELECT json_group_array(json_object('id',id,'name',name,'sort_order',sort_order,'color',color,'pipeline_id',pipeline_id,'kind',kind)) FROM stages",
-        )?,
-    ];
-    tx.commit()?;
-    Ok(data)
-}
-
-async fn restore(db: &mut PgConnection, data: [String; 3]) -> Result<()> {
-    query("SET LOCAL TIME ZONE 'UTC'").execute(&mut *db).await?;
-    for ((table, columns), json) in [
-        ("pipeline_groups", "id,name,sort_order"),
-        ("pipelines", "id,name,sort_order,archived_at,group_id"),
-        ("stages", "id,pipeline_id,name,color,sort_order,kind"),
-    ]
-    .into_iter()
-    .zip(data)
-    {
-        let insert = format!(
-            "INSERT INTO {table} ({columns}) SELECT {columns} FROM jsonb_populate_recordset(NULL::{table}, $1::jsonb)"
-        );
-        let count = query(&insert)
-            .bind(json)
-            .execute(&mut *db)
-            .await?
-            .rows_affected();
-        if table == "pipelines" && count == 0 {
-            return Err("В исходной базе нет воронок".into());
-        }
-        // ALTER ... RESTART rolls back with the data if another table fails.
-        let next: i64 = query_scalar(&format!("SELECT greatest(max(id), 0) + 1 FROM {table}"))
-            .fetch_one(&mut *db)
-            .await?;
-        query(&format!(
-            "ALTER TABLE {table} ALTER COLUMN id RESTART WITH {next}"
-        ))
-        .execute(&mut *db)
-        .await?;
+fn password_stdin() -> Result<String> {
+    let input = io::stdin();
+    if input.is_terminal() {
+        return Err("Передайте пароль через закрытый канал stdin".into());
     }
-    Ok(())
+    let mut s = String::new();
+    input.take(4098).read_to_string(&mut s)?;
+    if s.ends_with('\n') {
+        s.pop();
+        if s.ends_with('\r') {
+            s.pop();
+        }
+    }
+    if s.contains(['\n', '\r']) || s.encode_utf16().count() > 1024 {
+        return Err("Ожидается одна строка пароля".into());
+    }
+    Ok(s)
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+async fn main() {
+    if let Err(e) = run().await {
+        // PostgreSQL diagnostics may include an entire row containing a password hash.
+        if let Some(sqlx_core::error::Error::Database(db)) = e.downcast_ref() {
+            eprintln!(
+                "PostgreSQL SQLSTATE {}",
+                db.code().as_deref().unwrap_or("?")
+            );
+        } else {
+            eprintln!("{e}");
+        }
+        std::process::exit(1);
+    }
+}
+async fn run() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
-    let source = match args.as_slice() {
-        [cmd] if cmd == "init" || cmd == "migrate" => None,
-        [cmd, file] if cmd == "import-pipelines" => Some(snapshot(file)?),
-        _ => return Err("crm67-pg migrate | init | import-pipelines <SQLite>".into()),
+    let action = match args.as_slice() {
+        [cmd, _, _] if cmd == "setup-owner" => (cmd, None),
+        [cmd, _] if cmd == "check-login" => (cmd, None),
+        [cmd] if cmd == "init" || cmd == "migrate" => (cmd, None),
+        [cmd, file] if cmd == "import-pipelines" || cmd == "import-access" => {
+            (cmd, Some(file.as_str()))
+        }
+        _ => {
+            return Err(
+                "crm67-pg migrate | init | import-pipelines <SQLite> | import-access <SQLite> | setup-owner <name> <email> | check-login <email>"
+                    .into(),
+            );
+        }
     };
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .connect(&env::var("CRM67_DATABASE_URL")?)
         .await?;
-    let migration = Migration::new(
-        1,
-        "pipelines".into(),
-        MigrationType::Simple,
-        include_str!("../migrations/0001_pipelines.sql").into(),
-        false,
-    );
-    Migrator {
-        migrations: vec![migration].into(),
-        ..Migrator::DEFAULT
-    }
-    .run(&pool)
-    .await?;
-    if args[0] != "migrate" {
-        let mut tx = pool.begin().await?;
-        query("LOCK TABLE pipeline_groups, pipelines, stages IN SHARE ROW EXCLUSIVE MODE")
-            .execute(&mut *tx)
-            .await?;
-        let used: bool = query_scalar("SELECT EXISTS(SELECT FROM pipelines) OR EXISTS(SELECT FROM pipeline_groups) OR EXISTS(SELECT FROM stages)")
-            .fetch_one(&mut *tx).await?;
-        if let Some(data) = source {
-            if used {
-                return Err("Целевые таблицы уже содержат данные".into());
-            }
-            restore(&mut tx, data).await?;
-        } else if !used {
-            query(include_str!("../migrations/seed.sql"))
-                .execute(&mut *tx)
+    migrate(&pool).await?;
+    match action {
+        (cmd, Some(file)) => transfer::import(&pool, file, cmd == "import-access").await?,
+        (cmd, None) if cmd == "init" => transfer::init(&pool).await?,
+        (cmd, None) if cmd == "setup-owner" => {
+            let password = password_stdin()?;
+            transfer::init(&pool).await?;
+            Accounts::new(pool.clone())
+                .setup(&args[1], &args[2], password)
                 .await?;
         }
-        tx.commit().await?;
+        (cmd, None) if cmd == "check-login" => {
+            let accounts = Accounts::new(pool.clone());
+            let token = accounts
+                .login(&args[1], password_stdin()?)
+                .await?
+                .ok_or("Вход отклонён")?;
+            let mut headers = http::HeaderMap::new();
+            headers.insert(
+                http::header::COOKIE,
+                format!("today_session={token}").parse()?,
+            );
+            let route = crm_core::access::route::Declaration::signed_in().with_handler(());
+            let result = accounts
+                .request(&headers, &http::Method::GET, "/api/me", "local", &route)
+                .await;
+            accounts.logout(&headers).await?;
+            let mut req = result?;
+            let rights = req.user().ok_or("Сессия не действует")?.rights.len();
+            println!(
+                "Вход подтверждён. Прав {} · воронок {}",
+                rights,
+                req.pipelines().await?.len()
+            );
+        }
+        _ => {}
     }
-    let counts: (i64,i64,i64) = sqlx_core::query_as::query_as("SELECT (SELECT count(*) FROM pipeline_groups), (SELECT count(*) FROM pipelines), (SELECT count(*) FROM stages)")
-        .fetch_one(&pool).await?;
+    let counts: (i64, i64, i64, i64, i64) = query_as(
+        "SELECT (SELECT count(*) FROM pipeline_groups), (SELECT count(*) FROM pipelines),
+         (SELECT count(*) FROM stages), (SELECT count(*) FROM roles), (SELECT count(*) FROM users)",
+    )
+    .fetch_one(&pool)
+    .await?;
     println!(
-        "CRM 67 · PostgreSQL · групп {} · воронок {} · этапов {}",
-        counts.0, counts.1, counts.2
+        "CRM 67 · PostgreSQL · групп {} · воронок {} · этапов {} · ролей {} · пользователей {}",
+        counts.0, counts.1, counts.2, counts.3, counts.4
     );
     pool.close().await;
     Ok(())

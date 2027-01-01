@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Чтение учётных данных для маршрутов /api/. Объявление права, видимость
 //! записей и проверки источника запроса остаются обязанностью маршрута и middleware.
 mod attempts;
@@ -17,7 +18,7 @@ use rusqlite::{Connection, OptionalExtension, Result};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::time::{SystemTime, UNIX_EPOCH};
-use user::Credential;
+pub use user::Credential;
 
 const DEAD: &str = "Ключ не действует";
 const SHARED: &str = "Этот ключ — для /api/v1 и /api/v4";
@@ -57,14 +58,14 @@ pub struct Authentication {
     pub outcome: std::result::Result<Principal, Refusal>,
 }
 
-struct Key {
-    id: i64,
-    user_id: Option<i64>,
-    kind: String,
-    scopes: String,
+pub struct Key {
+    pub id: i64,
+    pub user_id: Option<i64>,
+    pub kind: String,
+    pub scopes: String,
 }
 
-pub(crate) fn hash(token: &str) -> String {
+pub fn hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
 }
 
@@ -165,6 +166,25 @@ pub fn authenticate(
     ip: &str,
     route: Route<'_>,
 ) -> Result<Authentication> {
+    authenticate_using(
+        headers,
+        path,
+        ip,
+        route,
+        |token| lookup(db, token),
+        |cred, ms| user::read(db, cred, ms),
+    )
+}
+
+/// Both lookups must use the same snapshot as the protected operation.
+pub fn authenticate_using<E>(
+    headers: &HeaderMap,
+    path: &str,
+    ip: &str,
+    route: Route<'_>,
+    lookup: impl FnOnce(&str) -> std::result::Result<Option<Key>, E>,
+    read: impl FnOnce(Credential<'_>, i64) -> std::result::Result<Option<User>, E>,
+) -> std::result::Result<Authentication, E> {
     if many_authorization(headers) {
         return Ok(Authentication {
             rate: None,
@@ -173,7 +193,7 @@ pub fn authenticate(
     }
     let bearer = headers::bearer(headers);
     let key = match bearer {
-        Some(token) if !token.is_empty() => lookup(db, token)?,
+        Some(token) if !token.is_empty() => lookup(token)?,
         _ => None,
     };
     let cookie = headers::cookies(headers);
@@ -204,7 +224,7 @@ pub fn authenticate(
             Err(()) => return answer(Err(refuse(500, "Ошибка сервера"))),
         };
         let user = match token {
-            Some(token) => user::read(db, Credential::Session(&hash(&token)), ms)?,
+            Some(token) => read(Credential::Session(&hash(&token)), ms)?,
             None => None,
         };
         return answer(match user {
@@ -228,7 +248,13 @@ pub fn authenticate(
         });
     };
 
-    answer(employee(db, id, key.id, &key.kind, ms, route, mcp)?)
+    answer(employee_result(
+        read(Credential::Employee(id), ms)?,
+        key.id,
+        &key.kind,
+        route,
+        mcp,
+    ))
 }
 /// Ворота /api/v1 и /api/v4: любой неотозванный ключ, даже без права api.personal у владельца.
 /// Нужны только неизвестным адресам, автора у такого запроса нет.
@@ -288,33 +314,45 @@ fn employee(
     route: Route<'_>,
     mcp: bool,
 ) -> Result<std::result::Result<Principal, Refusal>> {
-    let Some(user) = user::read(db, Credential::Employee(id), ms)? else {
-        return Ok(Err(refuse(401, DEAD)));
+    Ok(employee_result(
+        user::read(db, Credential::Employee(id), ms)?,
+        key_id,
+        kind,
+        route,
+        mcp,
+    ))
+}
+fn employee_result(
+    user: Option<User>,
+    key_id: i64,
+    kind: &str,
+    route: Route<'_>,
+    mcp: bool,
+) -> std::result::Result<Principal, Refusal> {
+    let Some(user) = user else {
+        return Err(refuse(401, DEAD));
     };
     let has = |code: &str| user.rights.iter().any(|right| right == code);
     let via = match kind {
         "personal" if has("api.personal") => Via::Api,
         "mcp" if has("api.mcp") => Via::Mcp,
-        _ => return Ok(Err(refuse(401, DEAD))),
+        _ => return Err(refuse(401, DEAD)),
     };
     if matches!(route, Route::Open) {
-        return Ok(Err(keyless()));
+        return Err(keyless());
     }
     // На /api/mcp проверка права api.mcp предшествует проверке вида ключа.
     if mcp && !has("api.mcp") {
-        return Ok(Err(refuse(403, "Нет прав на это действие")));
+        return Err(refuse(403, "Нет прав на это действие"));
     }
     if mcp && !matches!(via, Via::Mcp) {
-        return Ok(Err(refuse(
-            403,
-            "Для MCP нужен ключ MCP: Настройки → Ключи",
-        )));
+        return Err(refuse(403, "Для MCP нужен ключ MCP: Настройки → Ключи"));
     }
-    Ok(Ok(Principal::Employee {
+    Ok(Principal::Employee {
         user: Box::new(user),
         via: Some(via),
         key_id: Some(key_id),
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -446,4 +484,14 @@ impl JobAccess {
         }
         Ok(Err(refuse(401, "Нужен вход в систему")))
     }
+}
+
+pub fn encode_password(password: &str) -> Result<String> {
+    manage::password::encode(password)
+}
+pub fn verify_password(password: String, stored: &str) -> Result<bool> {
+    manage::password::matches(&serde_json::Value::String(password), stored)
+}
+pub fn session_token() -> Result<String> {
+    Ok(manage::hex(&manage::random::<32>()?))
 }

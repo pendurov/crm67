@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
 # Test in a disposable cluster with a private Unix socket and no TCP listener.
 set -euo pipefail
 cd "$(dirname "$0")/../rust"
@@ -20,7 +21,7 @@ export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 1 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 2 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql
@@ -48,4 +49,18 @@ export PGDATABASE=fresh CRM67_DATABASE_URL="postgres://$PGUSER@localhost/fresh?h
 "$bin" init
 "$bin" init
 [[ $(sql "SELECT count(*), count(*) FILTER (WHERE kind='active'),count(*) FILTER (WHERE kind='won'),count(*) FILTER (WHERE kind='lost') FROM stages") == '10|8|1|1' ]]
+createdb access_test
+export CRM67_TEST_FRESH="$CRM67_DATABASE_URL" CRM67_TEST_FIXTURE="$tmp/access.db"
+export CRM67_TEST_URL="postgres://$PGUSER@localhost/access_test?host=$tmp"
+cargo test --locked -p crm67-pg --test access -- --ignored
+createdb cli_test
+export PGDATABASE=cli_test CRM67_DATABASE_URL="postgres://$PGUSER@localhost/cli_test?host=$tmp"
+"$bin" import-access "$tmp/access.db"
+printf '%s\n' 'test credential' | "$bin" check-login u2@example.test
+[[ $(sql 'SELECT count(*) FROM sessions') == 5 ]]
+createdb owner_test
+export PGDATABASE=owner_test CRM67_DATABASE_URL="postgres://$PGUSER@localhost/owner_test?host=$tmp"
+printf '%s\n' 'example test owner' | "$bin" setup-owner Owner owner@example.test
+printf '%s\n' 'example test owner' | "$bin" check-login owner@example.test
+[[ $(sql 'SELECT count(*) FROM sessions') == 0 ]]
 echo 'CRM 67 PostgreSQL OK'

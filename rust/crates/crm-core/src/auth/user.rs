@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use rusqlite::{Connection, OptionalExtension, Result, Row};
 use serde::Serialize;
 use serde_json::Value;
@@ -84,7 +85,7 @@ fn user(db: &Connection, row: &Row<'_>) -> Result<User> {
     })
 }
 
-pub(super) enum Credential<'a> {
+pub enum Credential<'a> {
     Session(&'a str),
     Employee(i64),
 }

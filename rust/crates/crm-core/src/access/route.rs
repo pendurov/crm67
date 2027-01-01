@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use crate::{auth, space};
 use http::Method;
@@ -106,29 +107,45 @@ impl<H> Declared<H> {
         {
             return Ok(Err(Denial::NotVisible));
         }
+        Ok(self.authorize_role(method, &p.role, p.source))
+    }
+
+    /// Check only the route gate. Row visibility is checked separately.
+    pub fn authorize_role(
+        &self,
+        method: &Method,
+        role: &Role,
+        source: Source,
+    ) -> std::result::Result<&H, Denial> {
+        let gate = &self.declaration.0;
+        let personal = matches!(source, Source::Personal | Source::Mcp);
+        let can = |r: Right| role.rights().contains(&r);
         let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
         let allowed = match gate {
             Gate::Open(_) => false,
             Gate::ApiKey(_, rights) => {
-                p.source == Source::Integration
-                    || (p.personal_key() && rights.iter().all(|&r| p.can(r)))
+                source == Source::Integration || (personal && rights.iter().all(|&r| can(r)))
             }
-            _ if p.source == Source::Integration => false,
-            Gate::SignedIn => !write || !p.role.guest(),
+            _ if source == Source::Integration => false,
+            Gate::SignedIn => !write || !role.guest(),
             Gate::Personal => true,
             Gate::Need(codes) | Gate::Any(codes) => {
                 let granted = if matches!(gate, Gate::Need(_)) {
-                    codes.iter().all(|&r| p.can(r))
+                    codes.iter().all(|&r| can(r))
                 } else {
-                    codes.iter().any(|&r| p.can(r))
+                    codes.iter().any(|&r| can(r))
                 };
-                if granted && write && p.personal_key() && browser_only(codes) {
-                    return Ok(Err(Denial::BrowserOnly));
+                if granted && write && personal && browser_only(codes) {
+                    return Err(Denial::BrowserOnly);
                 }
                 granted
             }
         };
-        Ok(if allowed { Ok(&self.handler) } else { denied })
+        if allowed {
+            Ok(&self.handler)
+        } else {
+            Err(Denial::Forbidden)
+        }
     }
 }
 #[cfg(test)]

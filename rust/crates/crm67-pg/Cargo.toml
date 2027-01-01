@@ -1,3 +1,4 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
 [package]
 name = "crm67-pg"
 version = "0.1.0"
@@ -6,6 +7,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+crm-core.workspace = true
+serde_json.workspace = true
+http.workspace = true
 sqlx-core = { version = "=0.8.6", features = ["_rt-tokio", "_tls-rustls-ring-webpki", "migrate"] }
 sqlx-postgres = { version = "=0.8.6", features = ["migrate"] }
 tokio.workspace = true

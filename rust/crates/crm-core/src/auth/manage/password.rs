@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use std::sync::Arc;
 use subtle::ConstantTimeEq;
@@ -22,7 +23,7 @@ pub(crate) fn encode(password: &str) -> Result<String> {
 pub(crate) fn unknown() -> Result<String> {
     encode(&hex(&random::<32>()?))
 }
-fn matches(password: &Value, stored: &str) -> Result<bool> {
+pub(crate) fn matches(password: &Value, stored: &str) -> Result<bool> {
     let Some(password) = password.as_str().filter(|s| len(s) <= 1024) else {
         return Ok(false);
     };

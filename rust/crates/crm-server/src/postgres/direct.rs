@@ -234,6 +234,7 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
             let mut data = json!({});
             for name in [
                 "pipeline",
+                "custom_fields",
                 "leads",
                 "contacts",
                 "companies",
@@ -345,5 +346,61 @@ async fn direct_postgres() -> Result<()> {
             .await?;
         assert_eq!(view["status"], "done");
     }
+    let bitrix = "https://crm67.bitrix24.ru";
+    let hook = "https://crm67.bitrix24.ru/rest/7/test_token_67/";
+    let data = [
+        json!({"result":{"categories":[]}}),
+        json!({"result":[]}),
+        json!({"result":{}}),
+        json!({"result":{}}),
+        json!({"result":{}}),
+        json!({"result":[{"STATUS_ID":"NEW","NAME":"Новый","SORT":1}]}),
+        json!({"result":[]}),
+        json!({"result":[{"ID":"1","LEAD_ID":"300"}]}),
+        json!({"result":[{"ID":"300","TITLE":"Converted","STATUS_ID":"NEW"},{"ID":"301","TITLE":"Bitrix lead","NAME":"Ирина","STATUS_ID":"NEW","OPPORTUNITY":"321"}]}),
+        json!({"result":{"result":{"q0":{"tasks":[{"id":"222","title":"Bitrix task","ufCrmTask":["L_301"]}]}}}}),
+        json!({"result":{"result":{"q0":[]}}}),
+        json!({"result":{"result":{"q0":[{"ID":"33","COMMENT":"Bitrix comment"}]}}}),
+    ];
+    let fake = Fake::new(data.iter().map(Answer::json)).await;
+    let mut client =
+        bitrix_client::BitrixClient::new(bitrix, hook, Duration::from_secs(8), Cancel::default())?;
+    client.set_test_net(fake.net(&[]));
+    let source = Source::Bitrix(client);
+    let mut overview = source.overview().await?;
+    overview["direct"] = json!(true);
+    let job = db.remote_source(&h, bitrix, overview).await?;
+    assert_eq!(job["source"], "bitrix24");
+    db.relocation(
+        &h,
+        &Method::PUT,
+        "/api/migration/settings",
+        &json!({"pipelines":[{"id":1}]}),
+        None,
+    )
+    .await?;
+    let plan = "/api/migration/plan";
+    let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
+    let raw = download(&source, &before).await?;
+    let snapshot: crm_core::migration_csv::Model = serde_json::from_slice(&raw)?;
+    let notes = &snapshot.pipelines[0].deals[0].notes;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(!String::from_utf8_lossy(&raw).contains("test_token_67"));
+    let view = db
+        .relocation(&h, &Method::POST, plan, &Value::Null, Some((before, raw)))
+        .await?;
+    for k in ["deals", "contacts", "notes", "tasks"] {
+        assert_eq!(view["plan"]["counts"][k], 1, "{view}")
+    }
+    let view = db
+        .relocation(
+            &h,
+            &Method::POST,
+            "/api/migration/start",
+            &Value::Null,
+            None,
+        )
+        .await?;
+    assert_eq!(view["status"], "done");
     Ok(())
 }

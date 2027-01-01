@@ -568,7 +568,18 @@ pub struct DealRow {
     pub notes: Vec<(String, String)>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteField {
+    pub source: String,
+    pub kind: String,
+    pub name: String,
+    pub ty: String,
+    pub options: Vec<String>,
+    pub values: std::collections::BTreeMap<String, String>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PipelineRows {
+    #[serde(default)]
+    pub fields: Vec<RemoteField>,
     pub source_id: usize,
     pub key: String,
     pub name: String,
@@ -776,6 +787,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
             .entry(lower(&pipeline))
             .or_insert_with_key(|key| PipelineRows {
                 source_id: 0,
+                fields: vec![],
                 key: key.clone(),
                 name: pipeline,
                 stages: IndexMap::new(),

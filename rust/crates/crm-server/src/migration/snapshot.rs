@@ -71,6 +71,107 @@ fn required(v: &Value) -> Result<String> {
     id(v).ok_or_else(|| Error::source("В выгрузке пропущен номер записи"))
 }
 
+fn fields(data: &Value) -> Vec<RemoteField> {
+    let mut out = vec![];
+    for (collection, kind) in [
+        ("leads", "deal"),
+        ("contacts", "contact"),
+        ("companies", "company"),
+    ] {
+        let mut defs = BTreeMap::new();
+        for f in list(&data["custom_fields"][collection]) {
+            if f["type"] == "tracking_data"
+                || matches!(
+                    (kind, f["code"].as_str()),
+                    ("contact", Some("PHONE" | "EMAIL" | "POSITION"))
+                        | ("company", Some("PHONE" | "EMAIL" | "WEB" | "ADDRESS"))
+                )
+            {
+                continue;
+            }
+            let Some(source) = id(&f["id"]) else { continue };
+            let name = cut(&text(&f["name"]), 120);
+            if name.is_empty() {
+                continue;
+            }
+            let ty = text(&f["type"]);
+            let options = if ty == "checkbox" {
+                vec!["да".to_owned(), "нет".to_owned()]
+            } else {
+                list(&f["enums"])
+                    .iter()
+                    .map(|e| text(&e["value"]))
+                    .filter(|v| !v.is_empty())
+                    .collect()
+            };
+            let target = match ty.as_str() {
+                "numeric" => "number",
+                "date" | "birthday" | "date_time" => "date",
+                "url" => "url",
+                "select" | "radiobutton" | "checkbox" if !options.is_empty() => "select",
+                _ => "text",
+            };
+            defs.insert(
+                source.clone(),
+                (
+                    ty,
+                    RemoteField {
+                        source,
+                        name,
+                        kind: kind.into(),
+                        ty: target.into(),
+                        options,
+                        values: Default::default(),
+                    },
+                ),
+            );
+        }
+        for row in list(&data[collection]) {
+            let Some(record) = id(&row["id"]) else {
+                continue;
+            };
+            for f in list(&row["custom_fields_values"]) {
+                let Some((ty, def)) = defs.get_mut(&text(&f["field_id"])) else {
+                    continue;
+                };
+                let mut parts = list(&f["values"])
+                    .iter()
+                    .map(|x| &x["value"])
+                    .filter(|v| !v.is_null() && **v != "");
+                let Some(one) = parts.next() else { continue };
+                let value = if ty == "checkbox" {
+                    if *one == true || *one == 1 || *one == "1" || *one == "true" {
+                        "да".to_owned()
+                    } else {
+                        "нет".to_owned()
+                    }
+                } else if def.ty == "date" {
+                    let raw = text(one);
+                    raw.parse::<i64>()
+                        .ok()
+                        .and_then(|n| chrono::DateTime::from_timestamp(n.checked_add(10800)?, 0))
+                        .map_or_else(|| cut(&raw, 10), |at| at.format("%Y-%m-%d").to_string())
+                } else {
+                    std::iter::once(one)
+                        .chain(parts)
+                        .map(|v| js::string(v).trim().replace('\0', ""))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                if !value.is_empty() {
+                    def.values.insert(record.clone(), value);
+                }
+            }
+        }
+        out.extend(
+            defs.into_values()
+                .map(|(_, def)| def)
+                .filter(|f| !f.values.is_empty()),
+        );
+    }
+    out
+}
+
 pub fn pipeline(
     origin: &str,
     source_id: usize,
@@ -80,6 +181,7 @@ pub fn pipeline(
     let p = &data["pipeline"];
     let mut pipe = PipelineRows {
         source_id,
+        fields: fields(data),
         key: format!("{origin}/pipeline/{source_id}"),
         name: cut(&text(&p["name"]), 100),
         stages: Default::default(),
@@ -176,6 +278,12 @@ pub fn pipeline(
         let mut messages = notes.remove(&key).unwrap_or_default();
         let extra_fields = list(&d["custom_fields_values"])
             .iter()
+            .filter(|v| {
+                !pipe
+                    .fields
+                    .iter()
+                    .any(|f| f.kind == "deal" && f.source == text(&v["field_id"]))
+            })
             .filter_map(|f| {
                 let values = list(&f["values"])
                     .iter()
@@ -195,7 +303,7 @@ pub fn pipeline(
         pipe.deals.push(DealRow {
             id: key.clone(),
             name: cut(&text(&d["name"]), 255),
-            price: js::number(&d["price"]).round() as i64,
+            price: js::number(&d["price"]).trunc() as i64,
             stage: Some(stage),
             owner: owner(d),
             created: time(&d["created_at"]),

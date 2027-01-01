@@ -1,6 +1,54 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use crm_core::import_input::sheet::{cut, lower};
+type ImportedFields = BTreeMap<(String, String), Value>;
+impl Request {
+    async fn import_fields(
+        &mut self,
+        job: i64,
+        pipe: &amo::PipelineRows,
+    ) -> Result<ImportedFields> {
+        let mut fields = ImportedFields::new();
+        if pipe.fields.is_empty() {
+            return Ok(fields);
+        }
+        query("LOCK TABLE custom_fields IN SHARE ROW EXCLUSIVE MODE")
+            .execute(&mut *self.tx)
+            .await?;
+        for field in &pipe.fields {
+            let existing:Option<(i64,String,String)>=query_as("SELECT id,field_type,options_json::text FROM custom_fields WHERE entity_type=$1 AND crm67_lower(name)=crm67_lower($2) AND api_only=0 ORDER BY id LIMIT 1")
+                .bind(&field.kind).bind(&field.name).fetch_optional(&mut *self.tx).await?;
+            let (id, ty, options) = if let Some(row) = existing {
+                row
+            } else {
+                let options = serde_json::to_string(&field.options)?;
+                let id:i64=query_scalar("INSERT INTO custom_fields(entity_type,name,field_type,options_json,sort_order)
+                   SELECT $1,$2,$3,$4::jsonb,coalesce(max(sort_order),-1)+1 FROM custom_fields WHERE entity_type=$1
+                   HAVING count(*) FILTER(WHERE crm67_lower(name)=crm67_lower($2))=0 RETURNING id")
+                  .bind(&field.kind).bind(&field.name).bind(&field.ty).bind(&options).fetch_optional(&mut *self.tx).await?.ok_or("Проверьте название поля")?;
+                (id, field.ty.clone(), options)
+            };
+            let spec = json!({"field_type":ty,"options_json":options});
+            self.link_source(job, "field", &field.source, id).await?;
+            for (record, value) in &field.values {
+                if crm_core::sales_values::validate(&spec, value).is_some()
+                    || value.encode_utf16().count() > 1000
+                {
+                    return Err("Проверьте тип и значения пользовательских полей".into());
+                }
+                let values = fields
+                    .entry((field.kind.clone(), record.clone()))
+                    .or_insert_with(|| json!({}));
+                if !values[&id.to_string()].is_null() {
+                    return Err("Проверьте название поля".into());
+                }
+                values[id.to_string()] = json!(value);
+            }
+        }
+        Ok(fields)
+    }
+}
+
 type Directory = BTreeMap<String, i64>;
 fn owner(cfg: &Value, who: &Option<String>, me: i64) -> i64 {
     who.as_deref()
@@ -349,6 +397,7 @@ impl Request {
                     .await?;
                 id
             };
+            let mut fields = self.import_fields(job, pipe).await?;
             let stages = self.csv_stages(pipe, pipeline).await?;
             let mut skipped = 0;
             for d in &pipe.deals {
@@ -371,6 +420,9 @@ impl Request {
                             .trim()
                         )
                     }
+                    if let Some(f) = fields.remove(&("company".into(), c.id.clone())) {
+                        data["fields"] = f;
+                    }
                     data["website"] = json!(c.website);
                     data["address"] = json!(c.address);
                     let id = self.save(Kind::Company, None, &data).await?;
@@ -386,6 +438,9 @@ impl Request {
                     } else {
                         let mut data =
                             card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
+                        if let Some(f) = fields.remove(&("contact".into(), c.id.clone())) {
+                            data["fields"] = f;
+                        }
                         data["position"] = json!(c.position);
                         data["company_id"] = json!(company(&c.company));
                         let id = self.save(Kind::Contact, None, &data).await?;
@@ -396,16 +451,12 @@ impl Request {
                     contact = Some(id);
                 }
                 let stage = stages.get(d.stage.as_deref().unwrap_or("")).ok_or(BAD)?;
-                let id:i64=query_scalar("INSERT INTO deals(name,price,owner_id,stage_id,contact_id,company_id,tags,created_at,updated_at)
-                    VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now())) RETURNING id")
-                    .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(contact).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).fetch_one(&mut *self.tx).await?;
+                let id:i64=query_scalar("INSERT INTO deals(name,price,owner_id,stage_id,contact_id,company_id,tags,created_at,updated_at,description,source)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now()),$10,$11) RETURNING id")
+                    .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(contact).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).bind(d.extra.as_ref().map_or("",|x|x.description.as_str())).bind(d.extra.as_ref().map_or("",|x|x.source.as_str())).fetch_one(&mut *self.tx).await?;
                 self.link_source(job, "deal", &d.id, id).await?;
                 if let Some(extra) = &d.extra {
-                    query("UPDATE deals SET description=$2,source=$3 WHERE id=$1")
-                        .bind(id)
-                        .bind(&extra.description)
-                        .bind(&extra.source)
-                        .execute(&mut *self.tx)
+                    self.fields(Kind::Deal, id, fields.get(&("deal".into(), d.id.clone())))
                         .await?;
                     for t in &extra.tasks {
                         let tid:i64=query_scalar("INSERT INTO tasks(title,deal_id,owner_id,created_by,due_at,created_at,completed_at,completion_result)

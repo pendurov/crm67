@@ -164,6 +164,10 @@ pub struct Reading {
 }
 
 impl BitrixClient {
+    #[cfg(test)]
+    pub(crate) fn set_test_net(&mut self, net: Net) {
+        self.net = net
+    }
     pub fn new(base: &str, token: &str, timeout: Duration, cancel: Cancel) -> Result<Self> {
         let origin = webhook_origin(token)?;
         if !base.is_empty() && base != origin {
@@ -655,7 +659,7 @@ mod tests {
         let hook = HOOK.replace("test-migration", name);
         let mut client =
             BitrixClient::new("", &hook, Duration::from_secs(5), Cancel::default()).unwrap();
-        client.net = source.net(&["inner.bitrix24-cdn.com"]);
+        client.set_test_net(source.net(&["inner.bitrix24-cdn.com"]));
         (client, source)
     }
 

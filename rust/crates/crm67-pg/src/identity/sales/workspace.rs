@@ -36,6 +36,35 @@ impl Request {
         let id = u.id;
         let details = can(u, SEE_CONTACT_DETAILS);
         let pipes = u.pipeline_ids.clone();
+        // Preserve the usual abbreviated directory for colleagues outside the
+        // administrator's remit. Never include their assignment or email.
+        if resource == "users"
+            && u.role_kind != "owner"
+            && can(u, SETTINGS_USERS)
+            && !self.personal_key()
+        {
+            let mine = u.group_id;
+            let scope = u.deal_scope.clone();
+            let rights = serde_json::to_string(&u.rights)?;
+            let raw:Vec<String>=query_scalar("WITH staff AS (
+                SELECT u.id,u.name,u.group_id,g.name AS group_name,u.email,u.disabled_at,u.access_until,
+                    u.role_id,r.name AS role_name,r.kind AS role_kind,
+                    ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipeline_ids,
+                    (u.id=$1 OR (r.kind='staff' AND r.rights_json <@ $2::jsonb
+                    AND ($3='all' OR (u.group_id IS NOT DISTINCT FROM $4 AND (r.deal_scope='own' OR r.deal_scope=$3)))
+                    AND ($5::bigint[] IS NULL OR (r.pipeline_scope='assigned' AND NOT EXISTS(
+                        SELECT FROM user_pipelines WHERE user_id=u.id AND NOT pipeline_id=ANY($5)))))) AS manageable
+                FROM users u JOIN roles r ON r.id=u.role_id LEFT JOIN user_groups g ON u.group_id=g.id)
+                SELECT (CASE WHEN manageable THEN to_jsonb(s)-'manageable' ELSE
+                    jsonb_build_object('id',id,'name',name,'group_id',group_id,'email','','disabled_at',disabled_at) END)::text
+                FROM staff s WHERE manageable OR $6::bigint[] IS NULL OR id=ANY($6) ORDER BY id")
+                .bind(id).bind(rights).bind(scope).bind(mine).bind(pipes).bind(people).fetch_all(&mut *self.tx).await?;
+            return Ok(Some(Value::Array(
+                raw.into_iter()
+                    .map(|s| serde_json::from_str(&s))
+                    .collect::<serde_json::Result<_>>()?,
+            )));
+        }
         let sql = match resource {
             "loss-reasons" if can(u,SETTINGS_PIPELINES) => {
  "SELECT r.id,r.name,r.position,r.hidden,coalesce(c.deals,0) deals FROM loss_reasons r LEFT JOIN
@@ -44,7 +73,7 @@ impl Request {
 "loss-reasons" => {
                 "SELECT id,name,position,hidden FROM loss_reasons ORDER BY position,id"
             }
-            "roles" if u.role_kind == "owner" => {
+            "roles" if can(u,SETTINGS_USERS)||can(u,SETTINGS_ROLES) => {
                 "SELECT r.id,r.name,r.kind,r.builtin,r.rights_json AS rights,r.deal_scope,r.pipeline_scope,(SELECT count(*) FROM users WHERE role_id=r.id) AS users FROM roles r ORDER BY id"
             }
             "users" if u.role_kind == "owner" => {

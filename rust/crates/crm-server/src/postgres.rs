@@ -1074,8 +1074,19 @@ async fn dispatch(
         Some(&"roles" | &"rights" | &"access-history" | &"invites")
     ) || (matches!(parts.first(), Some(&"users" | &"user-groups")) && m != Method::GET)
     {
-        if req.user().is_none_or(|u| u.role_kind != "owner") {
-            return Ok(error(403, "Нужны права владельца"));
+        if req.personal_key()
+            || req.user().is_none_or(|u| {
+                let has = |right: &str| u.rights.iter().any(|r| r == right);
+                match parts[0] {
+                    "roles" | "rights" | "access-history" => {
+                        !has("settings.roles") && !has("settings.users")
+                    }
+                    "users" | "user-groups" => !has("settings.users"),
+                    _ => u.role_kind != "owner",
+                }
+            })
+        {
+            return Ok(error(403, "Нет прав"));
         }
         if m != Method::GET {
             drop(req);
@@ -1093,7 +1104,8 @@ async fn dispatch(
                 .get("id")
                 .and_then(|v| v.parse().ok())
                 .ok_or("Проверьте номер")?;
-            return Ok(ok(json!(req.access_history(target, id).await?)));
+            drop(req);
+            return Ok(ok(json!(db.access_history(h, target, id).await?)));
         }
     }
     if let ["tasks", task, "checklist", tail @ ..] = parts.as_slice()

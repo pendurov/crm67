@@ -1,6 +1,7 @@
-//! Owner provisioning. Delegated administration needs its own assignment checks.
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+//! Check both current and requested assignments under the staff lock.
 use super::*;
-use crm_core::access::catalog::Right;
+use crm_core::access::catalog::{Right, SETTINGS_ROLES, SETTINGS_USERS};
 
 pub struct Staff<'a> {
     pub name: &'a str,
@@ -21,8 +22,68 @@ pub struct StaffProfile<'a> {
 struct Edit {
     tx: Transaction<'static, Postgres>,
     actor: i64,
+    authority: Role,
+    group: Option<i64>,
+    pipes: Option<Vec<i64>>,
 }
 impl Edit {
+    fn assignment(&self, target: &Role, group: Option<i64>, pipes: &[i64]) -> Result<()> {
+        if self.authority.owner() {
+            return Ok(());
+        }
+        if target.owner()
+            || target.deals > self.authority.deals
+            || (target.all_pipelines && !self.authority.all_pipelines)
+            || target
+                .rights()
+                .iter()
+                .any(|r| !self.authority.rights().contains(r))
+            || (self.authority.deals != Scope::All && group != self.group)
+            || self
+                .pipes
+                .as_ref()
+                .is_some_and(|mine| pipes.iter().any(|id| !mine.contains(id)))
+        {
+            return Err("Нет прав".into());
+        }
+        Ok(())
+    }
+    async fn manage(&mut self, id: i64) -> Result<()> {
+        if self.authority.owner() {
+            return Ok(());
+        }
+        if self.actor == id {
+            return Err("Нет прав".into());
+        }
+        let (role,group,pipes):(i64,Option<i64>,Vec<i64>)=query_as("SELECT role_id,group_id,ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id) FROM users u WHERE id=$1").bind(id).fetch_optional(&mut *self.tx).await?.ok_or("Нет прав")?;
+        let target = self.role(role).await?;
+        self.assignment(&target, group, &pipes)
+    }
+    async fn change_role(&mut self, id: i64) -> Result<()> {
+        if self.authority.owner() {
+            return Ok(());
+        }
+        let old = self.role(id).await?;
+        if self.authority.id == id {
+            return Err("Нет прав".into());
+        }
+        self.assignment(&old, self.group, &[])?;
+        let outside: bool = query_scalar(
+            "SELECT EXISTS(SELECT FROM users u WHERE role_id=$1 AND
+            ((NOT $2 AND group_id IS DISTINCT FROM $3) OR ($4::bigint[] IS NOT NULL AND EXISTS(
+              SELECT FROM user_pipelines WHERE user_id=u.id AND NOT pipeline_id=ANY($4)))))",
+        )
+        .bind(id)
+        .bind(self.authority.deals == Scope::All)
+        .bind(self.group)
+        .bind(&self.pipes)
+        .fetch_one(&mut *self.tx)
+        .await?;
+        if outside {
+            return Err("Нет прав".into());
+        }
+        Ok(())
+    }
     async fn finish(mut self, kind: &str, id: i64, name: &str, event: &str) -> Result<()> {
         query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) VALUES($1,$2,$3,$4,$5)")
             .bind(kind).bind(id).bind(name).bind(self.actor).bind(event).execute(&mut *self.tx).await?;
@@ -64,6 +125,13 @@ impl Edit {
 
 impl Accounts {
     async fn owner(&self, h: &HeaderMap) -> Result<Edit> {
+        let edit = self.administrator(h, SETTINGS_USERS).await?;
+        if !edit.authority.owner() {
+            return Err("Нет прав".into());
+        }
+        Ok(edit)
+    }
+    async fn administrator(&self, h: &HeaderMap, right: Right) -> Result<Edit> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нужен вход через браузер".into());
         }
@@ -73,11 +141,34 @@ impl Accounts {
         query("LOCK TABLE users IN SHARE ROW EXCLUSIVE MODE")
             .execute(&mut *tx)
             .await?;
-        let actor=query_scalar("SELECT u.id FROM sessions s JOIN users u ON s.user_id=u.id JOIN roles r ON u.role_id=r.id
-            WHERE s.token_hash=$1 AND s.expires_at>$2 AND u.disabled_at IS NULL AND r.kind='owner'
-            AND (u.access_until IS NULL OR u.access_until>$3) FOR SHARE OF s,r")
-            .bind(hash).bind(now()).bind(now()/1000).fetch_optional(&mut *tx).await?.ok_or("Требуются права владельца")?;
-        Ok(Edit { tx, actor })
+        let row=query("SELECT u.id,u.group_id,r.id AS rid,r.kind,r.rights_json::text AS rights,r.deal_scope,r.pipeline_scope,
+              ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id) AS pipes
+              FROM sessions s JOIN users u ON s.user_id=u.id JOIN roles r ON u.role_id=r.id
+              WHERE s.token_hash=$1 AND s.expires_at>$2 AND u.disabled_at IS NULL
+              AND (u.access_until IS NULL OR u.access_until>$3) FOR SHARE OF s,r")
+            .bind(hash).bind(now()).bind(now()/1000).fetch_optional(&mut *tx).await?.ok_or("Нет прав")?;
+        let authority = Role::from_row(
+            row.try_get("rid")?,
+            row.try_get("kind")?,
+            row.try_get("rights")?,
+            row.try_get("deal_scope")?,
+            row.try_get("pipeline_scope")?,
+        );
+        if authority.guest() || !authority.rights().contains(&right) {
+            return Err("Нет прав".into());
+        }
+        let pipes = if authority.all_pipelines {
+            None
+        } else {
+            Some(row.try_get("pipes")?)
+        };
+        Ok(Edit {
+            tx,
+            actor: row.try_get("id")?,
+            group: row.try_get("group_id")?,
+            authority,
+            pipes,
+        })
     }
 
     pub async fn create_staff_role(
@@ -104,8 +195,9 @@ impl Accounts {
         assigned: bool,
     ) -> Result<serde_json::Value> {
         let name = name.trim_matches(crm_core::space);
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_ROLES).await?;
         let guest = if let Some(id) = id {
+            edit.change_role(id).await?;
             let old = edit.role(id).await?;
             if old.owner() {
                 return Err("Нет прав".into());
@@ -131,6 +223,7 @@ impl Accounts {
         {
             return Err("Недопустимая роль".into());
         }
+        edit.assignment(&role, edit.group, &[])?;
         let codes = serde_json::to_string(role.rights())?;
         if query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM roles WHERE name=$1 AND id IS DISTINCT FROM $2)",
@@ -161,7 +254,8 @@ impl Accounts {
     }
 
     pub async fn remove_role(&self, h: &HeaderMap, id: i64, target: Option<i64>) -> Result<i64> {
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_ROLES).await?;
+        edit.change_role(id).await?;
         let (name, builtin, kind): (String, Option<String>, String) =
             query_as("SELECT name,builtin,kind FROM roles WHERE id=$1 FOR UPDATE")
                 .bind(id)
@@ -181,6 +275,7 @@ impl Accounts {
             .await?;
         if let Some(to) = target {
             let dest = edit.role(to).await?;
+            edit.assignment(&dest, edit.group, &[])?;
             if to == id || dest.owner() || !dest.may_replace(&edit.role(id).await?) {
                 return Err("Проверьте роль для перевода".into());
             }
@@ -223,12 +318,18 @@ impl Accounts {
             return Err("Некорректные данные сотрудника".into());
         }
         // Avoid holding locks through scrypt. Reauthorize in the write transaction.
-        self.owner(h).await?.tx.rollback().await?;
+        self.administrator(h, SETTINGS_USERS)
+            .await?
+            .tx
+            .rollback()
+            .await?;
         let _slot = self.passwords.acquire().await?;
         let digest =
             tokio::task::spawn_blocking(move || auth::encode_password(&staff.password)).await??;
-        let mut edit = self.owner(h).await?;
-        if !edit.role(staff.role_id).await?.assignable() {
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        let role = edit.role(staff.role_id).await?;
+        edit.assignment(&role, staff.group_id, staff.pipelines)?;
+        if !role.assignable() {
             return Err("Нельзя назначить эту роль".into());
         }
         let id=query_scalar("INSERT INTO users(name,email,password_hash,group_id,role_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id")
@@ -250,8 +351,14 @@ impl Accounts {
         pipes: &[i64],
         profile: Option<StaffProfile<'_>>,
     ) -> Result<()> {
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        edit.manage(id).await?;
         let target = edit.role(role_id).await?;
+        edit.assignment(
+            &target,
+            profile.as_ref().map_or(edit.group, |p| p.group_id),
+            pipes,
+        )?;
         let (name, kind): (String, String) = query_as(
             "SELECT u.name,r.kind FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1",
         )
@@ -329,7 +436,10 @@ impl Accounts {
         if !(1..=120).contains(&name.encode_utf16().count()) {
             return Err("Проверьте название отдела".into());
         }
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        if edit.authority.deals != Scope::All && (id.is_none() || edit.group != id) {
+            return Err("Нет прав".into());
+        }
         if query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM user_groups WHERE name=$1 AND id IS DISTINCT FROM $2)",
         )
@@ -362,10 +472,11 @@ impl Accounts {
             return Err("Проверьте длину пароля".into());
         }
         let token = auth::session_digest(h).ok_or("Нужен вход")?;
-        drop(self.owner(h).await?);
+        drop(self.administrator(h, SETTINGS_USERS).await?);
         let _slot = self.passwords.acquire().await?;
         let hash = tokio::task::spawn_blocking(move || auth::encode_password(&password)).await??;
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        edit.manage(id).await?;
         let name: String =
             query_scalar("UPDATE users SET password_hash=$1 WHERE id=$2 RETURNING name")
                 .bind(hash)
@@ -388,7 +499,8 @@ impl Accounts {
     }
 
     pub async fn revoke_keys(&self, h: &HeaderMap, id: i64) -> Result<u64> {
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        edit.manage(id).await?;
         let name: String = query_scalar("SELECT name FROM users WHERE id=$1")
             .bind(id)
             .fetch_optional(&mut *edit.tx)
@@ -413,7 +525,8 @@ impl Accounts {
     }
 
     pub async fn set_enabled(&self, h: &HeaderMap, id: i64, enabled: bool) -> Result<()> {
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        edit.manage(id).await?;
         if !enabled {
             edit.protect_owner(id).await?;
         }
@@ -449,13 +562,30 @@ impl Accounts {
     }
 }
 
-impl Request {
-    pub async fn access_history(&mut self, kind: &str, id: i64) -> Result<Vec<serde_json::Value>> {
-        if self.user().is_none_or(|u| u.role_kind != "owner") {
+impl Accounts {
+    pub async fn access_history(
+        &self,
+        h: &HeaderMap,
+        kind: &str,
+        id: i64,
+    ) -> Result<Vec<serde_json::Value>> {
+        let mut edit = self
+            .administrator(
+                h,
+                if kind == "role" {
+                    SETTINGS_ROLES
+                } else {
+                    SETTINGS_USERS
+                },
+            )
+            .await?;
+        if kind == "user" {
+            edit.manage(id).await?
+        } else if kind != "role" && !edit.authority.owner() {
             return Err("Нет прав".into());
         }
         let rows: Vec<String>=query_scalar("SELECT jsonb_build_object('id',a.id,'text',a.event,'author_name',u.name,'created_at',a.created_at)::text FROM access_activity a LEFT JOIN users u ON u.id=a.user_id WHERE a.target_type=$1 AND a.target_id=$2 ORDER BY a.id DESC LIMIT 100")
-            .bind(kind).bind(id).fetch_all(&mut *self.tx).await?;
+            .bind(kind).bind(id).fetch_all(&mut *edit.tx).await?;
         rows.into_iter()
             .map(|s| Ok(serde_json::from_str(&s)?))
             .collect()

@@ -842,6 +842,40 @@ with tempfile.TemporaryDirectory() as work:
         blocked=invoke("import_preview",kind="new_deals",settings=config,columns=columns,rows=[["Bad","oops","C","c@sheet.test"]],done=True)
         assert blocked["status"]=="blocked",blocked
         assert invoke("import_preview",plan_id=blocked["plan_id"],cancel=True)["deleted"]
+        # Delegated administration checks the target before and after each change.
+        lead_role=call("roles",dict(kind="staff",name="Department lead",deal_scope="group",pipeline_scope="assigned",
+                                    rights=["settings.users","settings.roles","tasks.edit"]))["id"]
+        lead_user=dict(employee,name="Lead",email="lead@example.test",role_id=lead_role)
+        lead_id=call("users",lead_user)["id"]
+        original=cookie
+        call("login",lead_user)
+        assert any(r["id"]==lead_role for r in call("roles"))
+        limited=dict(kind="staff",name="Assistant role",deal_scope="own",pipeline_scope="assigned",rights=["tasks.edit"])
+        call("roles",limited|{"rights":["settings.maintenance"]},status=400)
+        call("roles",limited|{"rights":["tasks.create"]},status=403)
+        call("roles",limited|{"pipeline_scope":"all"},status=403)
+        call(f"roles/{lead_role}",limited,"PATCH",403)
+        assistant=call("roles",limited)["id"]
+        trial=dict(employee,name="Assistant",email="assistant@example.test",role_id=assistant)
+        for override in [dict(role_id=builtin),dict(pipeline_ids=[99999]),dict(group_id=None)]:
+            call("users",trial|override,status=403)
+        managed=call("users",trial)["id"]
+        assert next(row for row in call("users") if row["id"]==managed)["email"]==trial["email"]
+        assert call(f"access-history?type=user&id={managed}")
+        for protected in [1,lead_id]:
+            call(f"users/{protected}/disable",{},status=403)
+            call(f"users/{protected}/password",dict(password="Example-pass-12345"),status=403)
+        call(f"users/{managed}",trial|dict(role_id=builtin),"PATCH",403)
+        call(f"users/{managed}/disable",{})
+        call(f"users/{managed}/enable",{})
+        delegate=cookie
+        cookie=original
+        call(f"users/{managed}",trial|dict(group_id=None),"PATCH")
+        cookie=delegate
+        call(f"users/{managed}/disable",{},status=403)
+        call(f"roles/{assistant}",limited,"PATCH",403)
+        call(f"access-history?type=user&id={managed}",status=403)
+        cookie=original
         call("me/keys/"+str(retry["id"]),method="DELETE")
         links="integrations/links"
         config=dict(name="Inbox",kind="messaging",url=settings_hook["url"],pipeline_id=1,

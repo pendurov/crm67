@@ -8,6 +8,7 @@ pub mod import_input;
 pub mod json;
 pub mod letters;
 pub mod mailing;
+pub mod migration_csv;
 #[path = "migration/view.rs"]
 pub mod migration_view;
 pub mod peers;

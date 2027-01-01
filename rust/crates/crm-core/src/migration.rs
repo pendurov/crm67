@@ -203,9 +203,4 @@ fn map_set(
 }
 
 /// Номер примечания из произвольного ключа: только цифры, повторная выгрузка даёт тот же.
-pub fn note_id(parts: &Value) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(crate::json_bytes(parts));
-    let n = u128::from_be_bytes(hash[..16].try_into().expect("16 байт из 32"));
-    format!("0{n}")
-}
+pub use crate::migration_csv::note_id;

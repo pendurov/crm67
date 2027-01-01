@@ -19,7 +19,7 @@ services:
   crm:
     build:
       context: .
-      target: crm
+      target: crm67
     restart: unless-stopped
     depends_on:
       db:
@@ -32,6 +32,7 @@ services:
       CRM67_OWNER_NAME: ${CRM67_OWNER_NAME:-Owner}
       CRM67_OWNER_EMAIL: ${CRM67_OWNER_EMAIL:?Set owner email}
       CRM67_OWNER_PASSWORD_FILE: /run/secrets/owner_password
+      TODAY_CRM_GUESTS: ${TODAY_CRM_GUESTS:-0}
       CRM67_IDLE_RULES: ${CRM67_IDLE_RULES:-0}
       COOKIE_SECURE: ${COOKIE_SECURE:-1}
     volumes:

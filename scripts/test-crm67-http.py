@@ -180,6 +180,25 @@ with tempfile.TemporaryDirectory() as work:
         assert any(g["ids"] == pair for g in call("duplicates?kind=company"))
         call("duplicates/dismiss", dict(kind="company", ids=pair))
         assert all(g["ids"] != pair for g in call("duplicates?kind=company"))
+        def combine(kind, target, source):
+            merged = call("merge", dict(kind=kind, target_id=target, source_ids=[source], values={"name":"Joined"}, custom={}))
+            assert call("merges?kind="+kind)[0]["id"] == merged["merge_id"]
+            return "merges/%s/undo" % merged["merge_id"]
+        undo = combine("company", twin, company)
+        assert call(f"contacts/{contact}")["company_id"] == twin
+        assert call(f"companies/{twin}")["notes"][0]["body"] == "Company note"
+        call(undo,{})
+        assert call(f"contacts/{contact}")["company_id"] == company
+        call(undo,{},status=404)
+        other_contact = call("contacts",dict(name="Another"))["id"]
+        undo = combine("contact", other_contact, contact)
+        assert call(f"deals/{deal}")["contact_id"] == other_contact
+        call(undo,{})
+        assert call(f"deals/{deal}")["contact_id"] == contact
+        undo = combine("company",twin,company)
+        call(f"companies/{twin}",dict(name="Updated"),"PATCH")
+        call(undo,{},status=409)
+        assert call(f"companies/{twin}")["name"] == "Updated"
         call("unknown", status=501)
         previous = cookie
         call("logout", {})

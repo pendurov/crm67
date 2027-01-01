@@ -189,6 +189,7 @@ fn respond(result: Result<Response>) -> Response {
                 }
                 "Нельзя удалить эту роль"
                 | "Не больше пяти действующих ключей"
+                | "После объединения записи изменились"
                 | "Название уже занято"
                 | "Название отдела занято"
                 | "Название роли занято"
@@ -303,6 +304,15 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::POST, ["merge"] | ["merges", _, "undo"]) => {
+            let undo = parts
+                .get(1)
+                .map(|s| s.parse())
+                .transpose()
+                .map_err(|_| "Проверьте номер")?;
+            drop(req);
+            return Ok(ok(db.merge(h, undo, b).await?));
+        }
         (&Method::GET, ["duplicates"] | ["duplicates", "similar"] | ["merges"]) => {
             return Ok(ok(req.duplicates(resource, q).await?));
         }

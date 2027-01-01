@@ -3,7 +3,7 @@ use super::*;
 use crm_core::sales_values as values;
 use std::collections::BTreeSet;
 
-const CONTACT: &[&str] = &[
+pub(super) const CONTACT: &[&str] = &[
     "name",
     "first_name",
     "last_name",
@@ -18,7 +18,7 @@ const CONTACT: &[&str] = &[
     "notes",
     "tags",
 ];
-const COMPANY: &[&str] = &[
+pub(super) const COMPANY: &[&str] = &[
     "name", "owner_id", "website", "address", "phone", "email", "email2", "email3", "notes", "tags",
 ];
 const DEAL: &[&str] = &[

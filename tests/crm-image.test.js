@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // Образ CRM собирается без Node: программа на Rust, интерфейс и служебные команды (docs/dev/rust-port.md).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,11 +37,27 @@ test('публикуется образ с коннектором Telegram', () 
   assert.doesNotMatch(bundle, /^(?:CMD|HEALTHCHECK|USER)/m);
 });
 
-// Чужой сервер на 1–2 ГБ программу на Rust не соберёт: обычная установка и кнопка «Обновить» берут готовые образы,
-// и номер у них — того же выпуска
-test('установка и обновление берут образы версии из package.json и ничего не компилируют', () => {
+test('CRM 67 запускает собственную сборку на PostgreSQL, конвертер запускается отдельно', () => {
+  assert.match(read('compose.yaml'), /^  - compose\.crm67\.yaml$/m);
+  const stack = read('compose.crm67.yaml');
+  assert.match(stack, /image: postgres:17-bookworm/);
+  assert.match(stack, /profiles: \[import\]/);
+  assert.match(stack, /target: crm67$/m);
+  assert.match(stack, /CRM67_DATABASE_URL: postgres:\/\//);
+  assert.doesNotMatch(stack + read('Dockerfile'), /DATABASE_PATH/);
+  assert.doesNotMatch(
+    stages().find(s => s.startsWith('crm AS crm67\n')),
+    /crm67-pg/,
+  );
+  assert.match(
+    stages().find(s => s.startsWith('crm67 AS crm67-import')),
+    /COPY --from=crm67-cli/,
+  );
+});
+
+test('дополнительные образы исходного проекта соответствуют версии из package.json', () => {
   const { version } = JSON.parse(read('package.json'));
-  const images = { 'compose.yaml': 1, 'compose.telegram.yaml': 1, 'compose.git-updates.yaml': 2 };
+  const images = { 'compose.telegram.yaml': 1, 'compose.git-updates.yaml': 2 };
   for (const [file, count] of Object.entries(images)) {
     const tags = [...read(file).matchAll(/ghcr\.io\/today-crm-official\/today-crm(?:-updater)?:([\w.-]+)/g)];
     assert.deepEqual(

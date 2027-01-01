@@ -92,10 +92,9 @@ ENV VITE_PUBLIC_DEMO=${VITE_PUBLIC_DEMO} \
     NODE_ENV=production \
     PORT=3001 \
     HOST=0.0.0.0 \
-    UPLOAD_DIR=/app/data/uploads \
-    DATABASE_PATH=/app/data/today-crm.db
+    UPLOAD_DIR=/app/data/uploads
 # Хозяин файлов — node с номером 1000, как в образе Node: тома прежних установок подходят без смены владельца.
-# Часовые пояса нужны SQLite (localtime), корневые сертификаты уже внутри программы
+# Корневые сертификаты уже внутри программы
 RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --shell /bin/bash --create-home node \
     && apt-get update && apt-get install -y --no-install-recommends libjemalloc2=5.3.0-1 tzdata \
     && ln -s "$(ls /usr/lib/*-linux-gnu/libjemalloc.so.2)" /usr/local/lib/libjemalloc.so.2 \
@@ -121,8 +120,6 @@ HEALTHCHECK --start-period=10s --interval=30s --timeout=5s CMD ["today-crm-serve
 CMD ["today-crm-server"]
 
 FROM crm AS crm67
-# Keep this target in PostgreSQL mode even if the operator omits the URL.
-ENV CRM67_DATABASE_URL=""
 
 FROM crm67 AS crm67-import
 HEALTHCHECK NONE

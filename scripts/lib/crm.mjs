@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 // Программа CRM для скриптов: где она лежит, как подготовить базу и как запустить сервер на своём порту.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -36,6 +37,8 @@ export function openCrm(path, { schema = true } = {}) {
 
 // Сервер CRM отдельным процессом. Ответ — { child, base, stop }, когда CRM уже отвечает
 export async function startCrm({ database, uploads, port, env = {}, stdio = 'inherit' }) {
+  if (process.env.CRM67_DATABASE_URL || env.CRM67_DATABASE_URL)
+    throw new Error('Для старых тестов с DATABASE_PATH нельзя использовать сервер PostgreSQL');
   const child = spawn(serverBinary(), [], {
     env: {
       ...process.env,

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -39,7 +40,7 @@ fn collapse(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
-pub(super) fn phone(v: &Value) -> String {
+pub fn phone(v: &Value) -> String {
     format_phone(&value(v, 80))
 }
 // formatPhone из src/phone-mask.ts: без предела длины, его ставит вызывающий.
@@ -81,7 +82,7 @@ pub(crate) fn format_phone(raw: &str) -> String {
         &d[8..]
     )
 }
-pub(super) fn mail(v: &Value, list: bool) -> Option<String> {
+pub fn mail(v: &Value, list: bool) -> Option<String> {
     static VALID: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[^@]+@[^@.][^@]*\.[^@.]+$").unwrap());
     let s = if list {
@@ -105,7 +106,7 @@ pub(super) fn mail(v: &Value, list: bool) -> Option<String> {
     })
     .then_some(s)
 }
-pub(crate) fn person(b: &Value, old: &Value) -> (String, String, String) {
+pub fn person(b: &Value, old: &Value) -> (String, String, String) {
     if b.get("first_name").is_some() || b.get("last_name").is_some() {
         let first = value(&b["first_name"], 120);
         let last = value(&b["last_name"], 120);

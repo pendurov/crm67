@@ -133,7 +133,9 @@ impl Accounts {
             if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
                 "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
             } else {
-                "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
+                // Concurrent insertions can both observe a missing duplicate key.
+                // SSI aborts one writer; the sales service retries the entire request.
+                "SET TRANSACTION ISOLATION LEVEL SERIALIZABLE"
             },
         )
         .execute(&mut *tx)

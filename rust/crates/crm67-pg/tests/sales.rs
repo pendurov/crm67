@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use crm_core::{
     access::{Policy, Record, Trash, route::Declaration},
     auth,
@@ -236,6 +237,180 @@ async fn sales_parity() -> Result<()> {
         query_scalar::<_, i64>("SELECT count(*) FROM deal_contacts WHERE deal_id=$1")
             .bind(id)
             .fetch_one(&pool)
+            .await?,
+        1
+    );
+    writes(&accounts, &pool).await?;
+    Ok(())
+}
+
+async fn writes(a: &Accounts, pool: &PgPool) -> Result<()> {
+    use Kind::*;
+    use serde_json::json;
+    let h = cookie(1);
+    let mgr = cookie(2);
+    let guest = cookie(3);
+    query("INSERT INTO custom_fields(id,name,entity_type,field_type,api_only) VALUES
+        (10,'ИНН','company','text',0),(11,'Internal','company','text',1),(12,'Дата','contact','date',0)")
+        .execute(pool).await?;
+    let company=a.save_sales(&h,Company,None,&json!({
+        "name":"Test","website":"https://www.example.test/catalog","fields":{"10":"1234567890"}
+    })).await?;
+    for bad in [
+        json!({"name":"Other","website":"example.test"}),
+        json!({"name":"Other","fields":{"10":"123 456 7890"}}),
+        json!({"name":"Other","fields":{"11":"x"}}),
+        json!({"name":"Other","fields":{"12":"2024-01-01"}}),
+        json!({"name":"Other","owner_id":3}),
+        json!({"name":"Other","duplicate_ok":1}),
+    ] {
+        assert!(a.save_sales(&h, Company, None, &bad).await.is_err());
+    }
+    assert_eq!(
+        query_scalar::<_, i64>("SELECT count(*) FROM companies")
+            .fetch_one(pool)
+            .await?,
+        4
+    );
+    a.save_sales(
+        &h,
+        Company,
+        Some(company),
+        &json!({"address":"New","email":"sales@example.test"}),
+    )
+    .await?;
+    assert!(
+        a.save_sales(
+            &h,
+            Company,
+            Some(1),
+            &json!({"email2":"SALES@example.test"})
+        )
+        .await
+        .is_err()
+    );
+    let contact=a.save_sales(&h,Contact,None,&json!({
+        "first_name":"Ivan","last_name":"Test","company_id":company,"phone":"8 (912) 123-45-67",
+        "email":"IVAN@example.test","notes":"private","fields":{"12":"2028-02-29"}
+    })).await?;
+    let second = a
+        .save_sales(
+            &h,
+            Contact,
+            None,
+            &json!({"name":"Jane","company_id":company,"phone":"+79121234567"}),
+        )
+        .await?;
+    for bad in [
+        json!({"name":"Test Ivan","company_id":company,"work_phone":"+79121234567"}),
+        json!({"name":"Office","phone":"89121234567"}),
+        json!({"name":"Person","email3":"other@example.test, ivan@example.test"}),
+        json!({"name":"Joe","fields":{"12":"2027-02-29"}}),
+    ] {
+        assert!(a.save_sales(&h, Contact, None, &bad).await.is_err());
+    }
+    assert!(
+        a.save_sales(&h, Contact, Some(second), &json!({"company_id":null}))
+            .await
+            .is_err()
+    );
+    a.save_sales(
+        &h,
+        Contact,
+        Some(contact),
+        &json!({"email":"updated@example.test"}),
+    )
+    .await?;
+    a.save_sales(&h, Contact, None, &json!({"email":"ivan@example.test"}))
+        .await?;
+    let deal=a.save_sales(&h,Deal,None,&json!({
+        "stage_id":1,"company_id":company,"contact_id":contact,"contact_ids":[second,second],
+        "owner_id":2,"price":300,"fields":{"1":"B"}
+    })).await?;
+    let read = Declaration::signed_in().with_handler(());
+    {
+        let mut req = a
+            .request(&h, &Method::GET, "/api/deals", "local", &read)
+            .await?;
+        let card = req.sales_card(Deal, deal).await?.unwrap();
+        assert_eq!(card["contact_ids"], json!([contact, second]));
+        assert_eq!(card["created_by"], 1);
+        assert_eq!(card["name"], format!("#{deal}"));
+        let person = req.sales_card(Contact, contact).await?.unwrap();
+        assert_eq!(person["name"], "Ivan Test");
+        assert_eq!(person["email"], "updated@example.test");
+    }
+    query(
+        r#"UPDATE roles SET rights_json='["deals.edit","contacts.edit"]' WHERE builtin='manager'"#,
+    )
+    .execute(pool)
+    .await?;
+    a.save_sales(
+        &mgr,
+        Contact,
+        Some(contact),
+        &json!({
+            "email":"","notes":"","position":"Engineer"
+        }),
+    )
+    .await?;
+    let mut req = a
+        .request(&h, &Method::GET, "/api/contacts", "local", &read)
+        .await?;
+    let updated = req.sales_card(Contact, contact).await?.unwrap();
+    assert_eq!(updated["position"], "Engineer");
+    assert_eq!(updated["notes"], "private");
+    assert_eq!(updated["email"], "updated@example.test");
+    drop(req);
+    for body in [
+        json!({"owner_id":1}),
+        json!({"contact_id":5}),
+        json!({"contact_ids":[5]}),
+        json!({"fields":{"1":"Invalid"},"price":450}),
+        json!({"updated_by":1}),
+        json!({"stage_id":20}),
+        json!({"price":-1}),
+    ] {
+        assert!(a.save_sales(&mgr, Deal, Some(deal), &body).await.is_err());
+    }
+    assert!(
+        a.save_sales(&guest, Deal, None, &json!({"stage_id":20}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        query_scalar::<_, i64>("SELECT price FROM deals WHERE id=$1")
+            .bind(deal)
+            .fetch_one(pool)
+            .await?,
+        300
+    );
+    a.save_sales(
+        &mgr,
+        Deal,
+        Some(deal),
+        &json!({"name":"Updated","fields":{"1":"A"},"contact_ids":[],"owner_id":4}),
+    )
+    .await?;
+    assert_eq!(
+        query_scalar::<_, i64>("SELECT count(*) FROM deal_contacts WHERE deal_id=$1")
+            .bind(deal)
+            .fetch_one(pool)
+            .await?,
+        1
+    );
+    assert_eq!(query_scalar::<_,i64>("SELECT count(*) FROM deal_field_history WHERE deal_id=$1 AND field='custom:1' AND user_id=2 AND new_value='A'").bind(deal).fetch_one(pool).await?,1);
+    let candidate = json!({"name":"Race","email":"race@example.test"});
+    let (one, two) = tokio::join!(
+        a.save_sales(&h, Contact, None, &candidate),
+        a.save_sales(&h, Contact, None, &candidate)
+    );
+    assert_ne!(one.is_ok(), two.is_ok());
+    let error = one.err().or(two.err()).unwrap();
+    assert!(error.to_string().contains("уже существует"), "{error}");
+    assert_eq!(
+        query_scalar::<_, i64>("SELECT count(*) FROM contacts WHERE email='race@example.test'")
+            .fetch_one(pool)
             .await?,
         1
     );

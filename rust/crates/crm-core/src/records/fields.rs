@@ -1,5 +1,6 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
-pub(crate) fn validate(f: &Value, v: &str) -> Option<&'static str> {
+pub fn validate(f: &Value, v: &str) -> Option<&'static str> {
     if v.is_empty() {
         return None;
     }

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::{arg, fold, space};
 use regex::Regex;
 use rusqlite::{
@@ -19,7 +20,7 @@ pub(super) fn register(db: &Connection, flags: FunctionFlags) -> Result<()> {
 }
 
 // ИНН — 10 или 12 цифр, иначе пусто.
-pub(crate) fn inn(raw: &str) -> String {
+pub fn inn(raw: &str) -> String {
     let n = digits(raw);
     if matches!(n.len(), 10 | 12) {
         n
@@ -29,7 +30,7 @@ pub(crate) fn inn(raw: &str) -> String {
 }
 
 // isInnField: слово «ИНН» в названии своего поля.
-pub(crate) fn inn_field(name: &str) -> bool {
+pub fn inn_field(name: &str) -> bool {
     static INN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(^|[^0-9a-zа-яё])инн([^0-9a-zа-яё]|$)").unwrap());
     INN.is_match(&name.to_lowercase())
@@ -82,13 +83,7 @@ fn keys(c: &Context<'_>) -> String {
     serde_json::to_string(&dup_keys(kind, &phones, &work, &mails, &web)).unwrap()
 }
 
-pub(crate) fn dup_keys(
-    kind: &str,
-    phones: &str,
-    work: &str,
-    mails: &str,
-    web: &str,
-) -> Vec<String> {
+pub fn dup_keys(kind: &str, phones: &str, work: &str, mails: &str, web: &str) -> Vec<String> {
     let mut keys = Vec::new();
     for s in [phones, work] {
         for n in s.split([',', ';', '/', '\n']).filter_map(phone) {
@@ -109,14 +104,14 @@ pub(crate) fn dup_keys(
     keys
 }
 
-pub(crate) fn person(raw: &str) -> String {
+pub fn person(raw: &str) -> String {
     let s = fold(raw);
     let mut words: Vec<_> = super::search::words(&s).collect();
     words.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
     words.join(" ")
 }
 
-pub(crate) fn company(raw: &str) -> String {
+pub fn company(raw: &str) -> String {
     const LEGAL: &[&str] = &[
         "ооо", "оао", "зао", "пао", "нао", "ао", "ип", "чп", "тоо", "нко", "ано", "фгуп", "гуп",
         "муп", "гк", "llc", "ltd", "inc", "gmbh", "llp", "plc", "corp", "co",

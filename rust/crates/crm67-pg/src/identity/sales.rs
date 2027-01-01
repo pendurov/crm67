@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Sales reads share the credential snapshot. Only the enum chooses SQL identifiers.
 use super::*;
 use crm_core::access::{catalog::*, route::Declaration};
@@ -268,55 +269,17 @@ impl Accounts {
         price: i64,
         reason: &str,
     ) -> Result<()> {
-        if h.contains_key(http::header::AUTHORIZATION)
-            || !(0..9_007_199_254_740_992).contains(&price)
-        {
-            return Err("Недопустимый запрос".into());
-        }
-        let route = Declaration::need(&[DEALS_EDIT]).with_handler(());
-        let mut req = self
-            .request(
-                h,
-                &Method::PATCH,
-                &format!("/api/deals/{id}"),
-                "local",
-                &route,
-            )
-            .await?;
-        let user = req.user().ok_or("Недостаточно прав")?;
-        let actor = user.id;
-        let pipes = user.pipeline_ids.clone();
-        if req.sales_rows(Kind::Deal, 0, 1, Some(id)).await?.is_empty() {
-            return Err("Сделка не найдена".into());
-        }
-        let kind:String=query_scalar("SELECT s.kind FROM stages s JOIN pipelines p ON s.pipeline_id=p.id
-            WHERE s.id=$1 AND p.archived_at IS NULL AND ($2::bigint[] IS NULL OR s.pipeline_id=ANY($2)) FOR SHARE OF s,p")
-            .bind(stage).bind(pipes).fetch_optional(&mut *req.tx).await?.ok_or("Этап не найден")?;
-        let reason = if kind == "lost" {
-            let text = reason.trim_matches(crm_core::space);
-            if text.is_empty() || text == "Без причины" || text.encode_utf16().count() > 120
-            {
-                return Err("Укажите причину отказа".into());
-            }
-            text
-        } else {
-            ""
-        };
-        query("SELECT set_config('crm67.actor',$1,true)")
-            .bind(actor.to_string())
-            .execute(&mut *req.tx)
-            .await?;
-        query(
-            "UPDATE deals SET stage_id=$1,price=$2,loss_reason=$3,
-            board_position=CASE WHEN stage_id=$1 THEN board_position ELSE NULL END WHERE id=$4",
+        self.save_sales(
+            h,
+            Kind::Deal,
+            Some(id),
+            &json!({
+                "stage_id":stage,"price":price,"loss_reason":reason
+            }),
         )
-        .bind(stage)
-        .bind(price)
-        .bind(reason)
-        .bind(id)
-        .execute(&mut *req.tx)
-        .await?;
-        req.tx.commit().await?;
-        Ok(())
+        .await
+        .map(drop)
     }
 }
+
+mod write;

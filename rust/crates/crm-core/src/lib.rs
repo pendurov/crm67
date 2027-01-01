@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Общая часть CRM: схема базы, чтение, запись и права. Сеть, процессы и HTTP — в crm-server.
 
 pub mod access;
@@ -49,4 +50,13 @@ pub mod uploads;
 // В JavaScript к пробельным символам относится BOM, но не NEXT LINE.
 pub fn space(c: char) -> bool {
     (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+}
+
+/// Shared validation and duplicate matching for both storage backends.
+pub mod sales_values {
+    pub use crate::records::{
+        fields::validate,
+        values::{mail, person, phone},
+    };
+    pub use crate::sql::duplicates::{company, dup_keys, inn, inn_field, person as person_key};
 }

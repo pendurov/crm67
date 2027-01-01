@@ -209,6 +209,40 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     if let Some(path) = parts.uri.path().strip_prefix("/api/attachments/") {
         return respond(files::serve(&app.db, &h, &method, path, body, None).await);
     }
+    if method == Method::POST && parts.uri.path().trim_end_matches('/') == "/api/migration/csv" {
+        use crm_core::migration_csv::{MAX_BYTES, TOO_BIG};
+        static UPLOAD: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        if let Err(e) = app.db.csv_access(&h).await {
+            return respond(Err(e));
+        }
+        if !h
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|s| s.split(';').next() == Some("text/csv"))
+        {
+            return error(415, "Ожидается CSV");
+        }
+        let Ok(_slot) = UPLOAD.try_acquire() else {
+            return error(409, "Уже идёт загрузка");
+        };
+        let Ok(Ok(bytes)) =
+            tokio::time::timeout(Duration::from_secs(60), to_bytes(body, MAX_BYTES as usize)).await
+        else {
+            return error(413, TOO_BIG);
+        };
+        let name = percent_encoding::percent_decode_str(
+            h.get("x-file-name")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or_default(),
+        )
+        .decode_utf8_lossy();
+        return respond(
+            app.db
+                .csv_source(&h, &name, bytes.to_vec())
+                .await
+                .map(|v| reply(201, v)),
+        );
+    }
     let data = if method == Method::GET {
         Value::Null
     } else {
@@ -328,6 +362,8 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Нет получателей"
                 | "Проверьте состояние рассылки"
                 | "Состояние плана изменилось"
+                | "Уже есть активный переезд"
+                | "Состояние переезда изменилось"
                 | "База изменилась после плана"
                 | "Аккаунт недоступен"
                 | "Ящик недоступен"
@@ -360,7 +396,8 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 }
                 _ if matches!(
                     msg.as_str(),
-                    "Недопустимая роль"
+                    "Файл пустой"
+                        | "Недопустимая роль"
                         | "Добавьте адрес контакту или компании сделки"
                         | "Недопустимое назначение роли"
                         | "Нельзя назначить эту роль"
@@ -855,6 +892,11 @@ async fn dispatch(
                 db.template_write(h, parts[1] == "auto-replies", id, m == Method::DELETE, b)
                     .await?,
             ));
+        }
+        (&Method::PUT, ["migration", "settings"])
+        | (&Method::POST, ["migration", "plan" | "start" | "cancel"]) => {
+            drop(req);
+            return Ok(ok(db.relocation(h, m, path, b).await?));
         }
         (&Method::GET, ["migration", rest @ ..]) => {
             if h.contains_key(axum::http::header::AUTHORIZATION) {

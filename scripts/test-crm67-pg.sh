@@ -51,7 +51,7 @@ fi
 cargo build --locked -q -p crm67-pg --features import
 "$bin" migrate
 "$bin" migrate
-[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 15 ]]
+[[ $(sql 'SELECT count(*) FROM _sqlx_migrations') == 16 ]]
 src="$tmp/fixture.db"
 sqlite3 -bail "$src" <<'SQL'
 .read crates/crm-core/src/schema/base.sql

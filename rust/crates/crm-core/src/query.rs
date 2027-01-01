@@ -190,7 +190,6 @@ impl Query {
 pub(crate) fn truncate(s: &str, n: usize) -> String {
     String::from_utf16_lossy(&s.encode_utf16().take(n).collect::<Vec<_>>())
 }
-#[cfg(feature = "legacy")]
 pub(crate) fn digits(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit())
 }

@@ -69,6 +69,7 @@ impl Request {
                     .ok_or(missing)?;
                 Ok(json!({"id":id,"count":pipe["deals"].as_i64().unwrap_or_default()}))
             }
+            ["pipelines", _, "count"] => Err("Состояние переезда изменилось".into()),
             _ => Err(missing.into()),
         }
     }

@@ -478,6 +478,7 @@ mod notices;
 mod options;
 mod outbound;
 mod plans;
+mod relocation;
 mod send_mail;
 mod tags;
 mod tasks;

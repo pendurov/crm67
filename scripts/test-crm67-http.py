@@ -42,6 +42,70 @@ def call(path, body=None, method=None, status=200, **headers):
     return json.loads(content) if status!=204 else None
 
 
+def source_csv(body=None,status=201):
+    if body is None:
+        body=("ID;Название сделки;Этап;Воронка;Бюджет;Контакт;Компания;Примечание;Ответственный\n"
+              "697801;CsvOne;Первый;Из файла;2100;Ольга;Тест ООО;Звонок;Мария\n"
+              "697802;CsvTwo;Успешно;Из файла;500;Ольга;Тест ООО;Письмо;Мария\n"
+              "697802;CsvDuplicate;Первый;Из файла;100;;;;\n"
+              "697803;CsvExcluded;Первый;Не брать;100;;;;\n").encode()
+    c=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+    c.request("POST","/api/migration/csv",body,{"Content-Type":"text/csv","Cookie":cookie,"X-File-Name":"Export%2067.csv"})
+    res=c.getresponse()
+    content=res.read()
+    c.close()
+    assert res.status==status,(res.status,content[:260])
+    return json.loads(content)
+
+def csv_preview():
+    source_csv(b"unknown\n1",400)
+    job=source_csv()
+    assert job["source"]=="amo_csv" and job["accountName"]=="Export 67.csv",job
+    assert job["overview"]["deals"]==3 and job["overview"]["skipped"]["duplicateId"]==1,job
+    source_csv(status=409)
+    call("migration/cancel",{})
+    assert call("migration")["status"]=="cancelled"
+    source_csv()
+    call("migration/start",{},status=409)
+    call("migration/settings",dict(pipelines=[dict(id=123)]),"PUT",400)
+    call("migration/settings",dict(pipelines=[dict(id=1)],users={}),"PUT")
+    job=call("migration/plan",{})
+    assert job["status"]=="planned" and job["plan"]["counts"]["deals"]==2,job
+    assert not call("deals?q=CsvOne")
+
+def csv_finish():
+    assert call("migration/plan")["counts"]["notes"]==2
+    assert call("migration/start",{})["status"]=="done"
+    report=call("migration/report")["report"]
+    assert report["totals"]["deals"]==2 and report["totals"]["contacts"]==report["totals"]["companies"]==1,report
+    first,=call("deals?q=CsvOne")
+    second,=call("deals?q=CsvTwo")
+    assert first["price"]==2100 and first["contact_id"] and first["contact_id"]==second["contact_id"],first
+    assert not call("deals?q=CsvExcluded")
+    call("migration/start",{},status=409)
+    source_csv()
+    call("migration/settings",dict(pipelines=[dict(id=1)]),"PUT")
+    assert call("migration/plan",{})["plan"]["counts"]["deals"]==0
+    call("migration/start",{})
+    assert len(call("deals?q=CsvOne"))==1
+    assert call("migration/report")["report"]["totals"]["skipped"]==2
+
+    sample=Path(__file__).resolve().parents[1]/"tests/fixtures/amo-csv/deals.csv"
+    for fresh in (True,False):
+        source_csv(sample.read_bytes())
+        assert call("migration/pipelines/2/count")["count"]==2
+        call("migration/settings",dict(pipelines=[dict(id=1),dict(id=2)]),"PUT")
+        assert call("migration/plan",{})["plan"]["counts"]["deals"]==(6 if fresh else 0)
+        call("migration/start",{})
+        report=call("migration/report")["report"]
+        assert report["ok"] and report["totals"]["dealsReused"]==(0 if fresh else 6),report
+    def sql(statement):
+        return subprocess.check_output(["psql","-XAtq","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",statement]).decode().strip()
+    assert sql("SELECT count(*) FROM crm67_csv_source")=="0"
+    assert sql("SELECT count(*) FROM deals WHERE name='Поставка столов'")=="2"
+    assert sql("SELECT phone,work_phone,email FROM contacts WHERE name='Иван Вымыслов'")=="+7 (900) 000-00-02|+7 (495) 000-00-01|ivan@example.test"
+    assert sql("SELECT count(*) FROM notes n JOIN migration_map m ON m.kind='deal' AND m.crm_id=n.deal_id WHERE m.src_id='1001'")=="2"
+
 def transfer(path, data=None, status=200, name="Test%20file.txt"):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     conn.request("GET" if data is None else "POST", "/api/attachments/" + path, data,
@@ -446,6 +510,7 @@ with tempfile.TemporaryDirectory() as work:
         call("maintenance",status=404)
         call("maintenance/run",{},status=404)
         call("migration",status=403)
+        source_csv(status=403)
         call("trash/expiring",status=403)
         call("settings/message-templates",status=403)
         call("settings/auto-replies",dict(kind="first",text="Hi"),status=403)
@@ -1253,6 +1318,7 @@ if len(sys.argv) > 2:
                 services=call("integrations/hosted")
                 assert services[0]["state"]["active"]==(password==owner["password"]) and services[1]["state"] is None
                 if password==owner["password"]:
+                    csv_preview()
                     call("integrations/hosted/project",dict(active=False))
                     subprocess.run(["psql","-X","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",
                         """INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ('expired',1,1);
@@ -1266,6 +1332,7 @@ if len(sys.argv) > 2:
                             break
                         time.sleep(.1)
                     assert remaining.strip()==b"0"
+                    csv_finish()
                 call("logout", {})
             finally:
                 server.terminate()

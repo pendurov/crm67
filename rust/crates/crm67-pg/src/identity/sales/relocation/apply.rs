@@ -1,0 +1,293 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
+use super::*;
+use crm_core::import_input::sheet::{cut, lower};
+type Directory = BTreeMap<String, i64>;
+fn owner(cfg: &Value, who: &Option<String>, me: i64) -> i64 {
+    who.as_deref()
+        .and_then(|k| cfg["users"][k]["userId"].as_i64())
+        .unwrap_or(me)
+}
+fn selected<'a>(
+    model: &'a amo::Model,
+    cfg: &'a Value,
+) -> impl Iterator<Item = (&'a Value, &'a amo::PipelineRows)> {
+    cfg["pipelines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| (p, &model.pipelines[p["id"].as_u64().unwrap() as usize - 1]))
+}
+fn card(name: &str, phones: &[(String, bool)], emails: &[String], user: i64) -> Value {
+    let mut list = phones.to_vec();
+    list.sort_by_key(|(_, mobile)| !*mobile);
+    let primary = list.first().map_or("", |t| t.0.as_str());
+    let name = if name.is_empty() {
+        emails.first().map_or(primary, |v| v.as_str())
+    } else {
+        name
+    };
+    let mut body = json!({"name":name,"owner_id":user,"phone":crm_core::import_input::sheet::format_phone(primary)});
+    if let Some((phone, _)) = list.get(1) {
+        body["work_phone"] = json!(phone)
+    }
+    let more = list
+        .iter()
+        .skip(2)
+        .map(|p| p.0.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    if !more.is_empty() {
+        body["notes"] = json!(more)
+    }
+    for (i, key) in ["email", "email2", "email3"].iter().enumerate() {
+        if let Some(email) = emails.get(i) {
+            body[*key] = json!(if i == 2 {
+                emails[2..].join(", ")
+            } else {
+                email.clone()
+            })
+        }
+    }
+    body
+}
+
+impl Request {
+    // Match by source id first. Never overwrite an already imported record.
+    async fn mapped(&mut self, kind: Kind, keys: BTreeSet<&str>) -> Result<Directory> {
+        let (table, key) = kind.names();
+        let rows:Vec<(String,i64)>=query_as(&format!("SELECT m.src_id,t.id FROM migration_map m JOIN {table} t ON t.id=m.crm_id WHERE m.kind=$1 AND m.src_id=ANY($2) AND t.deleted_at IS NULL"))
+            .bind(key).bind(keys.into_iter().collect::<Vec<_>>()).fetch_all(&mut *self.tx).await?;
+        Ok(rows.into_iter().collect())
+    }
+
+    pub(super) async fn csv_plan(&mut self, model: &amo::Model, cfg: &Value) -> Result<Value> {
+        let mut deals = BTreeSet::new();
+        let mut contacts = BTreeSet::new();
+        let mut companies = BTreeSet::new();
+        let mut conflicts = vec![];
+        let mut targets = json!({});
+        let mut used: BTreeSet<String> = query_scalar::<_, String>("SELECT name FROM pipelines")
+            .fetch_all(&mut *self.tx)
+            .await?
+            .iter()
+            .map(|s| lower(s))
+            .collect();
+        for (p, pipe) in selected(model, cfg) {
+            let existing:Option<(i64,String)>=query_as("SELECT p.id,p.name FROM crm67_csv_pipelines m JOIN pipelines p ON p.id=m.pipeline_id WHERE m.source_key=$1")
+                .bind(&pipe.key).fetch_optional(&mut *self.tx).await?;
+            let mut name = p["targetName"].as_str().unwrap_or(&pipe.name).to_owned();
+            let id = if let Some((id, current)) = existing {
+                name = current;
+                Some(id)
+            } else {
+                if used.contains(&lower(&name)) {
+                    if p["targetName"].is_string() {
+                        return Err("Проверьте название воронки, оно уже занято".into());
+                    }
+                    let base = cut(&name, 75);
+                    for i in 1.. {
+                        name = format!("{base} (ОМА {i})");
+                        if !used.contains(&lower(&name)) {
+                            break;
+                        }
+                    }
+                    conflicts.push(json!({"id":p["id"],"name":pipe.name,"suggest":name}));
+                }
+                used.insert(lower(&name));
+                None
+            };
+            targets[&pipe.key] = json!({"id":id,"name":name});
+            for row in &pipe.deals {
+                deals.insert(row.id.as_str());
+            }
+        }
+        let found = self.mapped(Kind::Deal, deals.clone()).await?;
+        let mut notes = 0;
+        for (_, pipe) in selected(model, cfg) {
+            for d in &pipe.deals {
+                if found.contains_key(&d.id) {
+                    continue;
+                }
+                if let Some(c) = &d.contact {
+                    contacts.insert(c.id.as_str());
+                }
+                for c in &d.companies {
+                    companies.insert(c.id.as_str());
+                }
+                notes += d.notes.len();
+            }
+        }
+        let n = contacts.len();
+        let m = companies.len();
+        let people = self.mapped(Kind::Contact, contacts).await?;
+        let firms = self.mapped(Kind::Company, companies).await?;
+        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":0});
+        let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
+        Ok(
+            json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":[],"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0}),
+        )
+    }
+    async fn link_source(&mut self, job: i64, kind: &str, key: &str, id: i64) -> Result<()> {
+        query("INSERT INTO migration_map(kind,src_id,crm_id,job_id) VALUES($1,$2,$3,$4)
+         ON CONFLICT(kind,src_id) DO UPDATE SET crm_id=excluded.crm_id,job_id=excluded.job_id,merged=0,reason=NULL")
+        .bind(kind).bind(key).bind(id).bind(job).execute(&mut *self.tx).await?;
+        Ok(())
+    }
+    async fn csv_stages(&mut self, pipe: &amo::PipelineRows, id: i64) -> Result<Directory> {
+        let existing: Vec<(i64, String, String)> =
+            query_as("SELECT id,name,kind FROM stages WHERE pipeline_id=$1 ORDER BY sort_order,id")
+                .bind(id)
+                .fetch_all(&mut *self.tx)
+                .await?;
+        let mut result = Directory::new();
+        for stage in amo::stages(pipe) {
+            let key = stage["id"].as_str().ok_or(BAD)?;
+            let kind = stage["kind"].as_str().ok_or(BAD)?;
+            let sid = if let Some((id, _, _)) = existing
+                .iter()
+                .find(|(_, name, k)| k == kind && (kind != "active" || lower(name) == key))
+            {
+                *id
+            } else {
+                query_scalar("INSERT INTO stages(pipeline_id,name,kind,color,sort_order) VALUES($1,$2,$3,$4,$5) RETURNING id")
+                .bind(id).bind(stage["name"].as_str()).bind(kind).bind(stage["color"].as_str()).bind(stage["sort"].as_i64()).fetch_one(&mut *self.tx).await?
+            };
+            if kind == "active" {
+                result.entry(String::new()).or_insert(sid);
+            }
+            result.insert(key.to_owned(), sid);
+        }
+        Ok(result)
+    }
+    pub(super) async fn csv_apply(
+        &mut self,
+        job: i64,
+        me: i64,
+        model: &amo::Model,
+        cfg: &Value,
+        plan: &Value,
+    ) -> Result<Value> {
+        query("SET LOCAL crm67.importing='yes'")
+            .execute(&mut *self.tx)
+            .await?;
+        let rows = || selected(model, cfg).flat_map(|(_, p)| p.deals.iter());
+        let known = self
+            .mapped(Kind::Deal, rows().map(|d| d.id.as_str()).collect())
+            .await?;
+        let mut contacts = self
+            .mapped(
+                Kind::Contact,
+                rows()
+                    .filter_map(|d| d.contact.as_ref().map(|c| c.id.as_str()))
+                    .collect(),
+            )
+            .await?;
+        let mut companies = self
+            .mapped(
+                Kind::Company,
+                rows()
+                    .flat_map(|d| d.companies.iter().map(|c| c.id.as_str()))
+                    .collect(),
+            )
+            .await?;
+        let mut progress = json!({});
+        let mut entries = vec![];
+        for (p, pipe) in selected(model, cfg) {
+            let target = &plan["targets"][&pipe.key];
+            let pipeline = if let Some(id) = target["id"].as_i64() {
+                id
+            } else {
+                let id:i64=query_scalar("INSERT INTO pipelines(name,sort_order,archived_at) SELECT $1,coalesce(max(sort_order),0)+1,CASE WHEN $2 THEN now() END FROM pipelines RETURNING id")
+                .bind(target["name"].as_str()).bind(p["archive"]==true).fetch_one(&mut *self.tx).await?;
+                query("INSERT INTO crm67_csv_pipelines(source_key,pipeline_id) VALUES($1,$2)")
+                    .bind(&pipe.key)
+                    .bind(id)
+                    .execute(&mut *self.tx)
+                    .await?;
+                id
+            };
+            let stages = self.csv_stages(pipe, pipeline).await?;
+            let mut skipped = 0;
+            for d in &pipe.deals {
+                if known.contains_key(&d.id) {
+                    skipped += 1;
+                    continue;
+                }
+                for c in &d.companies {
+                    if companies.contains_key(&c.id) {
+                        continue;
+                    }
+                    let mut data = card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
+                    if let Some(phone) = data.as_object_mut().ok_or(BAD)?.remove("work_phone") {
+                        data["notes"] = json!(
+                            format!(
+                                "{} {}",
+                                phone.as_str().unwrap_or_default(),
+                                data["notes"].as_str().unwrap_or_default()
+                            )
+                            .trim()
+                        )
+                    }
+                    data["website"] = json!(c.website);
+                    data["address"] = json!(c.address);
+                    let id = self.save(Kind::Company, None, &data).await?;
+                    self.link_source(job, "company", &c.id, id).await?;
+                    companies.insert(c.id.clone(), id);
+                }
+                let company =
+                    |c: &Option<String>| c.as_ref().and_then(|key| companies.get(key)).copied();
+                let mut contact = None;
+                if let Some(c) = &d.contact {
+                    let id = if let Some(id) = contacts.get(&c.id) {
+                        *id
+                    } else {
+                        let mut data =
+                            card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
+                        data["position"] = json!(c.position);
+                        data["company_id"] = json!(company(&c.company));
+                        let id = self.save(Kind::Contact, None, &data).await?;
+                        self.link_source(job, "contact", &c.id, id).await?;
+                        contacts.insert(c.id.clone(), id);
+                        id
+                    };
+                    contact = Some(id);
+                }
+                let stage = stages.get(d.stage.as_deref().unwrap_or("")).ok_or(BAD)?;
+                let id:i64=query_scalar("INSERT INTO deals(name,price,owner_id,stage_id,contact_id,company_id,tags,created_at,updated_at)
+                    VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now())) RETURNING id")
+                    .bind(&d.name).bind(d.price).bind(owner(cfg,&d.owner,me)).bind(stage).bind(contact).bind(company(&d.company)).bind(d.tags.join(", ")).bind(d.created).bind(d.updated).fetch_one(&mut *self.tx).await?;
+                self.link_source(job, "deal", &d.id, id).await?;
+                for (key, note) in &d.notes {
+                    let nid: i64 = query_scalar(
+                        "INSERT INTO notes(deal_id,user_id,body) VALUES($1,$2,$3) RETURNING id",
+                    )
+                    .bind(id)
+                    .bind(me)
+                    .bind(note)
+                    .fetch_one(&mut *self.tx)
+                    .await?;
+                    self.link_source(job, "note", key, nid).await?;
+                }
+                query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,'Перенос из ОМА')")
+                    .bind(id)
+                    .bind(me)
+                    .execute(&mut *self.tx)
+                    .await?;
+            }
+            let count:i64=query_scalar("SELECT count(*) FROM migration_map m JOIN deals d ON d.id=m.crm_id JOIN stages s ON s.id=d.stage_id WHERE m.job_id=$1 AND m.kind='deal' AND s.pipeline_id=$2").bind(job).bind(pipeline).fetch_one(&mut *self.tx).await?;
+            if count + skipped != pipe.deals.len() as i64 {
+                return Err(STALE.into());
+            }
+            let item = json!({"name":pipe.name,"state":"done","pipelineId":pipeline,"crmName":target["name"],"dealsReused":skipped,
+                "verify":{"rows":[{"what":"Сделки","amo":pipe.deals.len(),"crm":count,"skipped":skipped,"ok":true}]}});
+            progress[p["id"].to_string()] = item.clone();
+            entries.push(item);
+        }
+        let mut totals = plan["counts"].clone();
+        totals["merged"] = json!(0);
+        totals["failed"] = json!(0);
+        totals["skipped"] = plan["skipped"].clone();
+        totals["dealsReused"] = plan["skipped"].clone();
+        Ok(json!({"ok":true,"totals":totals,"pipelines":entries,"progress":progress}))
+    }
+}

@@ -1,0 +1,63 @@
+-- CRM 67 — изменённая версия today CRM, 2027-01-01.
+WITH params AS (
+ SELECT $1::text::date a,$2::text::date b,$5::jsonb f
+), bounds AS (
+ SELECT f,a::timestamp AT TIME ZONE 'Europe/Moscow' lo,(b+1)::timestamp AT TIME ZONE 'Europe/Moscow' hi,
+ (a-(b-a+1))::timestamp AT TIME ZONE 'Europe/Moscow' prev,
+ (SELECT count(*) FROM generate_series(a::timestamp,b::timestamp,interval '1 day') dt
+ WHERE f->'settings'->'work_days' @> jsonb_build_array(extract(dow FROM dt)::int)) wd,
+ (f->>'limit')::int lim,(f->>'offset')::bigint off_n FROM params
+), selected AS (
+ SELECT d.id,d.name,d.price,d.stage_id,d.owner_id,d.source,d.created_at,d.updated_at,d.loss_reason,s.pipeline_id,
+ s.kind,s.name stage,s.sort_order,coalesce(u.name,'—') owner,
+ d.created_at>=lo AND d.created_at<hi fresh,
+ (f->'settings'->'work_days' @> jsonb_build_array(extract(dow FROM d.created_at AT TIME ZONE 'Europe/Moscow')::int)
+ AND to_char(d.created_at AT TIME ZONE 'Europe/Moscow','HH24:MI')>=f->'settings'->>'work_start'
+ AND to_char(d.created_at AT TIME ZONE 'Europe/Moscow','HH24:MI')<f->'settings'->>'work_end') working
+ FROM deals d JOIN stages s ON s.id=d.stage_id LEFT JOIN users u ON u.id=d.owner_id CROSS JOIN bounds
+ WHERE d.deleted_at IS NULL AND s.pipeline_id=ANY($3::bigint[]) AND ($4::bigint[] IS NULL OR d.owner_id=ANY($4))
+ AND (NOT (f->>'new')::bool OR d.created_at>=lo AND d.created_at<hi)
+), moves AS (
+ SELECT h.deal_id,h.created_at,h.to_stage_id,h.user_id,h.from_stage_id,r.role
+ FROM deal_stage_history h JOIN selected d ON d.id=h.deal_id LEFT JOIN report_stage_roles r ON r.stage_id=h.to_stage_id
+ WHERE h.to_pipeline_id=ANY($3)
+), history AS (
+ SELECT m.deal_id,max(m.created_at) FILTER(WHERE m.to_stage_id=d.stage_id) entered,
+ min(m.created_at) FILTER(WHERE m.from_stage_id IS NOT NULL OR m.role='first_touch') touched,
+ min(m.created_at) FILTER(WHERE m.role='replied') replied_at,
+ min(m.created_at) FILTER(WHERE m.role='meeting') meeting_at,min(m.created_at) FILTER(WHERE m.role='proposal') proposal_at,
+ count(*) FILTER(WHERE m.role='ping' AND m.created_at>=lo AND m.created_at<hi) pings,
+ count(*) FILTER(WHERE m.from_stage_id IS NOT NULL AND m.created_at>=lo AND m.created_at<hi) moves
+ FROM moves m JOIN selected d ON d.id=m.deal_id CROSS JOIN bounds GROUP BY m.deal_id
+), messages AS (
+ SELECT c.deal_id,min(crm67_due(c.created_at)) FILTER(WHERE direction='outgoing') first_out,
+ min(crm67_due(c.created_at)) FILTER(WHERE direction='incoming') first_in,
+ count(*) FILTER(WHERE direction='outgoing' AND crm67_due(c.created_at)>=lo AND crm67_due(c.created_at)<hi) sent
+ FROM deal_communications c JOIN selected d ON d.id=c.deal_id CROSS JOIN bounds GROUP BY c.deal_id
+), task_dates AS (
+ SELECT t.deal_id,t.task_type,crm67_due(t.due_at) due,crm67_due(t.completed_at) finished,t.completed_at IS NULL pending
+ FROM tasks t JOIN selected d ON d.id=t.deal_id WHERE t.deleted_at IS NULL
+), task_counts AS (
+ SELECT deal_id,bool_or(pending) has_task,count(*) FILTER(WHERE pending AND due<now()) overdue_count,
+ min(due) FILTER(WHERE pending AND due<now()) overdue_due,
+ (array_agg(task_type ORDER BY due) FILTER(WHERE pending AND due<now()))[1] overdue_type,
+ count(*) FILTER(WHERE finished>=lo AND finished<hi) done,
+ count(due) FILTER(WHERE finished>=lo AND finished<hi) due_closed,
+ count(*) FILTER(WHERE finished>=lo AND finished<hi AND finished<=due) timely
+ FROM task_dates CROSS JOIN bounds GROUP BY deal_id
+), base AS (
+ SELECT d.*,h.entered,h.proposal_at,h.meeting_at,least(h.touched,m.first_out) first_touch,least(h.replied_at,m.first_in) replied_at,
+ coalesce(m.sent,0) sent,coalesce(h.pings,0) pings,coalesce(h.moves,0) moves,coalesce(t.done,0) done,
+ coalesce(t.due_closed,0) due_closed,coalesce(t.timely,0) timely,coalesce(t.has_task,false) has_task,
+ coalesce(t.overdue_count,0) overdue_count,t.overdue_due,t.overdue_type,
+ greatest(0,floor(extract(epoch FROM now()-d.updated_at)/86400)) idle_days,
+ floor(extract(epoch FROM now()-t.overdue_due)/86400) overdue_days,
+ h.entered>=lo AND h.entered<hi closed,h.entered>=prev AND h.entered<lo prev_closed
+ FROM selected d LEFT JOIN history h ON h.deal_id=d.id LEFT JOIN messages m ON m.deal_id=d.id
+ LEFT JOIN task_counts t ON t.deal_id=d.id CROSS JOIN bounds
+), facts AS (
+ SELECT base.*,kind='active' AND NOT has_task AND first_touch IS NOT NULL no_task,
+ kind='active' AND NOT has_task AND idle_days>=(f->'settings'->>'abandon_days')::int abandoned,
+ CASE WHEN first_touch IS NOT NULL THEN greatest(0,extract(epoch FROM first_touch-created_at)/60) END reaction
+ FROM base CROSS JOIN bounds
+)

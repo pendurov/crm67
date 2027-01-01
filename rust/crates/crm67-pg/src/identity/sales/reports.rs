@@ -108,3 +108,5 @@ mod config;
 mod journal;
 
 mod day;
+
+mod sales;

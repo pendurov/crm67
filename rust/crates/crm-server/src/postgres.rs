@@ -602,6 +602,14 @@ async fn dispatch(
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
+            "report-rows" => return Ok(ok(req.report_rows(q).await?)),
+            "reports/compare" => return Ok(ok(req.sales_report(q, "compare", None).await?)),
+            "reports"
+                if q.get("tab")
+                    .is_some_and(|s| matches!(s.as_str(), "control" | "rop")) =>
+            {
+                return Ok(ok(req.sales_report(q, &q["tab"], None).await?));
+            }
             "reports/day" | "reports/team" => {
                 return Ok(ok(req.workday(q, resource == "reports/team").await?));
             }

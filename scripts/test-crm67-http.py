@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from urllib.parse import urlencode
 
 with socket.socket() as sock:
     sock.bind(("127.0.0.1", 0))
@@ -102,7 +103,7 @@ with tempfile.TemporaryDirectory() as work:
         call("settings", dict(currency="invalid"), "PATCH", status=400)
         company = call("companies", dict(name="Test"))["id"]
         contact = call("contacts", dict(name="A", company_id=company))["id"]
-        deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact))["id"]
+        deal = call("deals", dict(name="Sale", stage_id=1, contact_id=contact, owner_id=1))["id"]
         call(f"deals/{deal}", dict(price=450), "PATCH")
         assert call("deals/board?pipeline_id=1")["amount"] == 450
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
@@ -287,9 +288,20 @@ with tempfile.TemporaryDirectory() as work:
         report = "reports?tab=ceo&pipeline_ids=1&" + period
         stages = call("stages?pipeline_id=1")
         won = next(s["id"] for s in stages if s["kind"] == "won")
+        control = call(report.replace("tab=ceo","tab=control"))
+        assert control["control_facets"]["overdue"]["total"] == 1
+        more = urlencode(dict(token=control["rows_token"],list="control",mode="overdue",limit=1))
+        assert call("report-rows?"+more)["items"][0]["id"]==deal
         call(f"deals/{deal}", dict(stage_id=won), "PATCH")
         cards = {c["key"]: c["value"] for c in call(report)["ceo"]["cards"]}
         assert cards["leads"] == "3" and cards["amount"] == "450 RUB"
+        rop = call(report.replace("tab=ceo","tab=rop"))
+        assert rop["total"]["won_period"]==1 and rop["total"]["revenue"]==450 and rop["total"]["leads"]==3
+        assert sum(x["now"] for x in rop["funnel"])==3
+        compare = call("reports/compare?pipeline_ids=1&"+period)
+        manager = next(x for x in compare["managers"] if x["id"]==1)
+        assert manager["values"]["revenue"]["v"] == 450
+        assert all(metric["key"] in manager["values"] for metric in compare["metrics"])
         call("me/report-prefs", dict(state={"tab":"ceo"}), "PUT")
         assert call("me/report-prefs")["state"]["tab"] == "ceo"
         pipe = call("pipelines", dict(name="Projects"))["id"]
@@ -323,6 +335,10 @@ with tempfile.TemporaryDirectory() as work:
         assert call("me")["role_id"] == role
         assert not call("deals")
         call(report, status=403)
+        call("report-rows?"+more,status=403)
+        call("reports/compare?pipeline_ids=1&"+period,status=403)
+        call("integrations/webhooks",status=403)
+        call("pipelines/1/forms",status=403)
         call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)

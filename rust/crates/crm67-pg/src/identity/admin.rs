@@ -11,6 +11,13 @@ pub struct Staff<'a> {
     pub pipelines: &'a [i64],
 }
 
+pub struct StaffProfile<'a> {
+    pub name: &'a str,
+    pub email: &'a str,
+    pub group_id: Option<i64>,
+    pub access_until: Option<&'a serde_json::Value>,
+}
+
 struct Edit {
     tx: Transaction<'static, Postgres>,
     actor: i64,
@@ -44,6 +51,7 @@ impl Edit {
         Ok(())
     }
     async fn pipelines(&mut self, id: i64, pipes: &[i64]) -> Result<()> {
+        if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM unnest($1::bigint[]) AS p(id) LEFT JOIN pipelines t USING(id) WHERE t.id IS NULL)").bind(pipes).fetch_one(&mut *self.tx).await?{return Err("Проверьте воронки".into())}
         query("DELETE FROM user_pipelines WHERE user_id=$1")
             .bind(id)
             .execute(&mut *self.tx)
@@ -96,18 +104,33 @@ impl Accounts {
         assigned: bool,
     ) -> Result<serde_json::Value> {
         let name = name.trim_matches(crm_core::space);
+        let mut edit = self.owner(h).await?;
+        let guest = if let Some(id) = id {
+            let old = edit.role(id).await?;
+            if old.owner() {
+                return Err("Нет прав".into());
+            }
+            old.guest()
+        } else {
+            false
+        };
         let scope = match deals {
             Scope::Own => "own",
             Scope::Group => "group",
             Scope::All => "all",
         };
-        let pipes = if assigned { "assigned" } else { "all" };
+        let scope = if guest { "all" } else { scope };
+        let pipes = if assigned || guest { "assigned" } else { "all" };
+        let kind = if guest { "guest" } else { "staff" };
         let raw = serde_json::to_string(rights)?;
-        let role = Role::from_row(0, "staff", &raw, scope, pipes);
-        if name.is_empty() || name.encode_utf16().count() > 120 || !role.assignable() {
+        let role = Role::from_row(0, kind, &raw, scope, pipes);
+        if name.is_empty()
+            || name.encode_utf16().count() > 120
+            || role.scope_conflict()
+            || rights.iter().any(|r| !role.rights().contains(r))
+        {
             return Err("Недопустимая роль".into());
         }
-        let mut edit = self.owner(h).await?;
         let codes = serde_json::to_string(role.rights())?;
         if query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT FROM roles WHERE name=$1 AND id IS DISTINCT FROM $2)",
@@ -120,12 +143,8 @@ impl Accounts {
             return Err("Название роли занято".into());
         }
         let (id, event) = if let Some(id) = id {
-            let old = edit.role(id).await?;
-            if old.owner() || old.guest() {
-                return Err("Нет прав".into());
-            }
-            query("UPDATE roles SET name=$1,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6 AND kind='staff'")
-                .bind(name).bind(&codes).bind(scope).bind(pipes).bind(now()).bind(id).execute(&mut *edit.tx).await?;
+            query("UPDATE roles SET name=$1,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6 AND kind=$7")
+                .bind(name).bind(&codes).bind(scope).bind(pipes).bind(now()).bind(id).bind(kind).execute(&mut *edit.tx).await?;
             (
                 id,
                 format!("изменена роль, видимость {scope}, воронки {pipes}, права {codes}"),
@@ -212,8 +231,8 @@ impl Accounts {
         if !edit.role(staff.role_id).await?.assignable() {
             return Err("Нельзя назначить эту роль".into());
         }
-        let id=query_scalar("INSERT INTO users(name,email,password_hash,group_id,role_id) VALUES($1,$2,$3,$4,$5) RETURNING id")
-            .bind(name).bind(email).bind(digest).bind(staff.group_id).bind(staff.role_id).fetch_one(&mut *edit.tx).await?;
+        let id=query_scalar("INSERT INTO users(name,email,password_hash,group_id,role_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id")
+            .bind(name).bind(email).bind(digest).bind(staff.group_id).bind(staff.role_id).fetch_optional(&mut *edit.tx).await?.ok_or("Email уже используется")?;
         edit.pipelines(id, staff.pipelines).await?;
         edit.finish("user", id, name, "создан сотрудник").await?;
         Ok(id)
@@ -229,7 +248,7 @@ impl Accounts {
         id: i64,
         role_id: i64,
         pipes: &[i64],
-        profile: Option<(&str, &str, Option<i64>)>,
+        profile: Option<StaffProfile<'_>>,
     ) -> Result<()> {
         let mut edit = self.owner(h).await?;
         let target = edit.role(role_id).await?;
@@ -248,15 +267,39 @@ impl Accounts {
         if kind == "owner" && !target.owner() {
             edit.protect_owner(id).await?;
         }
-        if let Some((display, email, group)) = profile {
+        if let Some(StaffProfile {
+            name: display,
+            email,
+            group_id: group,
+            access_until,
+        }) = profile
+        {
+            if let Some(term) = access_until {
+                if !target.guest() {
+                    return Err("Проверьте срок доступа".into());
+                }
+                let until = crm_core::access::access_until(term, now() / 1000, false)?;
+                query("UPDATE users SET access_until=$1 WHERE id=$2")
+                    .bind(until)
+                    .bind(id)
+                    .execute(&mut *edit.tx)
+                    .await?;
+            }
             let display = display.trim_matches(crm_core::space);
             let email = email.trim_matches(crm_core::space).to_lowercase();
             if !(1..=120).contains(&display.encode_utf16().count())
                 || !email.contains('@')
                 || email.encode_utf16().count() > 254
-                || target.guest()
             {
                 return Err("Проверьте данные сотрудника".into());
+            }
+            if query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM users WHERE email=$1 AND id<>$2)")
+                .bind(&email)
+                .bind(id)
+                .fetch_one(&mut *edit.tx)
+                .await?
+            {
+                return Err("Email уже используется".into());
             }
             query("UPDATE users SET name=$1,email=$2,group_id=$3 WHERE id=$4")
                 .bind(display)

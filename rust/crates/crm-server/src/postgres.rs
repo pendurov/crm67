@@ -176,8 +176,13 @@ fn respond(result: Result<Response>) -> Response {
                 | "Запись с такими реквизитами уже существует" => {
                     error(409, &msg)
                 }
-                _ if msg == "Недопустимая роль"
-                    || msg == "Ответственный недоступен"
+                _ if matches!(
+                    msg.as_str(),
+                    "Недопустимая роль"
+                        | "Недопустимое назначение роли"
+                        | "Нельзя назначить эту роль"
+                        | "Некорректные данные сотрудника"
+                ) || msg == "Ответственный недоступен"
                     || msg.starts_with("Проверьте ")
                     || msg.starts_with("Укажите ") =>
                 {
@@ -599,8 +604,8 @@ async fn admin(
             Ok(ok(json!({"ok":true})))
         }
         (&Method::POST, ["users"]) | (&Method::PATCH, ["users", _]) => {
-            if b.get("access_until").is_some() {
-                return Ok(error(501, "Срок доступа гостя пока не поддерживается"));
+            if m == Method::POST && b.get("access_until").is_some() {
+                return Err("Проверьте срок доступа".into());
             }
             let pipes = match b.get("pipeline_ids") {
                 None => Vec::new(),
@@ -612,8 +617,19 @@ async fn admin(
             let group = b["group_id"].as_i64();
             let id = if let Some(raw) = parts.get(1) {
                 let id = number(raw)?;
-                db.update_staff(h, id, role, &pipes, Some((name, email, group)))
-                    .await?;
+                db.update_staff(
+                    h,
+                    id,
+                    role,
+                    &pipes,
+                    Some(crm67_pg::identity::StaffProfile {
+                        name,
+                        email,
+                        group_id: group,
+                        access_until: b.get("access_until"),
+                    }),
+                )
+                .await?;
                 id
             } else {
                 db.create_staff(

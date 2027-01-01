@@ -233,6 +233,9 @@ with tempfile.TemporaryDirectory() as work:
         cookie = owner
         call("users/1/disable", {}, status=403)
         guest_role = next(r["id"] for r in call("roles") if r["kind"] == "guest")
+        role_edit = dict(name="Guests", rights=["settings.users"], deal_scope="all", pipeline_scope="all")
+        call(f"roles/{guest_role}", role_edit, "PATCH", status=400)
+        assert call(f"roles/{guest_role}", role_edit | {"rights":[]}, "PATCH")["pipeline_scope"] == "assigned"
         invite = dict(role_id=guest_role, pipeline_ids=[1], access={"days": 7}, note="Test")
         call("invites", invite | {"role_id":builtin}, status=400)
         link = call("invites", invite)
@@ -243,11 +246,18 @@ with tempfile.TemporaryDirectory() as work:
         path = call("invites", invite)["path"][1:]
         guest = dict(name="Guest", email="guest@example.test", password="Example-guest-123")
         cookie = ""
-        assert call(path, guest)["role_kind"] == "guest"
+        profile = call(path, guest)
+        assert profile["role_kind"] == "guest" and profile["access_until"] > time.time()
         assert [p["id"] for p in call("pipelines")] == [1]
         call(path, guest, status=404)
         call("invites", status=403)
         cookie = owner
+        guest_edit = dict(name="Guest", email=guest["email"], role_id=guest_role, pipeline_ids=[1], access_until={"days":30})
+        guest_path = "users/" + str(profile["id"])
+        call(guest_path, guest_edit | {"pipeline_ids":[]}, "PATCH", status=400)
+        call(guest_path, guest_edit | {"role_id":replacement}, "PATCH", status=400)
+        call(guest_path, guest_edit, "PATCH")
+        assert next(u for u in call("users") if u["id"] == profile["id"])["access_until"] > time.time() + 29 * 86400
         assert {r["status"] for r in call("invites")} == {"accepted","revoked"}
         print("CRM 67 HTTP PostgreSQL OK")
     finally:

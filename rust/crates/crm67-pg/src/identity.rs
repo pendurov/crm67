@@ -314,7 +314,7 @@ impl Request {
 }
 
 mod admin;
-pub use admin::Staff;
+pub use admin::{Staff, StaffProfile};
 mod password;
 
 pub mod sales;

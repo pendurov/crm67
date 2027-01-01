@@ -121,6 +121,16 @@ CMD ["today-crm-server"]
 
 FROM crm AS crm67
 
+# Maintenance image uses the same major PostgreSQL client as the database.
+FROM postgres:17-bookworm AS crm67-backup
+WORKDIR /app
+COPY LICENSE NOTICE ./
+COPY --from=crm /usr/local/bin/today-crm-server /usr/local/bin/today-crm-server
+RUN mkdir -p /app/data /app/backups && chown 1000:1000 /app/data /app/backups
+USER 1000:1000
+ENV UPLOAD_DIR=/app/data/uploads
+ENTRYPOINT ["today-crm-server", "backup"]
+
 FROM crm67 AS crm67-import
 HEALTHCHECK NONE
 ENTRYPOINT ["crm67-pg"]

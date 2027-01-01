@@ -119,4 +119,30 @@ cargo build --locked -q -p crm-server
 POSTGRES_USER="$PGUSER" CRM67_PG_PASSWORD=1234567890abcdef1234567890abcdef sh ../deploy/crm67-init.sh
 [[ $(sql "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname='crm67'") == f ]]
 python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server" "postgres://crm67@localhost/crm67?host=$tmp"
+(
+    export PGDATABASE=full_cli CRM67_DATABASE_URL="$CRM67_IMPORTED_TEST_URL"
+    server="$(dirname "$bin")/today-crm-server"
+    export UPLOAD_DIR="$tmp/backup-src/uploads"
+    mkdir -p "$UPLOAD_DIR"
+    printf 'attachment' > "$UPLOAD_DIR/example"
+    printf 'original' > "$UPLOAD_DIR/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    archive=$("$server" backup create "$tmp/copies")
+    "$server" backup verify "$archive"
+    printf 'bad' > "$archive/uploads/example"
+    if "$server" backup verify "$archive" 2>"$tmp/error"; then exit 1; fi
+    grep -q 'Контрольные суммы' "$tmp/error"
+    printf 'attachment' > "$archive/uploads/example"
+    export UPLOAD_DIR="$tmp/recovered/uploads"
+    if "$server" backup restore "$archive" 2>"$tmp/error"; then exit 1; fi
+    grep -q 'пустая база' "$tmp/error"
+    createdb restored
+    export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/restored?host=$tmp"
+    "$server" backup restore "$archive"
+    cmp "$UPLOAD_DIR/example" "$tmp/backup-src/uploads/example"
+    [[ $(PGDATABASE=restored sql 'SELECT count(*) FROM users') == $(sql 'SELECT count(*) FROM users') ]]
+    [[ $(PGDATABASE=restored sql 'SELECT count(*) FROM stages') == $(sql 'SELECT count(*) FROM stages') ]]
+    [[ $(PGDATABASE=restored sql 'SELECT price FROM deals WHERE id=1') == 4321 ]]
+    printf '%s\n' 'test credential' | "$bin" check-login u1@example.test
+    echo "CRM 67 PostgreSQL backup and restore OK"
+)
 echo 'CRM 67 PostgreSQL OK'

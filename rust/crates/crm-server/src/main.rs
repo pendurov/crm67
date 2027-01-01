@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! CRM 67 serves PostgreSQL exclusively. Snapshot conversion runs in a separate process.
+mod backup;
 mod files;
 #[path = "cli/health.rs"]
 mod health;
@@ -112,10 +113,11 @@ fn main() -> ExitCode {
     let result = match env::args().nth(1).as_deref() {
         None => return serve_main(),
         Some("--image") => picture::worker(),
+        Some("backup") => backup::run(),
         Some("healthcheck") => health::run(),
         Some("help" | "--help" | "-h") => {
             println!(
-                "CRM 67 PostgreSQL\nCRM67_DATABASE_URL required\ntoday-crm-server [healthcheck]"
+                "CRM 67 PostgreSQL\nCRM67_DATABASE_URL required\ntoday-crm-server [healthcheck | backup create [directory] | backup verify <copy> | backup restore <copy>]"
             );
             return ExitCode::SUCCESS;
         }

@@ -26,7 +26,6 @@ parity = [
     "dep:ryu-js",
     "dep:serde",
     "dep:sha1",
-    "dep:sha2",
     "dep:webpki-roots",
     "dep:tokio-rustls",
 ]
@@ -60,7 +59,7 @@ ryu-js = { workspace = true, optional = true }
 serde = { workspace = true, optional = true, features = ["derive"] }
 serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
 sha1 = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
+sha2.workspace = true
 url.workspace = true
 webpki-roots = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["macros", "net", "process", "rt", "signal", "time"] }

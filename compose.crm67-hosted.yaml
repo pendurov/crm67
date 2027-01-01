@@ -1,0 +1,14 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
+# Overlay for one 67hosting installation. Mount only that tenant's credentials.
+services:
+  crm:
+    environment:
+      CRM67_CONNECTIONS_FILE: /run/secrets/crm67_connections
+      CRM67_WEBHOOKS: "1"
+      CRM67_PUBLIC_URL: ${CRM67_PUBLIC_URL:?Specify this installation's public HTTPS origin}
+    secrets:
+      - owner_password
+      - crm67_connections
+secrets:
+  crm67_connections:
+    file: ${CRM67_CONNECTIONS_FILE:?Specify an absolute path outside the build context}

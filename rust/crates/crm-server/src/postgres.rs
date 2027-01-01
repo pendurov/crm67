@@ -215,7 +215,11 @@ async fn dispatch(
         return Ok(error(401, "Войдите в CRM"));
     }
     if (m == Method::POST && resource == "me/presence")
-        || (m == Method::PUT && matches!(resource, "me/theme" | "me/lang" | "me/skin"))
+        || (m == Method::PUT
+            && matches!(
+                resource,
+                "me/theme" | "me/lang" | "me/skin" | "me/report-prefs"
+            ))
     {
         drop(req);
         return Ok(ok(db.preference(h, resource, b).await?));
@@ -341,8 +345,13 @@ async fn dispatch(
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
-            "deals/next-number" | "settings" | "deal-field-order" | "deal-fields-shown"
-            | "tag-colors" | "notifications" => return Ok(ok(req.preferences(resource).await?)),
+            "reports" if q.get("tab").is_some_and(|s| s == "ceo") => {
+                return Ok(ok(req.director(q).await?));
+            }
+            "me/report-prefs" | "deals/next-number" | "settings" | "deal-field-order"
+            | "deal-fields-shown" | "tag-colors" | "notifications" => {
+                return Ok(ok(req.preferences(resource).await?));
+            }
             // The SQLite updater cannot install releases in PostgreSQL mode.
             "updates/badge" => return Ok(ok(json!({"available":false,"due":false}))),
             "me" => return Ok(ok(req.profile()?)),

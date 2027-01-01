@@ -118,6 +118,17 @@ with tempfile.TemporaryDirectory() as work:
         cookie = previous
         call("me", status=401)
         assert call("login", credentials)["id"] == 1
+        from datetime import date, timedelta
+        today = date.today()
+        period = f"from={today-timedelta(days=2)}&to={today+timedelta(days=2)}"
+        report = "reports?tab=ceo&pipeline_ids=1&" + period
+        stages = call("stages?pipeline_id=1")
+        won = next(s["id"] for s in stages if s["kind"] == "won")
+        call(f"deals/{deal}", dict(stage_id=won), "PATCH")
+        cards = {c["key"]: c["value"] for c in call(report)["ceo"]["cards"]}
+        assert cards["leads"] == "3" and cards["amount"] == "450 RUB"
+        call("me/report-prefs", dict(state={"tab":"ceo"}), "PUT")
+        assert call("me/report-prefs")["state"]["tab"] == "ceo"
         assert call("deals/next-number")["number"] > quick
         assert any(r["code"] == "tasks.edit" for r in call("rights"))
         role = call("roles", dict(kind="staff", name="Team", deal_scope="own",
@@ -130,6 +141,7 @@ with tempfile.TemporaryDirectory() as work:
         call("login", employee)
         assert call("me")["role_id"] == role
         assert not call("deals")
+        call(report, status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)
         staff = cookie

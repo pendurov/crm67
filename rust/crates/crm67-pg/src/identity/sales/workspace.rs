@@ -153,7 +153,14 @@ impl Accounts {
             .request(h, &Method::POST, "/api/me", "local", &route)
             .await?;
         let me = req.user().ok_or("Нет прав")?.id;
-        let result = if resource == "me/presence" {
+        let result = if resource == "me/report-prefs" {
+            if !b["state"].is_object() {
+                return Err("Проверьте фильтры отчётов".into());
+            }
+            query("INSERT INTO report_prefs(user_id,state_json) VALUES($1,$2::jsonb) ON CONFLICT(user_id) DO UPDATE SET state_json=excluded.state_json")
+            .bind(me).bind(b["state"].to_string()).execute(&mut *req.tx).await?;
+            json!({"ok":true})
+        } else if resource == "me/presence" {
             query("INSERT INTO user_presence(user_id,minute) VALUES($1,to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI')) ON CONFLICT DO NOTHING").bind(me).execute(&mut *req.tx).await?;
             json!({"ok":true})
         } else {
@@ -185,6 +192,15 @@ impl Request {
             "deals/next-number" if can(u, DEALS_CREATE) => {
                 let n:i64=query_scalar("SELECT coalesce(pg_sequence_last_value(pg_get_serial_sequence('deals','id')::regclass)+1,(SELECT coalesce(max(id),0)+1 FROM deals))").fetch_one(&mut *self.tx).await?;
                 Ok(json!({"number":n}))
+            }
+            "me/report-prefs" => {
+                let me = u.id;
+                let state: Option<String> =
+                    query_scalar("SELECT state_json::text FROM report_prefs WHERE user_id=$1")
+                        .bind(me)
+                        .fetch_optional(&mut *self.tx)
+                        .await?;
+                Ok(json!({"state":state.map(|s|serde_json::from_str::<Value>(&s)).transpose()?}))
             }
             "settings" => {
                 let raw:String=query_scalar("SELECT coalesce(jsonb_object_agg(key,value),'{}')::text FROM app_settings WHERE key IN ('name','lang','currency','public_url')").fetch_one(&mut *self.tx).await?;

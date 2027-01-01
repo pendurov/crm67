@@ -216,9 +216,10 @@ fn respond(result: Result<Response>) -> Response {
                 "Слишком много отправок" => error(429, &msg),
                 "Форма не найдена" => error(404, &msg),
                 "Приглашение не действует" => error(404, &msg),
-                "Контакт уже связан со сделкой" | "Email уже используется" => {
-                    error(409, &msg)
-                }
+                "Такая причина уже есть"
+                | "Причина уже стоит в сделках"
+                | "Контакт уже связан со сделкой"
+                | "Email уже используется" => error(409, &msg),
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
@@ -368,6 +369,29 @@ async fn dispatch(
             drop(req);
             db.update_report_config(h, b).await?;
             return Ok(ok(json!({"ok":true})));
+        }
+        (&Method::GET, ["deals", "facets"]) => {
+            return Ok(ok(req
+                .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))
+                .await?));
+        }
+        (&Method::GET, ["me", "deal-columns"]) => return Ok(ok(req.deal_columns(None).await?)),
+        (&Method::PUT, ["me", "deal-columns"]) => {
+            drop(req);
+            return Ok(ok(db.set_columns(h, b).await?));
+        }
+        (&Method::PUT, ["tag-colors"]) => {
+            drop(req);
+            return Ok(ok(db.color_tag(h, b).await?));
+        }
+        (&Method::POST, ["loss-reasons"])
+        | (&Method::PUT, ["loss-reasons", "order"])
+        | (&Method::DELETE | &Method::PATCH, ["loss-reasons", _]) => {
+            drop(req);
+            return Ok(reply(
+                if m == Method::POST { 201 } else { 200 },
+                db.loss_reason(h, m, parts.get(1).copied(), b).await?,
+            ));
         }
         (&Method::GET, ["deals", id, "related"]) => {
             let num = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());

@@ -20,7 +20,11 @@ impl Request {
         let details = can(u, SEE_CONTACT_DETAILS);
         let pipes = u.pipeline_ids.clone();
         let sql = match resource {
-            "loss-reasons" => {
+            "loss-reasons" if can(u,SETTINGS_PIPELINES) => {
+ "SELECT r.id,r.name,r.position,r.hidden,coalesce(c.deals,0) deals FROM loss_reasons r LEFT JOIN
+ (SELECT lower(loss_reason) name,count(*) deals FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.deleted_at IS NULL AND d.loss_reason<>'' AND ($2 IS NULL OR s.pipeline_id=ANY($2)) AND ($4 IS NULL OR d.owner_id=ANY($4)) GROUP BY lower(loss_reason)) c ON lower(r.name)=c.name ORDER BY r.position,r.id"
+}
+"loss-reasons" => {
                 "SELECT id,name,position,hidden FROM loss_reasons ORDER BY position,id"
             }
             "roles" if u.role_kind == "owner" => {

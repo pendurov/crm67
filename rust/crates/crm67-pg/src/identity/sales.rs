@@ -443,6 +443,7 @@ impl Accounts {
 mod filters;
 mod inbox;
 mod links;
+mod options;
 mod tasks;
 mod timeline;
 mod workspace;

@@ -172,7 +172,7 @@ impl Accounts {
         Ok(result)
     }
 }
-fn valid_color(s: &str) -> bool {
+pub(super) fn valid_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|c| c.is_ascii_hexdigit())
 }
 

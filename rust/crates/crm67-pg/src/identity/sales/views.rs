@@ -1,7 +1,7 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 use super::*;
 impl Accounts {
-    async fn personal_write(&self, h: &HeaderMap) -> Result<(Request, i64)> {
+    pub(super) async fn personal_write(&self, h: &HeaderMap) -> Result<(Request, i64)> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
         }

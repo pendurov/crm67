@@ -111,6 +111,17 @@ with tempfile.TemporaryDirectory() as work:
             assert call("deals/board?"+qs)["count"] == expected
             assert len(call("deals?"+qs)) == expected
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
+        assert call("deals/facets?pipeline_id=1")["tags"]==[]
+        cols=call("me/deal-columns",dict(columns=["name","price"],widths={"name":5000}),"PUT")
+        assert call("me/deal-columns")==cols=={"columns":["name","price"],"widths":{"name":900}}
+        assert call("tag-colors",dict(tag="New",color="#AA33FF"),"PUT")["new"]=="#aa33ff"
+        call("tag-colors",dict(tag="New",color=""),"PUT")
+        reason=call("loss-reasons",dict(name="Тест"),status=201)["id"]
+        call("loss-reasons",dict(name="тЕст"),status=409)
+        ids=[x["id"] for x in call("loss-reasons")][::-1]
+        assert call("loss-reasons/order",dict(ids=ids),"PUT")[0]["id"]==reason
+        assert call(f"loss-reasons/{reason}",dict(name="Closed",hidden=True),"PATCH")["reason"]["hidden"]==1
+        call(f"loss-reasons/{reason}",method="DELETE")
         assert not call("me/donate-reminder")["due"]
         call("me/share-reminder/seen", {})
         fid = json.loads(transfer(f"deal/{deal}", b"attachment", 201))["id"]

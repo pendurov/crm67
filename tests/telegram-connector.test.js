@@ -269,7 +269,7 @@ test('своя установка: коннектор работает из об
   const connector = on.telegram;
   assert.equal(connector.image, on['today-crm'].image, 'один образ: обновлятор перезапускает их вместе');
   assert.ok(!on['today-crm'].build, 'на сервере ничего не собирается');
-  const files = ['compose.yaml', 'compose.git-updates.yaml', 'compose.telegram.yaml'];
+  const files = ['compose.yaml', 'compose.telegram.yaml'];
   const git = configure({ TODAY_CRM_DIR: '/opt/today-crm' }, ...files);
   assert.match(git['today-crm'].build.context, /deploy\/image\/release$/, '«сборка» только скачивает образ');
   assert.equal(git['today-crm'].build.args.RELEASE_IMAGE, git['today-crm'].image);

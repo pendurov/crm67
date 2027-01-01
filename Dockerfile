@@ -1,7 +1,7 @@
 # CRM 67 — изменённая версия today CRM, 2027-01-01.
 # Из этого файла собираются четыре образа:
 #   docker build .                     CRM: программа на Rust, интерфейс и служебные команды, Node внутри нет
-#   docker build --target bundle .     CRM и коннектор Telegram вместе: этот образ публикует release.yml
+#   docker build --target bundle .     CRM и коннектор Telegram вместе: только для совместимости с исходным проектом
 #   docker build --target telegram .   только коннектор Telegram, он остаётся на Node (основа моста облака)
 #   docker build --target demo .       CRM, Node и скрипты: публичное демо, окно отчётов, нагрузка
 # Готовую программу можно взять из другого образа, где она лежит в корне: --build-arg CRM_BIN=<образ>

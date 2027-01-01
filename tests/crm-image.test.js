@@ -25,11 +25,10 @@ test('без указания цели собирается CRM без Node и �
   assert.match(crm, /^CMD \["today-crm-server"\]$/m);
 });
 
-// Обновлятор выпуска 0.4.1 перезапускает коннектор Telegram на образе CRM: без коннектора внутри он бы пропал
-test('публикуется образ с коннектором Telegram', () => {
+test('образ 67hosting собирается отдельно от старого коннектора Telegram', () => {
   assert.match(
     read('.github/workflows/release.yml'),
-    /docker build --pull --target bundle .*-t "today-crm:\$ARCH" \.$/m,
+    /docker build --pull --target crm67 .*-t "today-crm:\$ARCH" \.$/m,
   );
   const bundle = stages().find(stage => stage.startsWith('crm AS bundle'));
   assert.match(bundle, /^COPY --from=telegram \/usr\/local\/bin\/node \/usr\/local\/lib\/today-crm\/node$/m);
@@ -57,7 +56,7 @@ test('CRM 67 запускает собственную сборку на Postgre
 
 test('дополнительные образы исходного проекта соответствуют версии из package.json', () => {
   const { version } = JSON.parse(read('package.json'));
-  const images = { 'compose.telegram.yaml': 1, 'compose.git-updates.yaml': 2 };
+  const images = { 'compose.telegram.yaml': 1 };
   for (const [file, count] of Object.entries(images)) {
     const tags = [...read(file).matchAll(/ghcr\.io\/today-crm-official\/today-crm(?:-updater)?:([\w.-]+)/g)];
     assert.deepEqual(
@@ -66,14 +65,15 @@ test('дополнительные образы исходного проект�
       file,
     );
   }
-  for (const file of ['compose.yaml', 'compose.telegram.yaml', 'compose.updates.yaml'])
+  for (const file of ['compose.yaml', 'compose.telegram.yaml'])
     assert.doesNotMatch(read(file), /^\s+build:/m, file);
-  const steps = read('deploy/image/release/Dockerfile').replace(/^#.*\n/gm, '');
-  assert.equal(steps, 'ARG RELEASE_IMAGE\nFROM ${RELEASE_IMAGE}\n');
 });
 
-// Кнопка «Обновить» у всех ставит последний выпуск ленты: новый попадает туда только после живой проверки
-test('новый выпуск не становится последним сам', () => {
+test('релиз публикует только образ CRM 67 для хостинга', () => {
+  const workflow = read('.github/workflows/release.yml');
+  assert.match(workflow, /docker build --pull --target crm67 /);
+  assert.doesNotMatch(workflow, /updater|--target bundle/);
+  assert.match(workflow, /sign --yes "\$APP"/);
   assert.match(read('.github/workflows/release.yml'), /gh release create [^\n]*\\\n\s+--latest=false /);
 });
 

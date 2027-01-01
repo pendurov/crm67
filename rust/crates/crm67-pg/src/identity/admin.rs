@@ -124,13 +124,6 @@ impl Edit {
 }
 
 impl Accounts {
-    async fn owner(&self, h: &HeaderMap) -> Result<Edit> {
-        let edit = self.administrator(h, SETTINGS_USERS).await?;
-        if !edit.authority.owner() {
-            return Err("Нет прав".into());
-        }
-        Ok(edit)
-    }
     async fn administrator(&self, h: &HeaderMap, right: Right) -> Result<Edit> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нужен вход через браузер".into());

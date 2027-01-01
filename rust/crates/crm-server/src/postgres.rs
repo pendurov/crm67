@@ -1081,7 +1081,7 @@ async fn dispatch(
                     "roles" | "rights" | "access-history" => {
                         !has("settings.roles") && !has("settings.users")
                     }
-                    "users" | "user-groups" => !has("settings.users"),
+                    "users" | "user-groups" | "invites" => !has("settings.users"),
                     _ => u.role_kind != "owner",
                 }
             })

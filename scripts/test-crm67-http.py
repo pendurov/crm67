@@ -876,6 +876,20 @@ with tempfile.TemporaryDirectory() as work:
         call(f"roles/{assistant}",limited,"PATCH",403)
         call(f"access-history?type=user&id={managed}",status=403)
         cookie=original
+        invite_admin=dict(name="Invitations",deal_scope="all",pipeline_scope="assigned",rights=["settings.users"])
+        call(f"roles/{lead_role}",invite_admin,"PATCH")
+        cookie=delegate
+        call("roles",limited,status=403)
+        assert call("invites")
+        call("invites",invite|dict(pipeline_ids=[99999]),status=403)
+        delegated=call("invites",invite)
+        assert call(delegated["path"][1:])["account"]
+        cookie=original
+        call(f"roles/{lead_role}",invite_admin|dict(rights=[]),"PATCH")
+        call(delegated["path"][1:],status=404)
+        cookie=delegate
+        call("invites",status=403)
+        cookie=original
         call("me/keys/"+str(retry["id"]),method="DELETE")
         links="integrations/links"
         config=dict(name="Inbox",kind="messaging",url=settings_hook["url"],pipeline_id=1,

@@ -9,11 +9,15 @@ fn enabled() -> Result<()> {
     }
     Ok(())
 }
-// An invite stays valid only while its creator is an active owner.
+// An invite expires if its creator loses delegation, guest rights or pipeline access.
 // Recheck this predicate under lock after computing the password hash.
 const LIVE:&str="SELECT i.id,i.role_id,i.pipeline_ids_json::text,i.access_json::text
     FROM invites i JOIN roles g ON g.id=i.role_id AND g.kind='guest'
-    JOIN users u ON u.id=i.created_by JOIN roles r ON r.id=u.role_id AND r.kind='owner'
+    JOIN users u ON u.id=i.created_by JOIN roles r ON r.id=u.role_id
+    AND (r.kind='owner' OR (r.kind='staff' AND r.rights_json ? 'settings.users'
+         AND r.deal_scope='all' AND g.rights_json <@ r.rights_json
+         AND (r.pipeline_scope='all' OR i.pipeline_ids_json <@ to_jsonb(ARRAY(
+            SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id)))))
     WHERE i.token_hash=$1 AND i.accepted_at IS NULL AND i.revoked_at IS NULL
     AND i.expires_at>floor(extract(epoch FROM clock_timestamp()))
     AND u.disabled_at IS NULL AND (u.access_until IS NULL OR u.access_until>floor(extract(epoch FROM clock_timestamp())))";
@@ -21,9 +25,11 @@ const LIVE:&str="SELECT i.id,i.role_id,i.pipeline_ids_json::text,i.access_json::
 impl Request {
     pub async fn invites(&mut self) -> Result<Value> {
         enabled()?;
-        if self.user().is_none_or(|u| u.role_kind != "owner") {
-            return Err("Нет прав".into());
-        }
+        let actor = self
+            .user()
+            .filter(|u| u.rights.iter().any(|r| r == SETTINGS_USERS.code()))
+            .ok_or("Нет прав")?;
+        let pipes = actor.pipeline_ids.clone();
         let raw:String=query_scalar("SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]')::text FROM (
             SELECT i.id,i.note,i.role_id,r.name role_name,u.name user_name,a.name author_name,
             i.access_json AS access,i.created_at,i.expires_at,i.accepted_at,i.revoked_at,
@@ -32,17 +38,19 @@ impl Request {
             (SELECT coalesce(jsonb_agg(jsonb_build_object('id',p.id,'name',p.name) ORDER BY p.id),'[]')
              FROM pipelines p WHERE i.pipeline_ids_json @> jsonb_build_array(p.id)) pipelines
             FROM invites i JOIN roles r ON r.id=i.role_id LEFT JOIN users u ON u.id=i.user_id LEFT JOIN users a ON a.id=i.created_by
+            WHERE $1::bigint[] IS NULL OR i.pipeline_ids_json <@ to_jsonb($1)
             ORDER BY (i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>extract(epoch FROM now())) DESC,i.id DESC LIMIT 200) x")
-            .fetch_one(&mut *self.tx).await?;
+            .bind(pipes).fetch_one(&mut *self.tx).await?;
         Ok(serde_json::from_str(&raw)?)
     }
 }
 impl Accounts {
     pub async fn create_invite(&self, h: &HeaderMap, b: &Value) -> Result<Value> {
         enabled()?;
-        let mut edit = self.owner(h).await?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
         let role = b["role_id"].as_i64().ok_or("Проверьте роль")?;
-        if !edit.role(role).await?.guest() {
+        let target = edit.role(role).await?;
+        if !target.guest() {
             return Err("Проверьте гостевую роль".into());
         }
         let note = b["note"].as_str().unwrap_or("").trim();
@@ -53,6 +61,7 @@ impl Accounts {
             serde_json::from_value(b["pipeline_ids"].clone()).map_err(|_| "Проверьте воронки")?;
         ids.sort_unstable();
         ids.dedup();
+        edit.assignment(&target, edit.group, &ids)?;
         let count: i64 = query_scalar("SELECT count(*) FROM pipelines WHERE id=ANY($1)")
             .bind(&ids)
             .fetch_one(&mut *edit.tx)
@@ -76,9 +85,9 @@ impl Accounts {
     }
     pub async fn revoke_invite(&self, h: &HeaderMap, id: i64) -> Result<()> {
         enabled()?;
-        let mut edit = self.owner(h).await?;
-        let note:String=query_scalar("UPDATE invites SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>$2 RETURNING note")
-            .bind(id).bind(now()/1000).fetch_optional(&mut *edit.tx).await?.ok_or(DEAD)?;
+        let mut edit = self.administrator(h, SETTINGS_USERS).await?;
+        let note:String=query_scalar("UPDATE invites SET revoked_at=$2 WHERE id=$1 AND revoked_at IS NULL AND accepted_at IS NULL AND expires_at>$2 AND ($3::bigint[] IS NULL OR pipeline_ids_json <@ to_jsonb($3)) RETURNING note")
+            .bind(id).bind(now()/1000).bind(&edit.pipes).fetch_optional(&mut *edit.tx).await?.ok_or(DEAD)?;
         edit.finish("invite", id, &note, "приглашение отозвано")
             .await
     }

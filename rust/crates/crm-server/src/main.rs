@@ -84,6 +84,7 @@ async fn work(connections: &GracefulShutdown) -> Result<()> {
         let accounts = crm67_pg::identity::Accounts::connect(&env::var("CRM67_DATABASE_URL")?)
             .await
             .map_err(|_| "PostgreSQL недоступен или схема не подготовлена")?;
+        postgres::bootstrap(&accounts).await?;
         let listener = TcpListener::bind((host, port)).await?;
         println!("CRM 67 PostgreSQL http://{}", listener.local_addr()?);
         return Ok(front::serve_router(listener, postgres::router(accounts), connections).await?);
@@ -145,6 +146,13 @@ fn schema() -> Result<()> {
 }
 
 fn main() -> ExitCode {
+    if env::var_os("CRM67_DATABASE_URL").is_some()
+        && let Some(cmd) = env::args().nth(1)
+        && !matches!(cmd.as_str(), "healthcheck" | "help" | "--help" | "-h")
+    {
+        eprintln!("Команда для SQLite недоступна в режиме PostgreSQL");
+        return ExitCode::FAILURE;
+    }
     if let Some(
         mode @ ("--heavy" | "--search-worker" | "--import" | "--copy" | "--migrate" | "--image"
         | "--schema"),

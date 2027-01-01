@@ -1,0 +1,49 @@
+# CRM 67 — изменённая версия today CRM, 2027-01-01.
+# Separate Compose project per tenant. See docs/postgresql.md.
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${CRM67_PG_ADMIN_PASSWORD:?Set a unique PostgreSQL admin password}
+      CRM67_PG_PASSWORD: ${CRM67_PG_PASSWORD:?Set a unique hexadecimal application password}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/crm67-init.sh:/docker-entrypoint-initdb.d/10-crm67.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "PGPASSWORD=$$CRM67_PG_PASSWORD psql -h 127.0.0.1 -U crm67 -d crm67 -XAtqc 'SELECT 1'"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    networks: [private]
+  crm:
+    build:
+      context: .
+      target: crm
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:${CRM67_PORT:-3001}:3001'
+    networks: [private, web]
+    environment:
+      CRM67_DATABASE_URL: postgres://crm67:${CRM67_PG_PASSWORD:?Set CRM67_PG_PASSWORD}@db:5432/crm67?sslmode=disable
+      CRM67_OWNER_NAME: ${CRM67_OWNER_NAME:-Owner}
+      CRM67_OWNER_EMAIL: ${CRM67_OWNER_EMAIL:?Set owner email}
+      CRM67_OWNER_PASSWORD_FILE: /run/secrets/owner_password
+      CRM67_IDLE_RULES: ${CRM67_IDLE_RULES:-0}
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+    volumes:
+      - files:/app/data
+    secrets: [owner_password]
+volumes:
+  pgdata:
+  files:
+networks:
+  private:
+    internal: true
+  web: {}
+secrets:
+  owner_password:
+    file: ${CRM67_OWNER_PASSWORD_FILE:?Specify an absolute path outside the build context}

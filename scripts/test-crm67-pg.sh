@@ -101,5 +101,7 @@ if "$bin" import-all "$tmp/sales.db" 2>"$tmp/error"; then exit 1; fi
 createdb http_test
 export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/http_test?host=$tmp"
 cargo build --locked -q -p crm-server
-python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server"
+POSTGRES_USER="$PGUSER" CRM67_PG_PASSWORD=1234567890abcdef1234567890abcdef sh ../deploy/crm67-init.sh
+[[ $(sql "SELECT rolsuper OR rolcreatedb OR rolcreaterole FROM pg_roles WHERE rolname='crm67'") == f ]]
+python3 ../scripts/test-crm67-http.py "$(dirname "$bin")/today-crm-server" "postgres://crm67@localhost/crm67?host=$tmp"
 echo 'CRM 67 PostgreSQL OK'

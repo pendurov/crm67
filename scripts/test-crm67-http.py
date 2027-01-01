@@ -143,3 +143,30 @@ with tempfile.TemporaryDirectory() as work:
     finally:
         server.terminate()
         server.wait(timeout=10)
+
+if len(sys.argv) > 2:
+    with tempfile.TemporaryDirectory() as work:
+        secret = os.path.join(work, "owner")
+        owner = dict(email="owner@example.test", password="Initial-owner-123")
+        env = dict(os.environ, CRM67_DATABASE_URL=sys.argv[2], HOST="127.0.0.1",
+                   PORT=str(port), CRM67_OWNER_EMAIL=owner["email"], CRM67_OWNER_PASSWORD_FILE=secret)
+        for password in [owner["password"], "Must-not-overwrite-123"]:
+            with open(secret, "w", encoding="utf-8") as f:
+                f.write(password + "\n")
+            server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work, env=env)
+            try:
+                for i in range(150):
+                    assert server.poll() is None
+                    try:
+                        assert call("status")["setup"] is False
+                        break
+                    except ConnectionRefusedError:
+                        time.sleep(.1)
+                else:
+                    raise TimeoutError("bootstrap")
+                assert call("login", owner)["role_kind"] == "owner"
+                call("logout", {})
+            finally:
+                server.terminate()
+                server.wait(timeout=10)
+        print("CRM 67 PostgreSQL bootstrap OK")

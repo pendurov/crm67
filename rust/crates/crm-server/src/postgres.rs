@@ -523,3 +523,47 @@ async fn admin(
         )),
     }
 }
+
+/// Provision only an empty installation. Never reset credentials on restart.
+pub async fn bootstrap(db: &Accounts) -> crate::Result<()> {
+    use std::{env, io::Read};
+    if ![
+        "CRM67_OWNER_EMAIL",
+        "CRM67_OWNER_PASSWORD_FILE",
+        "CRM67_OWNER_NAME",
+    ]
+    .iter()
+    .any(|k| env::var_os(k).is_some())
+    {
+        return Ok(());
+    }
+    if !db
+        .needs_setup()
+        .await
+        .map_err(|_| "Не удалось проверить владельца")?
+    {
+        return Ok(());
+    }
+    let name = env::var("CRM67_OWNER_NAME").unwrap_or_else(|_| "Owner".into());
+    let email = env::var("CRM67_OWNER_EMAIL")?;
+    let path = env::var("CRM67_OWNER_PASSWORD_FILE")?;
+    let file = std::fs::File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err("Ожидается файл с паролем владельца".into());
+    }
+    let mut password = String::new();
+    file.take(4098).read_to_string(&mut password)?;
+    if password.ends_with('\n') {
+        password.pop();
+        if password.ends_with('\r') {
+            password.pop();
+        }
+    }
+    if password.contains(['\n', '\r']) {
+        return Err("Ожидается одна строка пароля".into());
+    }
+    db.setup(&name, &email, password)
+        .await
+        .map_err(|_| "Не удалось создать владельца CRM 67")?;
+    Ok(())
+}

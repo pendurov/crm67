@@ -343,3 +343,11 @@ impl Accounts {
 mod keys;
 
 mod integrations;
+
+impl Accounts {
+    pub async fn listen_dialogs(&self) -> Result<sqlx_postgres::PgListener> {
+        let mut listen = sqlx_postgres::PgListener::connect_with(&self.pool).await?;
+        listen.listen("crm67_communications").await?;
+        Ok(listen)
+    }
+}

@@ -17,8 +17,10 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 
 mod export;
 mod files;
+mod live;
 mod webhooks;
 struct App {
+    live: Arc<live::Live>,
     db: Accounts,
     files: Arc<crate::files::Files>,
     slots: tokio::sync::Semaphore,
@@ -26,10 +28,12 @@ struct App {
 
 pub fn router(db: Accounts) -> Router {
     let app = Arc::new(App {
+        live: Arc::default(),
         db,
         files: Arc::new(crate::files::Files::from_env()),
         slots: tokio::sync::Semaphore::new(64),
     });
+    tokio::spawn(live::listen(Arc::downgrade(&app)));
     if std::env::var("CRM67_IDLE_RULES").as_deref() == Ok("1") {
         let worker = Arc::downgrade(&app);
         tokio::spawn(async move {
@@ -128,6 +132,12 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         .await
     {
         return res;
+    }
+    if req.method() == Method::GET && req.uri().path().trim_end_matches('/') == "/api/comms/wait" {
+        if req.headers().contains_key(header::AUTHORIZATION) {
+            return error(401, "Войдите в CRM");
+        }
+        return respond(live::wait(&app, req.headers(), req.uri().query().unwrap_or("")).await);
     }
     let Ok(_permit) = app.slots.try_acquire() else {
         return error(503, "Сервер занят");

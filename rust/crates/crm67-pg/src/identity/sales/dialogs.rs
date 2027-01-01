@@ -148,3 +148,41 @@ impl Accounts {
         Ok(json!({"id":lead}))
     }
 }
+
+impl Request {
+    pub async fn visible_events(&mut self, events: &[Value]) -> Result<Vec<Value>> {
+        if events.is_empty() {
+            return Ok(vec![]);
+        }
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нет прав")?;
+        if !can(u, SEE_NOTES) {
+            return Ok(vec![]);
+        }
+        let rows: Vec<String> = query_scalar(
+            "SELECT (e || jsonb_build_object('deal_id',d.id,'inbox_lead_id',l.id)
+            || jsonb_strip_nulls(jsonb_build_object('chat_id',r.id)))::text
+            FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY a(e,pos)
+            JOIN deal_communications c ON c.id=(e->>'communication_id')::bigint
+            LEFT JOIN deals d ON d.id=c.deal_id AND d.deleted_at IS NULL
+            LEFT JOIN stages s ON s.id=d.stage_id
+            LEFT JOIN inbox_leads l ON l.id=c.inbox_lead_id AND l.status='pending'
+            LEFT JOIN chat_rooms r ON r.id=c.chat_id AND r.conv_key=c.conv_key
+            JOIN pipelines p ON p.id=coalesce(s.pipeline_id,l.pipeline_id,r.pipeline_id)
+            WHERE ($2::bigint[] IS NULL OR p.id=ANY($2))
+            AND ((d.id IS NOT NULL AND ($3::bigint[] IS NULL OR d.owner_id=ANY($3)))
+              OR ($4 AND p.archived_at IS NULL AND (l.id IS NOT NULL OR r.id IS NOT NULL)))
+            ORDER BY pos",
+        )
+        .bind(serde_json::to_string(events)?)
+        .bind(u.pipeline_ids.clone())
+        .bind(people)
+        .bind(can(u, SECTION_INBOX))
+        .fetch_all(&mut *self.tx)
+        .await?;
+        Ok(rows
+            .iter()
+            .map(|s| serde_json::from_str(s))
+            .collect::<serde_json::Result<_>>()?)
+    }
+}

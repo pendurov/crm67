@@ -740,7 +740,12 @@ with tempfile.TemporaryDirectory() as work:
         call("v1/messages",incoming,status=401,Authorization="Bearer "+service["token"])
         call("v1/messages",dict(incoming,channel="other"),status=400,**hook_auth)
         call("v1/channel-status",dict(channel="helpdesk",status="online"),**hook_auth)
+        cursor=call("comms/wait")["last"]
+        call("comms/wait?after=abc",status=400)
+        assert call("comms/wait?after=1")["reset"]
         got=call("v1/messages",incoming,status=201,**hook_auth)
+        events=call(f"comms/wait?after={cursor}")["events"]
+        assert any(e["communication_id"]==got["id"] and e["inbox_lead_id"]==got["inbox_lead_id"] and e["what"]=="new" for e in events), events
         assert got["inbox_lead_id"] and call("v1/messages",incoming,**hook_auth)==got
         assert call("chats?channel=helpdesk")[0]["last_id"]==got["id"]
         attached=call("v1/messages",dict(incoming,external_id="new",deal_id=moving),status=201,**hook_auth)

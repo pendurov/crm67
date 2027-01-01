@@ -103,3 +103,22 @@ pub fn fill(template: &str, values: [&str; 3]) -> String {
         .trim_matches(crate::space)
         .to_owned()
 }
+
+pub fn file_signature(secret: &str, message: i64, file: i64, exp: i64) -> String {
+    hmac_sha256(
+        secret.as_bytes(),
+        format!("{message}.{file}.{exp}").as_bytes(),
+    )
+    .iter()
+    .map(|b| format!("{b:02x}"))
+    .collect()
+}
+
+pub fn valid_file_signature(secret: &str, message: i64, file: i64, exp: i64, sig: &str) -> bool {
+    use subtle::ConstantTimeEq;
+    bool::from(
+        file_signature(secret, message, file, exp)
+            .as_bytes()
+            .ct_eq(sig.as_bytes()),
+    )
+}

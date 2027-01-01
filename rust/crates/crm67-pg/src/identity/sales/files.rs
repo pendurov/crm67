@@ -127,3 +127,101 @@ pub(super) fn expand(row: &mut Value, files: &Value) {
             .collect(),
     );
 }
+
+impl Request {
+    pub(super) async fn signed_files(
+        &mut self,
+        deal: Option<i64>,
+        row: &mut Value,
+        ids: &Value,
+    ) -> Result<Value> {
+        if ids == &json!([]) {
+            return Ok(json!([]));
+        }
+        if !self
+            .user()
+            .is_some_and(|u| can(u, FILES_UPLOAD) && can(u, SEE_FILES))
+        {
+            return Err("Нет прав".into());
+        }
+        let bad = "Проверьте CRM67_PUBLIC_URL";
+        let origin = url::Url::parse(&std::env::var("CRM67_PUBLIC_URL").unwrap_or_default())
+            .map_err(|_| bad)?;
+        if origin.scheme() != "https"
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err(bad.into());
+        }
+        let origin = origin.as_str().trim_end_matches('/');
+        let files = self
+            .files(Kind::Deal, deal.ok_or("Проверьте вложения")?)
+            .await?;
+        row["attachments_json"] = ids.clone();
+        expand(row, &files);
+        let message = row["id"].as_i64().ok_or("Проверьте сообщение")?;
+        let secret:String=query_scalar("INSERT INTO app_settings(key,value) VALUES('comms_file_secret',$1) ON CONFLICT(key) DO UPDATE SET value=coalesce(nullif(app_settings.value,''),excluded.value) RETURNING value")
+            .bind(auth::session_token()?).fetch_one(&mut *self.tx).await?;
+        let exp = now() / 1000 + 3600;
+        let mut links = vec![];
+        for f in row["attachments"].as_array().ok_or("Проверьте вложения")? {
+            let id = f["id"].as_i64().ok_or("Проверьте вложения")?;
+            let sig = crm_core::peers::file_signature(&secret, message, id, exp);
+            let url =
+                format!("{origin}/api/public/comms-files/{id}?m={message}&exp={exp}&sig={sig}");
+            links.push(
+                json!({"name":f["filename"],"mime":f["mime_type"],"size":f["byte_size"],"url":url}),
+            );
+        }
+        if links.len() != ids.as_array().ok_or("Проверьте вложения")?.len() {
+            return Err("Проверьте вложения".into());
+        }
+        Ok(Value::Array(links))
+    }
+}
+
+impl Accounts {
+    pub async fn signed_download(
+        &self,
+        file: i64,
+        query: &str,
+    ) -> Result<(String, String, String)> {
+        let missing = "Запись не найдена";
+        let mut params = std::collections::HashMap::new();
+        for (k, v) in url::form_urlencoded::parse(query.as_bytes()) {
+            if params.insert(k, v).is_some() {
+                return Err(missing.into());
+            }
+        }
+        let number = |k: &str| {
+            params
+                .get(k)
+                .and_then(|s| s.parse::<i64>().ok())
+                .filter(|n| *n > 0)
+                .ok_or(missing)
+        };
+        let message = number("m")?;
+        let exp = number("exp")?;
+        let sig = params.get("sig").ok_or(missing)?;
+        let seconds = now() / 1000;
+        if !(seconds..=seconds + 3600).contains(&exp) || sig.len() != 64 {
+            return Err(missing.into());
+        }
+        let secret: String = query_scalar(
+            "SELECT value FROM app_settings WHERE key='comms_file_secret' AND value<>''",
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(missing)?;
+        if !crm_core::peers::valid_file_signature(&secret, message, file, exp, sig) {
+            return Err(missing.into());
+        }
+        Ok(query_as("SELECT a.filename,a.mime_type,a.stored_name FROM deal_communications c
+            JOIN deals d ON d.id=c.deal_id AND d.deleted_at IS NULL
+            JOIN attachments a ON a.entity_type='deal' AND a.entity_id=d.id AND a.id=$2
+            WHERE c.id=$1 AND c.kind IN ('message','email') AND c.direction='outgoing' AND c.attachments_json @> jsonb_build_array($2::bigint)")
+            .bind(message).bind(file).fetch_optional(&self.pool).await?.ok_or(missing)?)
+    }
+}

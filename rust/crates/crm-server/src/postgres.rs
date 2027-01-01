@@ -161,8 +161,26 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     {
         return error(403, "Недопустимый источник запроса");
     }
+    if method == Method::GET
+        && let Some(id) = parts.uri.path().strip_prefix("/api/public/comms-files/")
+    {
+        if id.contains('/') {
+            return error(404, "Запись не найдена");
+        }
+        return respond(
+            files::serve(
+                &app.db,
+                &h,
+                &method,
+                &format!("{id}/download"),
+                body,
+                Some(parts.uri.query().unwrap_or("")),
+            )
+            .await,
+        );
+    }
     if let Some(path) = parts.uri.path().strip_prefix("/api/attachments/") {
-        return respond(files::serve(&app.db, &h, &method, path, body).await);
+        return respond(files::serve(&app.db, &h, &method, path, body, None).await);
     }
     let data = if method == Method::GET {
         Value::Null

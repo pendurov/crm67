@@ -11,6 +11,7 @@ pub(super) async fn serve(
     method: &Method,
     path: &str,
     body: axum::body::Body,
+    signed: Option<&str>,
 ) -> Result<Response> {
     static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
     let Ok(_slot) = LIMIT.try_acquire() else {
@@ -76,9 +77,11 @@ pub(super) async fn serve(
             }
         }
     } else if method == Method::GET && matches!(b, "download" | "view" | "preview") {
-        let (name, mime, stored) = db
-            .download(h, a.parse().map_err(|_| "Запись не найдена")?)
-            .await?;
+        let id = a.parse().map_err(|_| "Запись не найдена")?;
+        let (name, mime, stored) = match signed {
+            Some(query) => db.signed_download(id, query).await?,
+            None => db.download(h, id).await?,
+        };
         if stored.len() != 48 || !stored.bytes().all(|c| c.is_ascii_hexdigit()) {
             return Err("Запись не найдена".into());
         }

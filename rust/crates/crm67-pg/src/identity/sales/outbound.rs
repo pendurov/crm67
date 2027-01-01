@@ -42,12 +42,12 @@ impl Accounts {
         let mut link = None;
         let mut reply = None;
         let mut reply_ext = None;
-        if b["attachment_ids"]
-            .as_array()
-            .is_some_and(|a| !a.is_empty())
-        {
-            return Err("Проверьте вложения, подключение принимает только текст".into());
-        }
+        let ids = r
+            .attachment_ids(
+                deal.filter(|_| !call).map(|d| (Kind::Deal, d)),
+                &b["attachment_ids"],
+            )
+            .await?;
         if let Some(deal) = deal {
             r.require_visible(Kind::Deal, deal).await?;
             if !details && !peer.is_empty() {
@@ -99,21 +99,25 @@ impl Accounts {
         } else {
             let text = b["text"]
                 .as_str()
+                .or_else(|| b["text"].is_null().then_some(""))
                 .map(str::trim)
-                .filter(|s| !s.is_empty() && s.encode_utf16().count() <= 10000)
+                .filter(|s| {
+                    (!s.is_empty() || ids != json!([])) && s.encode_utf16().count() <= 10000
+                })
                 .ok_or("Проверьте текст")?;
             r.reserve_message(link).await?;
             let thread = r.conversation_key(link, &channel, &peer).await?;
-            let raw:String=query_scalar("INSERT INTO deal_communications AS c (deal_id,inbox_lead_id,chat_id,user_id,kind,direction,body,source,integration_id,channel,peer,conv_key,contact_id,status,reply_to_id,seen_at)
-                VALUES($1,$2,$3,$4,'message','outgoing',$5,'integration',$6,$7,$8,$9,$10,'pending',$11,$12)
+            let raw:String=query_scalar("INSERT INTO deal_communications AS c (deal_id,inbox_lead_id,chat_id,user_id,kind,direction,body,source,integration_id,channel,peer,conv_key,contact_id,status,reply_to_id,seen_at,attachments_json)
+                VALUES($1,$2,$3,$4,'message','outgoing',$5,'integration',$6,$7,$8,$9,$10,'pending',$11,$12,$13::jsonb)
                 RETURNING (to_jsonb(c)-ARRAY['conv_key','peer','meta_json','thread_key','external_files_json','external_id','attachments_json','recording_url']||jsonb_build_object('thread',conv_key,'attachments','[]'::jsonb))::text")
-                .bind(deal).bind(lead).bind(chat).bind(actor).bind(text).bind(link).bind(&channel).bind(&peer).bind(&thread).bind(contact).bind(reply).bind(crm_core::sales_values::now_iso()).fetch_one(&mut *r.tx).await?;
+                .bind(deal).bind(lead).bind(chat).bind(actor).bind(text).bind(link).bind(&channel).bind(&peer).bind(&thread).bind(contact).bind(reply).bind(crm_core::sales_values::now_iso()).bind(ids.to_string()).fetch_one(&mut *r.tx).await?;
             let mut result: Value = serde_json::from_str(&raw)?;
             result["author"] = manager["name"].clone();
             if details {
                 result["peer"] = json!(peer)
             }
-            r.enqueue(hook,"message.send",json!({"id":result["id"],"channel":channel,"to":peer,"text":text,"manager":manager,"deal_id":deal,"reply_to":reply_ext,"attachments":[]})).await?;
+            let links = r.signed_files(deal, &mut result, &ids).await?;
+            r.enqueue(hook,"message.send",json!({"id":result["id"],"channel":channel,"to":peer,"text":text,"manager":manager,"deal_id":deal,"reply_to":reply_ext,"attachments":links})).await?;
             query("UPDATE deal_communications SET seen_at=$1 WHERE conv_key=$2 AND direction='incoming' AND seen_at IS NULL AND (deal_id=$3 OR inbox_lead_id=$4 OR chat_id=$5)")
                 .bind(crm_core::sales_values::now_iso()).bind(thread).bind(deal).bind(lead).bind(chat).execute(&mut *r.tx).await?;
             result
@@ -177,9 +181,9 @@ impl Accounts {
         if item["status"] != "failed" {
             return Err("Повторить можно только неотправленное сообщение".into());
         }
-        if item["files"] != json!([]) {
-            return Err("Проверьте вложения, подключение принимает только текст".into());
-        }
+        let ids = r
+            .attachment_ids(Some((Kind::Deal, deal)), &item["files"])
+            .await?;
         let link = item["link"].as_i64().ok_or(OFF)?;
         let channel = item["channel"].as_str().ok_or(OFF)?;
         let (_, hook) = r.sender_link(Some(link), channel, actor, false).await?;
@@ -187,8 +191,10 @@ impl Accounts {
         let raw:String=query_scalar("UPDATE deal_communications AS c SET status='pending',error_text=NULL WHERE id=$1
           RETURNING (to_jsonb(c)-ARRAY['conv_key','peer','meta_json','thread_key','external_files_json','external_id','attachments_json','recording_url']||jsonb_build_object('thread',conv_key,'attachments','[]'::jsonb))::text")
           .bind(id).fetch_one(&mut *r.tx).await?;
-        r.enqueue(hook,"message.send",json!({"id":id,"channel":channel,"to":item["to"],"text":item["text"],"manager":manager,"deal_id":deal,"reply_to":item["reply_to"],"attachments":[]})).await?;
+        let mut result = serde_json::from_str(&raw)?;
+        let links = r.signed_files(Some(deal), &mut result, &ids).await?;
+        r.enqueue(hook,"message.send",json!({"id":id,"channel":channel,"to":item["to"],"text":item["text"],"manager":manager,"deal_id":deal,"reply_to":item["reply_to"],"attachments":links})).await?;
         r.tx.commit().await?;
-        Ok(serde_json::from_str(&raw)?)
+        Ok(result)
     }
 }

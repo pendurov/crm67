@@ -65,7 +65,7 @@ receiver = http.server.ThreadingHTTPServer(("127.0.0.1", 0),Receiver)
 threading.Thread(target=receiver.serve_forever,daemon=True).start()
 with tempfile.TemporaryDirectory() as work:
     server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work,
-                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
+                              env=dict(os.environ, CRM67_WEBHOOKS="1", CRM67_AUTOREPLY="1", CRM67_PUBLIC_URL="https://crm.example.test", TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1", TODAY_CRM_GUESTS="1", HOST="127.0.0.1", PORT=str(port)))
     try:
         for i in range(150):
             assert server.poll() is None
@@ -775,7 +775,10 @@ with tempfile.TemporaryDirectory() as work:
         assert len([t for t in call("tasks") if t["deal_id"]==moving and t["title"]=="Перезвонить"])==1
         profile=call("me")["comms"]
         assert profile["call"] and profile["channels"][0]["code"]=="helpdesk"
-        message=call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="Reply"),status=201)
+        upload_id=json.loads(transfer(f"deal/{moving}",b"Private text",201))["id"]
+        call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="Wrong",attachment_ids=[fid]),status=400)
+        message=call(f"deals/{moving}/messages",dict(channel="helpdesk",to="customer",text="Reply",attachment_ids=[upload_id,upload_id]),status=201)
+        assert [file["id"] for file in message["attachments"]]==[upload_id]
         assert message["status"]=="pending"
         person=call("contacts",dict(name="Bridge client"))["id"]
         bind=f"deals/{moving}/conversations/{message['thread']}/link-contact"
@@ -792,6 +795,16 @@ with tempfile.TemporaryDirectory() as work:
             if sum(item["type"]=="message.send" for item in events)>=2 and any(item["type"]=="call.requested" for item in events): break
             time.sleep(.1)
         assert {v["data"]["text"] for v in events if v["type"]=="message.send"}=={"Reply","Thanks"}
+        signed=next(v["data"]["attachments"][0]["url"] for v in events if v["data"].get("text")=="Reply")
+        assert signed.startswith(f"https://crm.example.test/api/public/comms-files/{upload_id}?")
+        path=signed.removeprefix("https://crm.example.test")
+        for url,code in [(path,200),(path[:-1]+("0" if path[-1]!="0" else "1"),404),(path.replace(f"/{upload_id}?",f"/{fid}?"),404),(path+"&exp=1",404)]:
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=5)
+            conn.request("GET",url)
+            res=conn.getresponse()
+            content=res.read()
+            assert res.status==code and (code!=200 or content==b"Private text"),(res.status,content[:100])
+            conn.close()
         assert any(v["type"]=="call.requested" and v["data"]["deal_id"]==moving for v in events)
         call(f"v1/messages/{message['id']}",dict(status="delivered",external_id="reply"),"PATCH",**hook_auth)
         assert call("me")["comms"]["channels"][0]["remaining"]==8

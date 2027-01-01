@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 mod summary;
 use super::*;
 use crm_core::{
@@ -7,23 +8,7 @@ use crm_core::{
 };
 use read::Read;
 
-const TYPES: [(&str, &str); 14] = [
-    ("call", "Звонки"),
-    ("message", "Сообщения"),
-    ("email", "Письма"),
-    ("note", "Примечания"),
-    ("task_new", "Новые задачи"),
-    ("task_done", "Выполнено"),
-    ("task_edit", "Правки задач"),
-    ("stage", "Этапы"),
-    ("edit", "Правки полей"),
-    ("created", "Новые записи"),
-    ("file", "Файлы"),
-    ("deleted", "Удаления"),
-    ("access", "Роли и доступ"),
-    ("system", "Система"),
-];
-
+use crm_core::report_values::TYPES;
 // Порядок ветвей важен: событие получает первый подошедший вид.
 fn source(page: bool) -> String {
     let (activity, entity, messages, access) = if page {

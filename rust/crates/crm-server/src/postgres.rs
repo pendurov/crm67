@@ -304,6 +304,18 @@ async fn dispatch(
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     match (m, parts.as_slice()) {
+        (&Method::GET, ["reports", "settings"]) => {
+            let pipe = q
+                .get("pipeline_id")
+                .and_then(|s| s.parse().ok())
+                .ok_or("Проверьте воронку")?;
+            return Ok(ok(req.report_config(pipe).await?));
+        }
+        (&Method::PUT, ["reports", "settings"]) => {
+            drop(req);
+            db.update_report_config(h, b).await?;
+            return Ok(ok(json!({"ok":true})));
+        }
         (&Method::POST, ["merge"] | ["merges", _, "undo"]) => {
             let undo = parts
                 .get(1)
@@ -538,6 +550,16 @@ async fn dispatch(
             }
             "me/donate-reminder" | "me/share-reminder" => {
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
+            }
+            "reports/journal" | "reports/journal/summary" => {
+                let summary = resource.ends_with("summary");
+                let (value, total) = req
+                    .journal(q, summary, limit, number("offset").unwrap_or(0))
+                    .await?;
+                if summary {
+                    return Ok(ok(value));
+                }
+                return page(serde_json::from_value(value)?, total, number("offset"));
             }
             "reports" if q.get("tab").is_some_and(|s| s == "ceo") => {
                 return Ok(ok(req.director(q).await?));

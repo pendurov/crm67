@@ -24,6 +24,7 @@ pub async fn migrate(pool: &PgPool) -> Result<()> {
             "calendar",
             include_str!("../migrations/0005_calendar.sql"),
         ),
+        (6, "reports", include_str!("../migrations/0006_reports.sql")),
     ]
     .into_iter()
     .map(|(id, name, sql)| {

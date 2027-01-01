@@ -208,6 +208,18 @@ with tempfile.TemporaryDirectory() as work:
         from datetime import date, timedelta
         today = date.today()
         period = f"from={today-timedelta(days=2)}&to={today+timedelta(days=2)}"
+        config = call("reports/settings?pipeline_id=1")
+        options = dict(config["settings"],pipeline_id=1,roles={"1":"first_touch"},work_start="09:30")
+        call("reports/settings",options,"PUT")
+        call("reports/settings",dict(options,roles={"999999":"ping"},work_start="08:00"),"PUT",status=400)
+        config = call("reports/settings?pipeline_id=1")
+        assert config["roles"]["1"] == "first_touch" and config["settings"]["work_start"] == "09:30"
+        journal = "reports/journal"
+        assert call(journal+"?"+period+"&types=created&limit=1")[0]["type"] == "created"
+        assert not call(journal+"?"+period+"&types=none")
+        stats = call(journal+"/summary?"+period)
+        assert stats["users"][0]["actions"] > 0 and stats["work"]["start"] == "09:30"
+        assert len(stats["users"][0]["hours"]) == 24
         report = "reports?tab=ceo&pipeline_ids=1&" + period
         stages = call("stages?pipeline_id=1")
         won = next(s["id"] for s in stages if s["kind"] == "won")

@@ -520,6 +520,13 @@ with tempfile.TemporaryDirectory() as work:
         for field in ("deal-field-order","deal-fields-shown"):
             call(field,dict(keys=["price","source"]),"PUT")
             assert call(field)==["price","source"]
+        call(f"deals/{deal}",dict(tags="Проект, Новый"),"PATCH")
+        assert call("deals?"+urlencode(dict(q="проект")))[0]["id"]==deal
+        assert any(x["name"]=="Проект" for x in call("deal-tags"))
+        assert call("deal-tags/rename",dict(**{"from":"проЕКт","to":"Новый"}))["changed"]==1
+        assert call(f"deals/{deal}")["tags"]=="Новый"
+        assert call("deal-tags/delete",dict(tag="новый"))["changed"]==1
+        assert call("entity-tags?kind=all&q=batch")[0]["tag"]=="batch"
         print("CRM 67 HTTP PostgreSQL OK")
     finally:
         server.terminate()

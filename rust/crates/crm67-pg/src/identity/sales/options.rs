@@ -14,7 +14,7 @@ impl Request {
  AND ($1::bigint[] IS NULL OR d.owner_id=ANY($1)) AND ($2::bigint[] IS NULL OR p.id=ANY($2))
  AND CASE WHEN $3::bigint IS NULL THEN p.archived_at IS NULL ELSE p.id=$3 END),
  sources AS (SELECT source,count(*) n FROM visible GROUP BY source),
- tags AS (SELECT min(trim(tag)) tag,count(DISTINCT id) n FROM visible CROSS JOIN LATERAL unnest(string_to_array(tags,',')) tag WHERE trim(tag)<>'' GROUP BY lower(trim(tag)))
+ tags AS (SELECT min(trim(tag)) tag,count(DISTINCT id) n FROM visible CROSS JOIN LATERAL unnest(string_to_array(tags,',')) tag WHERE trim(tag)<>'' GROUP BY crm67_lower(trim(tag)))
  SELECT jsonb_build_object('sources',coalesce((SELECT jsonb_agg(source ORDER BY source) FROM sources WHERE source<>''),'[]'),
  'sourceCounts',coalesce((SELECT jsonb_agg(jsonb_build_array(source,n) ORDER BY n DESC,source) FROM sources),'[]'),
  'tags',coalesce((SELECT jsonb_agg(jsonb_build_array(tag,n) ORDER BY n DESC,tag) FROM tags),'[]'))::text")
@@ -193,7 +193,7 @@ impl Accounts {
                     .ok_or("Запись не найдена")?;
                 if m == Method::DELETE {
                     if query_scalar::<_, bool>(
-                        "SELECT EXISTS(SELECT FROM deals WHERE lower(loss_reason)=lower($1))",
+                        "SELECT EXISTS(SELECT FROM deals WHERE crm67_lower(loss_reason)=crm67_lower($1))",
                     )
                     .bind(&old)
                     .fetch_one(&mut *r.tx)
@@ -212,7 +212,7 @@ impl Accounts {
                         && name != old
                         && b["rename_deals"] != false
                     {
-                        changed=query("WITH changed AS (UPDATE deals SET loss_reason=$1 WHERE lower(loss_reason)=lower($2) RETURNING id)
+                        changed=query("WITH changed AS (UPDATE deals SET loss_reason=$1 WHERE crm67_lower(loss_reason)=crm67_lower($2) RETURNING id)
  INSERT INTO activity(deal_id,user_id,event) SELECT id,$3,$4 FROM changed").bind(name).bind(&old).bind(me).bind(format!("Причина отказа переименована с «{old}» на «{name}»")).execute(&mut *r.tx).await?.rows_affected();
                     }
                 }

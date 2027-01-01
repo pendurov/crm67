@@ -77,7 +77,7 @@ impl Request {
              AND ($15='' OR crm67_due(t.due_at)>=crm67_due($15))
              AND ($16='' OR crm67_due(t.due_at)<=crm67_due($16))
              AND ($14<>'today' OR $15<>'' OR (crm67_due(t.due_at) AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)
-             AND ($17='' OR strpos(lower(t.title),lower($17))>0)
+             AND ($17='' OR strpos(crm67_lower(t.title),crm67_lower($17))>0)
              AND ($18='' OR t.task_type=$18)
              AND ($19::bigint IS NULL OR t.deal_id=$19)),
              page AS (SELECT id FROM selected ORDER BY id LIMIT $9 OFFSET $10)
@@ -522,7 +522,7 @@ impl Request {
         if !can(u, SEE_NOTES) || !can(u, SEE_CONTACT_DETAILS) {
             return Ok(json!({"hints":[]}));
         }
-        let rows:Vec<String>=query_scalar("WITH own AS (SELECT lower(trim(completion_result)) k,trim(completion_result) result,crm67_due(completed_at) at_time,coalesce(nullif(task_type,''),'Связаться') kind FROM tasks WHERE owner_id=$1 AND deleted_at IS NULL AND completed_at IS NOT NULL AND trim(completion_result)<>'')
+        let rows:Vec<String>=query_scalar("WITH own AS (SELECT crm67_lower(trim(completion_result)) k,trim(completion_result) result,crm67_due(completed_at) at_time,coalesce(nullif(task_type,''),'Связаться') kind FROM tasks WHERE owner_id=$1 AND deleted_at IS NULL AND completed_at IS NOT NULL AND trim(completion_result)<>'')
  SELECT (SELECT result FROM own x WHERE x.k=t.k ORDER BY at_time DESC NULLS LAST,result LIMIT 1)
  FROM own t WHERE kind=$2 AND at_time>=now()-interval '90 days' GROUP BY k HAVING count(*)>=2 ORDER BY count(*) DESC,max(at_time) DESC,k LIMIT 3").bind(u.id).bind(if ty.is_empty(){"Связаться"}else{ty}).fetch_all(&mut *self.tx).await?;
         Ok(json!({"hints":rows}))

@@ -22,7 +22,7 @@ impl Request {
         let sql = match resource {
             "loss-reasons" if can(u,SETTINGS_PIPELINES) => {
  "SELECT r.id,r.name,r.position,r.hidden,coalesce(c.deals,0) deals FROM loss_reasons r LEFT JOIN
- (SELECT lower(loss_reason) name,count(*) deals FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.deleted_at IS NULL AND d.loss_reason<>'' AND ($2 IS NULL OR s.pipeline_id=ANY($2)) AND ($4 IS NULL OR d.owner_id=ANY($4)) GROUP BY lower(loss_reason)) c ON lower(r.name)=c.name ORDER BY r.position,r.id"
+ (SELECT crm67_lower(loss_reason) name,count(*) deals FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.deleted_at IS NULL AND d.loss_reason<>'' AND ($2 IS NULL OR s.pipeline_id=ANY($2)) AND ($4 IS NULL OR d.owner_id=ANY($4)) GROUP BY crm67_lower(loss_reason)) c ON crm67_lower(r.name)=c.name ORDER BY r.position,r.id"
 }
 "loss-reasons" => {
                 "SELECT id,name,position,hidden FROM loss_reasons ORDER BY position,id"
@@ -275,7 +275,7 @@ impl Request {
                      UNION ALL SELECT tags FROM companies WHERE $3 AND deleted_at IS NULL
                      UNION ALL SELECT tags FROM contacts WHERE $3 AND deleted_at IS NULL)
                      SELECT coalesce(jsonb_object_agg(tag_key,color),'{}')::text FROM tag_colors
-                     WHERE ($1 IS NULL AND $2 IS NULL AND $3) OR tag_key IN(SELECT lower(trim(t)) FROM tags CROSS JOIN LATERAL unnest(string_to_array(tags.tags,',')) t)")
+                     WHERE ($1 IS NULL AND $2 IS NULL AND $3) OR tag_key IN(SELECT crm67_lower(trim(t)) FROM tags CROSS JOIN LATERAL unnest(string_to_array(tags.tags,',')) t)")
                      .bind(people).bind(pipes).bind(base).fetch_one(&mut *self.tx).await?;
                 Ok(serde_json::from_str(&raw)?)
             }

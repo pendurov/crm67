@@ -165,7 +165,7 @@ impl Request {
         let raw:Vec<String>=query_scalar(
             "SELECT (to_jsonb(l)-'peer_key'-'contact_id'-'deal_id')::text FROM inbox_leads l
              WHERE ($1::bigint[] IS NULL OR pipeline_id=ANY($1)) AND ($2::bigint IS NULL OR pipeline_id=$2)
-             AND ($3='all' OR status=$3) AND ($4='' OR strpos(lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),lower($4))>0)
+             AND ($3='all' OR status=$3) AND ($4='' OR strpos(crm67_lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),crm67_lower($4))>0)
              ORDER BY id DESC LIMIT 200")
             .bind(pipes).bind(pipeline).bind(state).bind(search).fetch_all(&mut *self.tx).await?;
         let mut out = Vec::new();

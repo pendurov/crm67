@@ -69,7 +69,7 @@ pub(super) fn compile(q: &Params, u: &User) -> Result<(String, String)> {
                 sql.push_str(" AND false")
             }
             sql.push_str(&format!(
-                " AND strpos(lower({col}),lower(trim(FILTER_DOC->>'{k}')))>0"
+                " AND strpos(crm67_lower({col}),crm67_lower(trim(FILTER_DOC->>'{k}')))>0"
             ));
         }
     }
@@ -77,7 +77,7 @@ pub(super) fn compile(q: &Params, u: &User) -> Result<(String, String)> {
         if !details {
             sql.push_str(" AND false")
         }
-        sql.push_str(" AND EXISTS(SELECT FROM unnest(string_to_array(e.tags,',')) tag WHERE lower(trim(tag)) IN (SELECT lower(trim(value)) FROM jsonb_array_elements_text(FILTER_DOC->'tags')))");
+        sql.push_str(" AND EXISTS(SELECT FROM unnest(string_to_array(e.tags,',')) tag WHERE crm67_lower(trim(tag)) IN (SELECT crm67_lower(trim(value)) FROM jsonb_array_elements_text(FILTER_DOC->'tags')))");
     }
     if f["fields"].is_object() {
         if !details {
@@ -86,7 +86,7 @@ pub(super) fn compile(q: &Params, u: &User) -> Result<(String, String)> {
         sql.push_str(" AND NOT EXISTS(SELECT FROM jsonb_each(FILTER_DOC->'fields') a LEFT JOIN LATERAL
  (SELECT v.value FROM custom_field_values v JOIN custom_fields cf ON cf.id=v.field_id AND cf.entity_type='deal' WHERE v.entity_id=e.id AND v.field_id::text=a.key) cell ON true
  WHERE CASE WHEN jsonb_typeof(a.value)='array' THEN a.value<>'[]' AND NOT (a.value @> jsonb_build_array(coalesce(cell.value,'')))
- ELSE strpos(lower(coalesce(cell.value,'')),lower(trim(a.value#>>'{}')))=0 END)");
+ ELSE strpos(crm67_lower(coalesce(cell.value,'')),crm67_lower(trim(a.value#>>'{}')))=0 END)");
     }
     for (k, op) in [("priceFrom", ">="), ("priceTo", "<=")] {
         if !f[k].is_null() && f[k] != "" {

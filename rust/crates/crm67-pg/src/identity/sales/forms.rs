@@ -124,7 +124,7 @@ impl Accounts {
         let tail = &digits[digits.len().saturating_sub(10)..];
         let repeat:Option<i64>=query_scalar("SELECT id FROM inbox_leads WHERE form_id=$1 AND status='pending'
             AND created_at>=to_char((now()-interval '10 minutes') AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')
-            AND (($2<>'' AND lower(email)=$2) OR (length($3)>=6 AND right(regexp_replace(phone,'[^0-9]','','g'),length($3))=$3)) ORDER BY id DESC LIMIT 1")
+            AND (($2<>'' AND crm67_lower(email)=$2) OR (length($3)>=6 AND right(regexp_replace(phone,'[^0-9]','','g'),length($3))=$3)) ORDER BY id DESC LIMIT 1")
             .bind(id).bind(&email).bind(tail).fetch_optional(&mut *tx).await?;
         if let Some(lead) = repeat {
             query("UPDATE inbox_leads SET repeats=repeats+1,last_repeat_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') WHERE id=$1").bind(lead).execute(&mut *tx).await?;

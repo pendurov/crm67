@@ -242,7 +242,9 @@ impl Request {
                     "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3)"
                 }
             };
-            constraints.push_str(&format!(" AND strpos(lower({expression}),lower($9))>0"));
+            constraints.push_str(&format!(
+                " AND strpos(crm67_lower({expression}),crm67_lower($9))>0"
+            ));
         }
         let order = if let Some(ref sort) = sorted {
             sort.as_str()
@@ -446,6 +448,7 @@ mod history;
 mod inbox;
 mod links;
 mod options;
+mod tags;
 mod tasks;
 mod timeline;
 mod workspace;

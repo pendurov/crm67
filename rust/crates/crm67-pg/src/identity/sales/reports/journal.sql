@@ -34,6 +34,6 @@ WITH bounds AS (
  FROM events e LEFT JOIN users u ON u.id=e.user_id
  WHERE ($3 IS NULL OR e.user_id=ANY($3)) AND ($7::bigint[] IS NULL OR e.user_id=ANY($7))
  AND ($8::text[] IS NULL OR type=ANY($8)) AND (NOT $9 OR (e.user_id IS NOT NULL AND type<>'system'))
- AND ($10='' OR strpos(lower(concat_ws(' ',event,entity_name,u.name)),lower($10))>0)
+ AND ($10='' OR strpos(crm67_lower(concat_ws(' ',event,entity_name,u.name)),crm67_lower($10))>0)
  AND to_char(e.created_at AT TIME ZONE 'Europe/Moscow','HH24:MI') BETWEEN $11 AND $12
 )

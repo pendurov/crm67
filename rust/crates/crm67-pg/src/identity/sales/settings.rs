@@ -196,7 +196,7 @@ impl Accounts {
                 };
                 let n:i64=query_scalar("INSERT INTO custom_fields(name,entity_type,field_type,options_json,api_only,sort_order)
                     SELECT $1,$2,$3,$4::jsonb,$5,coalesce(max(sort_order),-1)+1 FROM custom_fields WHERE entity_type=$2
-                    HAVING count(*) FILTER(WHERE lower(name)=lower($1))=0 RETURNING id")
+                    HAVING count(*) FILTER(WHERE crm67_lower(name)=crm67_lower($1))=0 RETURNING id")
                     .bind(name).bind(kind).bind(ty).bind(serde_json::to_string(&options)?).bind(i64::from(b["api_only"]==true))
                     .fetch_optional(&mut *db).await?.ok_or("Проверьте название поля")?;
                 json!({"id":n})

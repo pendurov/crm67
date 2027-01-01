@@ -96,8 +96,8 @@ impl Request {
             SELECT r._kind,r.id,r.created_at FROM records r
             WHERE ($6 OR (NOT $4 AND owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id))
                 AND ($7='all' OR r._kind=$7) AND ($8='' OR coalesce(r.owner_id::text,'unassigned')=$8)
-                AND ($9='' OR strpos(lower(concat_ws(' ',r.name,r.phone,r.email,r.website,r.position)),lower($9))>0)
-                AND ($10='' OR EXISTS(SELECT FROM unnest(string_to_array(r.tags,',')) tag WHERE lower(trim(tag))=lower($10)))
+                AND ($9='' OR strpos(crm67_lower(concat_ws(' ',r.name,r.phone,r.email,r.website,r.position)),crm67_lower($9))>0)
+                AND ($10='' OR EXISTS(SELECT FROM unnest(string_to_array(r.tags,',')) tag WHERE crm67_lower(trim(tag))=crm67_lower($10)))
                 AND ($11='' OR r.created_at>=crm67_due($11)) AND ($12='' OR r.created_at<crm67_due($12)+interval '1 day')
                 AND CASE $13 WHEN '' THEN true WHEN 'no_deals' THEN NOT EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id)
                     ELSE ($13='overdue')=EXISTS(SELECT FROM todo t WHERE t.completed_at IS NULL AND ($13<>'overdue' OR crm67_due(t.due_at)<now())
@@ -182,12 +182,12 @@ impl Request {
                 .clamp(1, 100000)
         };
         let source = if targets {
-            "SELECT id,name FROM parents WHERE kind=$7 AND strpos(lower(name),lower($8))>0"
+            "SELECT id,name FROM parents WHERE kind=$7 AND strpos(crm67_lower(name),crm67_lower($8))>0"
         } else {
             "SELECT a.id,a.filename,a.mime_type,a.byte_size,a.created_at,a.entity_type,a.entity_id,u.name AS author,p.name AS entity_name
              FROM attachments a JOIN parents p ON a.entity_type=p.kind AND a.entity_id=p.id
              LEFT JOIN users u ON u.id=a.user_id WHERE ($7='all' OR p.kind=$7)
-             AND (strpos(lower(a.filename),lower($8))>0 OR strpos(lower(p.name),lower($8))>0)"
+             AND (strpos(crm67_lower(a.filename),crm67_lower($8))>0 OR strpos(crm67_lower(p.name),crm67_lower($8))>0)"
         };
         let sql=format!("{SCOPE}{RECORDS}, parents AS NOT MATERIALIZED (
             SELECT 'deal' AS kind,d.id,d.name FROM deals d JOIN visible v ON v.id=d.id
@@ -223,5 +223,43 @@ impl Request {
         Ok(
             json!({"items":items,"total":total,"page":page,"page_size":size,"pages":((total+size-1)/size).max(1)}),
         )
+    }
+}
+
+impl Request {
+    pub async fn entity_tags(&mut self, q: &HashMap<String, String>) -> Result<(Vec<Value>, i64)> {
+        let people = self.people().await?;
+        let u = self.user().ok_or("Нет прав")?;
+        if !can(u, SEE_CONTACT_DETAILS) {
+            return Ok((vec![], 0));
+        }
+        let kind = q
+            .get("kind")
+            .map(String::as_str)
+            .filter(|k| matches!(*k, "contact" | "company" | "all"))
+            .ok_or("Проверьте тип списка")?;
+        let num = |key: &str, default: i64| {
+            q.get(key)
+                .and_then(|s| s.parse::<i64>().ok())
+                .unwrap_or(default)
+        };
+        let sql=format!("{SCOPE}{RECORDS}, tags AS (SELECT r.id,trim(part) tag,crm67_lower(trim(part)) k FROM records r CROSS JOIN LATERAL unnest(string_to_array(r.tags,',')) part WHERE trim(part)<>'' AND
+ ($6 OR (NOT $4 AND owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id)) AND ($7='all' OR r._kind=$7)),
+ stats AS (SELECT (array_agg(tag ORDER BY id,tag))[1] tag,count(*) n FROM tags WHERE strpos(k,crm67_lower($8))>0 GROUP BY k)
+ SELECT (SELECT count(*) FROM stats),coalesce(jsonb_agg(jsonb_build_object('tag',tag,'count',n) ORDER BY n DESC,tag),'[]')::text FROM (SELECT * FROM stats ORDER BY n DESC,tag LIMIT $9 OFFSET $10) t");
+        let (total, raw): (i64, String) = query_as(&sql)
+            .bind(people)
+            .bind(u.pipeline_ids.clone())
+            .bind(can(u, SEE_NOTES))
+            .bind(u.role_kind == "guest")
+            .bind(u.id)
+            .bind(can(u, SECTION_BASE))
+            .bind(kind)
+            .bind(q.get("q").map_or("", String::as_str).trim())
+            .bind(num("limit", 100).clamp(1, 500))
+            .bind(num("offset", 0).max(0))
+            .fetch_one(&mut *self.tx)
+            .await?;
+        Ok((serde_json::from_str(&raw)?, total))
     }
 }

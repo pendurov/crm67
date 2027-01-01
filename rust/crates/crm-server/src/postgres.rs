@@ -505,6 +505,15 @@ async fn dispatch(
                 )
                 .await?));
         }
+        (&Method::GET, ["deal-tags"]) => return Ok(ok(req.deal_tags().await?)),
+        (&Method::GET, ["entity-tags"]) => {
+            let (items, n) = req.entity_tags(q).await?;
+            return page(items, n, q.get("offset").and_then(|s| s.parse().ok()));
+        }
+        (&Method::POST, ["deal-tags", "rename" | "delete"]) => {
+            drop(req);
+            return Ok(ok(db.change_tags(h, parts[1] == "delete", b).await?));
+        }
         (&Method::GET, ["deals", "facets"]) => {
             return Ok(ok(req
                 .deal_facets(q.get("pipeline_id").and_then(|s| s.parse().ok()))

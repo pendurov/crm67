@@ -42,16 +42,15 @@ impl Accounts {
         if body.is_empty() || body.encode_utf16().count() > 10000 {
             return Err("Проверьте текст".into());
         }
-        if b.get("attachment_ids")
-            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
-        {
-            return Err("Проверьте вложения".into());
-        }
+        let ids = r
+            .attachment_ids(Some((Kind::Deal, deal)), &b["attachment_ids"])
+            .await?
+            .to_string();
         let id = if note {
-            query_scalar("INSERT INTO notes(deal_id,user_id,body) VALUES($1,$2,$3) RETURNING id")
+            query_scalar("INSERT INTO notes(deal_id,user_id,body,attachments_json) VALUES($1,$2,$3,$4::jsonb) RETURNING id")
                 .bind(deal)
                 .bind(me)
-                .bind(body)
+                .bind(body).bind(&ids)
                 .fetch_one(&mut *r.tx)
                 .await?
         } else {
@@ -65,10 +64,10 @@ impl Accounts {
             {
                 return Err("Проверьте запись".into());
             }
-            query_scalar("INSERT INTO deal_communications(deal_id,user_id,body,kind,direction,subject,important,seen_at)
-                VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
+            query_scalar("INSERT INTO deal_communications(deal_id,user_id,body,kind,direction,subject,important,seen_at,attachments_json)
+                VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id")
                 .bind(deal).bind(me).bind(body).bind(kind).bind(dir).bind(subject).bind(i64::from(b["important"]==true))
-                .bind(crm_core::sales_values::now_iso()).fetch_one(&mut *r.tx).await?
+                .bind(crm_core::sales_values::now_iso()).bind(&ids).fetch_one(&mut *r.tx).await?
         };
         r.tx.commit().await?;
         Ok(id)
@@ -120,7 +119,7 @@ impl Request {
             fields.push(f);
         }
         item["custom_fields"] = Value::Array(fields);
-        item["attachments"] = json!([]);
+        item["attachments"] = self.files(kind, id).await?;
         item["activity"] = json!([]);
         item["tasks"] = json!([]);
         if kind != Kind::Deal {
@@ -144,11 +143,11 @@ impl Request {
         for (key, sql) in [
             (
                 "notes",
-                "SELECT n.id,n.body,n.pinned,n.created_at,n.user_id,u.name AS author FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.deal_id=$1 ORDER BY n.pinned DESC,n.id DESC LIMIT 200",
+                "SELECT n.id,n.attachments_json,n.body,n.pinned,n.created_at,n.user_id,u.name AS author FROM notes n LEFT JOIN users u ON u.id=n.user_id WHERE n.deal_id=$1 ORDER BY n.pinned DESC,n.id DESC LIMIT 200",
             ),
             (
                 "communications",
-                "SELECT c.id,c.body,c.kind,c.direction,c.subject,c.source,c.important,c.created_at,c.user_id,c.status,c.duration_sec,u.name AS author FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id WHERE c.deal_id=$1 AND c.source='manual' ORDER BY c.id DESC LIMIT 200",
+                "SELECT c.id,c.attachments_json,c.body,c.kind,c.direction,c.subject,c.source,c.important,c.created_at,c.user_id,c.status,c.duration_sec,u.name AS author FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id WHERE c.deal_id=$1 AND c.source='manual' ORDER BY c.id DESC LIMIT 200",
             ),
             (
                 "activity",
@@ -171,7 +170,7 @@ impl Request {
                             }
                         }
                     }
-                    row["attachments"] = json!([]);
+                    files::expand(&mut row, &item["attachments"]);
                     rows.push(row)
                 }
             }

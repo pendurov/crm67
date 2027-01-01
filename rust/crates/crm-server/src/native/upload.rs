@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Загрузка файла к записи: POST /api/attachments/:entity_type/:entity_id.
 //! Порядок ответов: вход и право до тела, размер тела,
 //! видимость записи, право её править, пустой файл, имя, пересохранение картинки, диск, строка.
@@ -287,14 +288,14 @@ impl Native {
 }
 
 // Содержимое и тип файла для записи.
-pub(super) struct Clean {
+pub(crate) struct Clean {
     pub body: Vec<u8>,
     pub mime: String,
     pub preview: Option<Vec<u8>>,
 }
 
 // cleanUpload: картинка — по содержимому файла, а не по словам браузера.
-pub(super) async fn clean(bytes: Vec<u8>, hint: Option<&str>) -> Result<Clean, JsonResponse> {
+pub(crate) async fn clean(bytes: Vec<u8>, hint: Option<&str>) -> Result<Clean, JsonResponse> {
     if picture::kind(&bytes).is_none() {
         return Ok(Clean {
             body: bytes,
@@ -318,7 +319,7 @@ pub(super) async fn clean(bytes: Vec<u8>, hint: Option<&str>) -> Result<Clean, J
 }
 
 // Файл и превью на диск под случайным именем. Ответ — это имя.
-pub(super) async fn put(
+pub(crate) async fn put(
     dir: PathBuf,
     body: Vec<u8>,
     preview: Option<Vec<u8>>,
@@ -357,7 +358,7 @@ fn save(
 }
 
 // Строка не записалась: файл и превью не нужны.
-pub(super) async fn discard(dir: PathBuf, stored: String) {
+pub(crate) async fn discard(dir: PathBuf, stored: String) {
     let _ = blocking(move || {
         let _ = std::fs::remove_file(dir.join(&stored));
         let _ = std::fs::remove_file(dir.join(format!("{stored}.preview.jpg")));

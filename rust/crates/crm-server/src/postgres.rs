@@ -15,6 +15,7 @@ use crm67_pg::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+mod files;
 struct App {
     db: Accounts,
     files: Arc<crate::files::Files>,
@@ -105,14 +106,18 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         return error(403, "Нужен вход через браузер");
     }
     let method = parts.method;
+    if method != Method::GET
+        && (crate::native::site(&h).is_some()
+            || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site"))
+    {
+        return error(403, "Недопустимый источник запроса");
+    }
+    if let Some(path) = parts.uri.path().strip_prefix("/api/attachments/") {
+        return respond(files::serve(&app.db, &h, &method, path, body).await);
+    }
     let data = if method == Method::GET {
         Value::Null
     } else {
-        if crate::native::site(&h).is_some()
-            || h.get("sec-fetch-site").is_some_and(|v| v == "cross-site")
-        {
-            return error(403, "Недопустимый источник запроса");
-        }
         let Ok(Ok(bytes)) =
             tokio::time::timeout(Duration::from_secs(15), to_bytes(body, 1024 * 1024)).await
         else {
@@ -138,7 +143,10 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     let params = url::form_urlencoded::parse(parts.uri.query().unwrap_or("").as_bytes())
         .into_owned()
         .collect();
-    match dispatch(&app.db, &method, path, &h, &params, &data).await {
+    respond(dispatch(&app.db, &method, path, &h, &params, &data).await)
+}
+fn respond(result: Result<Response>) -> Response {
+    match result {
         Ok(res) => res,
         Err(e) => {
             // Never expose SQL diagnostics or row contents over HTTP.

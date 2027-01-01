@@ -1,4 +1,5 @@
 """Run only against the disposable cluster created by test-crm67-pg.sh."""
+import base64
 import http.client
 import json
 import os
@@ -28,6 +29,17 @@ def call(path, body=None, method=None, status=200, **headers):
         cookie = res.getheader("Set-Cookie").split(";")[0]
     conn.close()
     return json.loads(content)
+
+
+def transfer(path, data=None, status=200, name="Test%20file.txt"):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET" if data is None else "POST", "/api/attachments/" + path, data,
+                 {"Content-Type": "application/octet-stream", "Cookie": cookie, "x-file-name": name})
+    res = conn.getresponse()
+    content = res.read()
+    assert res.status == status, (path, res.status, content[:200])
+    conn.close()
+    return content
 
 
 with tempfile.TemporaryDirectory() as work:
@@ -65,12 +77,25 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{deal}")["contact_ids"] == [contact]
         assert not call("me/donate-reminder")["due"]
         call("me/share-reminder/seen", {})
-        call(f"deals/{deal}/notes", dict(body="Hello"))
-        call(f"deals/{deal}/communications", dict(kind="call", direction="incoming", body="Text"))
+        fid = json.loads(transfer(f"deal/{deal}", b"attachment", 201))["id"]
+        assert transfer(f"{fid}/download") == b"attachment"
+        transfer(f"{fid}/view", status=415)
+        png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+        photo = json.loads(transfer(f"company/{company}", png, 201, "image.png"))["id"]
+        assert transfer(f"{photo}/view").startswith(b"\x89PNG")
+        assert transfer(f"{photo}/preview").startswith(b"\xff\xd8")
+        other = json.loads(transfer(f"contact/{contact}", b"separate", 201))["id"]
+        call(f"deals/{deal}/notes", dict(body="Wrong", attachment_ids=[other]), status=400)
+        call(f"deals/{deal}/notes", dict(body="Hello", attachment_ids=[fid, fid]))
+        call(f"deals/{deal}/communications", dict(kind="call", direction="incoming", body="Text", attachment_ids=[fid]))
         card = call(f"deals/{deal}")
+        assert "stored_name" not in card["attachments"][0]
+        for group in ("notes", "communications"):
+            assert card[group][0]["attachments"] == card["attachments"]
         assert card["notes"][0]["body"] == "Hello"
         assert card["communications"][0]["body"] == "Text"
-        task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True, attachment_ids=[], checklist=["First"]))["id"]
+        task = call("tasks", dict(title="Call", deal_id=deal, due_at="2020-01-01", important=True, attachment_ids=[fid], checklist=["First"]))["id"]
+        assert call("tasks")[0]["attachments"][0]["id"] == fid
         assert call("tasks")[0]["id"] == task
         base = f"tasks/{task}/checklist"
         first = call(base)["items"][0]["id"]
@@ -170,6 +195,8 @@ with tempfile.TemporaryDirectory() as work:
         call("pipelines", dict(name="Blocked"), status=403)
         call("roles", status=403)
         call("users/1/disable", {}, status=403)
+        transfer(f"{fid}/download", status=403)
+        transfer(f"deal/{deal}", b"denied", 403)
         staff = cookie
         cookie = owner
         call(f"users/{uid}/disable", {})

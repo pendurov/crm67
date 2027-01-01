@@ -82,7 +82,7 @@ impl Request {
              AND ($19::bigint IS NULL OR t.deal_id=$19)),
              page AS (SELECT id FROM selected ORDER BY id LIMIT $9 OFFSET $10)
              SELECT (SELECT count(*) FROM selected),coalesce(jsonb_agg(
-                (to_jsonb(t)-'attachments_json' || jsonb_build_object('checklist',coalesce(
+                (to_jsonb(t) || jsonb_build_object('checklist',coalesce(
                 (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.sort_order,c.id) FROM task_checklist_items c WHERE c.task_id=t.id),'[]'))) ORDER BY t.id),'[]')::text
              FROM tasks t JOIN page USING(id)")
             .bind(after).bind(exact).bind(pending).bind(all).bind(owners).bind(notes).bind(people).bind(pipes)
@@ -123,6 +123,17 @@ impl Request {
                     item[key] = Value::Null;
                 }
             }
+            let files = if notes
+                && item["attachments_json"]
+                    .as_array()
+                    .is_some_and(|a| !a.is_empty())
+                && let Some((kind, id)) = file_parent(&item)
+            {
+                self.files(kind, id).await?
+            } else {
+                Value::Null
+            };
+            files::expand(&mut item, &files);
             out.push(item)
         }
         Ok((out, total))
@@ -151,6 +162,11 @@ impl Request {
             .await?
             .0)
     }
+}
+fn file_parent(row: &Value) -> Option<(Kind, i64)> {
+    LINKS
+        .into_iter()
+        .find_map(|(key, kind)| row[key].as_i64().map(|id| (kind, id)))
 }
 const LINKS: [(&str, Kind); 3] = [
     ("deal_id", Kind::Deal),
@@ -209,11 +225,6 @@ impl Accounts {
             crm_core::sales_values::checklist_items(&b["checklist"]).ok_or("Проверьте чек-лист")?;
         if !items.is_empty() && (id.is_some() || !can(u, SEE_NOTES)) {
             return Err("Нет прав".into());
-        }
-        if b.get("attachment_ids")
-            .is_some_and(|v| !v.as_array().is_some_and(Vec::is_empty))
-        {
-            return Err("Проверьте вложения".into());
         }
         let admin = u.role_kind == "owner";
         let details = can(u, SEE_CONTACT_DETAILS);
@@ -324,7 +335,15 @@ impl Accounts {
         row["due_at"] = json!(plan.due);
         row["duration_minutes"] = json!(plan.duration);
         row["all_day"] = json!(i64::from(plan.all_day));
-        let cols = "title,task_type,deal_id,contact_id,company_id,owner_id,created_by,due_at,duration_minutes,all_day,important,completed_at,completion_result";
+        if b.get("attachment_ids").is_some()
+            || id.is_none()
+            || file_parent(&row) != file_parent(&old)
+        {
+            row["attachments_json"] = req
+                .attachment_ids(file_parent(&row), &b["attachment_ids"])
+                .await?;
+        }
+        let cols = "attachments_json,title,task_type,deal_id,contact_id,company_id,owner_id,created_by,due_at,duration_minutes,all_day,important,completed_at,completion_result";
         let select = format!("SELECT {cols} FROM jsonb_populate_record(NULL::tasks,$1::jsonb)");
         let saved = if let Some(n) = id {
             query_scalar(&format!(

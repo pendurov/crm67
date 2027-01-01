@@ -1,9 +1,10 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-01.
 mod last;
 mod live;
 mod mail_files;
 mod room;
 mod skin;
-mod upload;
+pub(crate) mod upload;
 pub(crate) use upload::{early, random_hex, write_new};
 pub(crate) use write::site;
 mod write;

@@ -511,6 +511,7 @@ impl Accounts {
         Ok(())
     }
 }
+pub mod files;
 mod lists;
 mod reports;
 mod rules;

@@ -1,11 +1,38 @@
-, counted AS (
+-- CRM 67 — изменённая версия today CRM, 2027-01-02.
+-- One response interval per run of incoming messages. An outgoing message
+-- at the same instant precedes the request and cannot answer it.
+, correspondence AS (
+ SELECT d.id,d.owner_id,crm67_due(c.created_at) at_time,c.direction='incoming' incoming
+ FROM facts d JOIN deal_communications c ON c.deal_id=d.id
+ WHERE d.fresh AND d.first_touch IS NOT NULL AND crm67_due(c.created_at)>=d.first_touch
+ AND (c.direction='incoming' OR c.user_id IS NOT NULL AND c.user_id NOT IN (SELECT id FROM service))
+ UNION ALL
+ SELECT d.id,d.owner_id,n.created_at,false FROM facts d JOIN notes n ON n.deal_id=d.id
+ WHERE d.fresh AND n.created_at>=d.first_touch AND n.user_id IS NOT NULL AND n.user_id NOT IN (SELECT id FROM service)
+), answered AS (
+ SELECT *,min(at_time) FILTER(WHERE NOT incoming) OVER(PARTITION BY id ORDER BY at_time,incoming
+ ROWS BETWEEN CURRENT ROW AND UNBOUNDED FOLLOWING) answer FROM correspondence
+), delays AS (
+ SELECT id,owner_id,extract(epoch FROM answer-min(at_time)) seconds
+ FROM answered WHERE incoming AND answer IS NOT NULL GROUP BY id,owner_id,answer
+), replies AS (
+ SELECT id,owner_id,grouping(id) by_user,grouping(owner_id) grand,count(*) n,
+ percentile_cont(.5) WITHIN GROUP(ORDER BY seconds) median
+ FROM delays GROUP BY GROUPING SETS ((id),(owner_id),())
+), counted AS (
  SELECT owner_id id,max(owner) name,grouping(owner_id) grand,
- count(*) FILTER(WHERE fresh) leads,count(*) FILTER(WHERE kind='won' AND closed) won_period,
+ count(*) FILTER(WHERE fresh) leads,
+ count(*) FILTER(WHERE kind='active' AND fresh) active_new,
+ count(*) FILTER(WHERE kind='active' AND outbound AND first_touch IS NULL) base_waiting,
+ count(*) FILTER(WHERE kind='lost' AND closed) lost_period,
+ count(*) FILTER(WHERE kind='won' AND prev_closed) won_period_prev,
+ count(*) FILTER(WHERE proposal_at>=lo AND proposal_at<hi OR meeting_at>=lo AND meeting_at<hi) steps_period,
+ count(*) FILTER(WHERE kind='won' AND closed) won_period,
  count(*) FILTER(WHERE fresh AND kind='won') won,count(*) FILTER(WHERE fresh AND kind='lost') lost,
  count(*) FILTER(WHERE kind='active') open,count(*) FILTER(WHERE abandoned) abandoned,
  count(*) FILTER(WHERE fresh AND replied_at IS NOT NULL) replied,count(*) FILTER(WHERE fresh AND first_touch IS NOT NULL) touched,
  count(*) FILTER(WHERE first_touch>=lo AND first_touch<hi) first_touches,
- count(*) FILTER(WHERE moves+sent+done>0 OR closed) worked,
+ count(*) FILTER(WHERE CASE WHEN (f->>'new')::bool THEN first_touch IS NOT NULL ELSE moves+sent+done>0 OR closed END) worked,
  count(*) FILTER(WHERE pings>0) followup_deals,coalesce(sum(pings),0) followups,
  count(*) FILTER(WHERE kind='active' AND overdue_count>0) late,coalesce(sum(price) FILTER(WHERE kind='active' AND overdue_count>0),0) late_sum,
  count(*) FILTER(WHERE kind='active' AND overdue_count>0 AND price>0) late_priced,
@@ -17,35 +44,39 @@
 ), reactions AS (
  SELECT owner_id,pipeline_id,grouping(owner_id) go,grouping(pipeline_id) gp,part,
  jsonb_build_object('leads',count(*),'touched',count(reaction),'not_touched',count(*)-count(reaction),
- 'median_min',round(percentile_cont(.5) WITHIN GROUP(ORDER BY reaction)),
- 'within_15m',round(100.0*count(*) FILTER(WHERE reaction<=15)/count(*),1),
- 'within_1h',round(100.0*count(*) FILTER(WHERE reaction<=60)/count(*),1),
- 'within_1d',round(100.0*count(*) FILTER(WHERE reaction<=1440)/count(*),1),
+ 'median_min',floor(.5+percentile_cont(.5) WITHIN GROUP(ORDER BY reaction)),
+ 'within_15m',CASE WHEN count(reaction)>0 THEN round(100.0*count(*) FILTER(WHERE reaction<=15)/count(*),1) END,
+ 'within_1h',CASE WHEN count(reaction)>0 THEN round(100.0*count(*) FILTER(WHERE reaction<=60)/count(*),1) END,
+ 'within_1d',CASE WHEN count(reaction)>0 THEN round(100.0*count(*) FILTER(WHERE reaction<=1440)/count(*),1) END,
  'buckets',jsonb_build_array(
- jsonb_build_object('label','до 15 минут','count',count(*) FILTER(WHERE reaction<=15)),
- jsonb_build_object('label','15–60 минут','count',count(*) FILTER(WHERE reaction>15 AND reaction<=60)),
- jsonb_build_object('label','1–24 часа','count',count(*) FILTER(WHERE reaction>60 AND reaction<=1440)),
- jsonb_build_object('label','позже суток','count',count(*) FILTER(WHERE reaction>1440)),
+ jsonb_build_object('label','до 15 минут','count',count(*) FILTER(WHERE reaction<15)),
+ jsonb_build_object('label','15–60 минут','count',count(*) FILTER(WHERE reaction>=15 AND reaction<60)),
+ jsonb_build_object('label','1–4 часа','count',count(*) FILTER(WHERE reaction>=60 AND reaction<240)),
+ jsonb_build_object('label','4–24 часа','count',count(*) FILTER(WHERE reaction>=240 AND reaction<1440)),
+ jsonb_build_object('label','дольше суток','count',count(*) FILTER(WHERE reaction>=1440)),
  jsonb_build_object('label','нет касания','count',count(*)-count(reaction)))) data
- FROM facts CROSS JOIN LATERAL (VALUES('all',true),('working',working),('off',NOT working)) x(part,keep)
+ FROM facts CROSS JOIN LATERAL (VALUES('all',true),('working',working),('off',NOT working),('in_working',working AND NOT outbound),('in_off',NOT working AND NOT outbound)) x(part,keep)
  WHERE fresh AND keep GROUP BY GROUPING SETS((owner_id,part),(pipeline_id,part),(part))
 ), reaction_groups AS (
  SELECT owner_id,pipeline_id,go,gp,jsonb_object_agg(part,data) parts FROM reactions GROUP BY owner_id,pipeline_id,go,gp
 ), empty_reaction AS (
- SELECT '{"leads":0,"touched":0,"not_touched":0,"median_min":null,"within_15m":null,"within_1h":null,"within_1d":null,"buckets":[]}'::jsonb blank
+ SELECT '{"leads":0,"touched":0,"not_touched":0,"median_min":null,"within_15m":null,"within_1h":null,"within_1d":null,"buckets":[{"label":"до 15 минут","count":0},{"label":"15–60 минут","count":0},{"label":"1–4 часа","count":0},{"label":"4–24 часа","count":0},{"label":"дольше суток","count":0},{"label":"нет касания","count":0}]}'::jsonb blank
 ), stats AS (
- SELECT c.*,round(leads::numeric/greatest(wd,1),1) leads_per_day,round(leads*5.0/greatest(wd,1),1) leads_per_week,
+ SELECT c.*,wd working_days,c.open open_now,coalesce(a.n,0) reply_count,floor(.5+a.median/60) reply_median_min,
+ coalesce(parts->'in_working',blank) inbound_reaction_working,coalesce(parts->'in_off',blank) inbound_reaction_off,
+ round(leads::numeric/greatest(wd,1),1) leads_per_day,round(leads*5.0/greatest(wd,1),1) leads_per_week,
  round(leads*21.0/greatest(wd,1),1) leads_per_month,round(won*100.0/nullif(leads,0),1) won_pct,
  round(lost*100.0/nullif(leads,0),1) lost_pct,round((won+lost)*100.0/nullif(leads,0),1) closed_pct,
- round(abandoned*100.0/nullif(open,0),1) abandoned_pct,round(replied*100.0/nullif(leads,0),1) replied_pct,
+ round(abandoned*100.0/nullif(open,0),1) abandoned_pct,round(replied*100.0/nullif(worked,0),1) replied_pct,
  round(followup_deals*100.0/nullif(worked,0),1) followup_pct,false late_stages,
  coalesce(parts->'all',blank) reaction_all,coalesce(parts->'working',blank) reaction_working,coalesce(parts->'off',blank) reaction_off
- FROM counted c CROSS JOIN bounds CROSS JOIN empty_reaction LEFT JOIN reaction_groups r ON gp=1 AND go=grand AND owner_id IS NOT DISTINCT FROM c.id
+ FROM counted c CROSS JOIN bounds CROSS JOIN empty_reaction LEFT JOIN reaction_groups r ON gp=1 AND go=c.grand AND r.owner_id IS NOT DISTINCT FROM c.id
+ LEFT JOIN replies a ON a.by_user=1 AND a.grand=c.grand AND a.owner_id IS NOT DISTINCT FROM c.id
 ), pipelines_data AS (
- SELECT p.id,p.name,EXISTS(SELECT FROM stages s JOIN report_stage_roles r ON r.stage_id=s.id WHERE s.pipeline_id=p.id AND r.role='first_touch') outbound
+ SELECT p.id,p.name,EXISTS(SELECT FROM pipeline_rules r WHERE r.pipeline_id=p.id AND r.outbound) outbound
  FROM pipelines p WHERE p.id=ANY($3)
 ), stages_data AS (
- SELECT s.id,s.name,s.pipeline_id,s.kind,s.sort_order,r.role FROM stages s LEFT JOIN report_stage_roles r ON r.stage_id=s.id WHERE s.pipeline_id=ANY($3)
+ SELECT id,name,pipeline_id,kind,sort_order,role FROM stage_rules
 ), reached AS (
  SELECT m.to_stage_id id,count(DISTINCT m.deal_id) reached FROM moves m JOIN selected d ON d.id=m.deal_id WHERE d.fresh GROUP BY m.to_stage_id
 ), visits AS (
@@ -90,9 +121,9 @@
 SELECT jsonb_build_object(
  'deals',CASE WHEN (f->>'details')::boolean THEN ARRAY(SELECT jsonb_build_object('id',d.id,'name',d.name,'price',d.price,'pipeline_id',d.pipeline_id,'status_id',d.stage_id,
  'responsible_user_id',d.owner_id,'created_at',floor(extract(epoch FROM d.created_at)),'created_in_working_hours',d.working,
- 'first_touch_at',floor(extract(epoch FROM d.first_touch)),'won',d.kind='won','lost',d.kind='lost','loss_reason',nullif(d.loss_reason,''),
+ 'first_touch_at',floor(extract(epoch FROM d.first_touch)),'won',d.kind='won','lost',d.kind='lost','loss_reason',CASE WHEN d.kind='lost' THEN nullif(d.loss_reason,'') END,
  'closed_at',CASE WHEN d.kind<>'active' THEN floor(extract(epoch FROM d.entered)) END,'followups',d.pings,
- 'replied',d.replied_at IS NOT NULL,'idle_days',d.idle_days,'overdue_tasks',d.overdue_count) FROM facts d WHERE d.fresh ORDER BY d.id) END,
+ 'reply_median_seconds',floor(.5+a.median),'replied',d.replied_at IS NOT NULL OR d.kind='won' OR coalesce(d.stage_role IN ('meeting','proposal','replied'),false),'has_open_task',d.has_task,'abandoned',d.abandoned,'idle_days',d.idle_days,'overdue_tasks',d.overdue_count) FROM facts d LEFT JOIN replies a ON a.by_user=0 AND a.id=d.id WHERE d.fresh ORDER BY d.id) END,
  'period',jsonb_build_object('working_days',wd),'scope',CASE WHEN (f->>'new')::bool THEN 'new' ELSE 'all' END,
  'pipeline_names',coalesce((SELECT jsonb_object_agg(id,name) FROM pipelines_data),'{}'),
  'outbound',coalesce((SELECT bool_and(outbound) FROM pipelines_data),false),

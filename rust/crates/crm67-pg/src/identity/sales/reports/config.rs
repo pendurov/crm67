@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 use super::*;
 use crm_core::report_values::{guess_role, service_guess};
 use std::collections::BTreeSet;
@@ -23,6 +23,42 @@ impl Request {
         }
         Ok(options)
     }
+    // Resolve the same defaults as the settings screen, once per report.
+    pub(in crate::identity::sales) async fn report_rules(
+        &mut self,
+        pipes: &[i64],
+    ) -> Result<Value> {
+        let mut settings = self.report_options().await?;
+        if !settings["service_users"].is_array() {
+            let users: Vec<(i64, String, String)> = query_as("SELECT id,name,email FROM users")
+                .fetch_all(&mut *self.tx)
+                .await?;
+            settings["service_users"] = json!(
+                users
+                    .into_iter()
+                    .filter_map(|(id, name, email)| service_guess(&name, &email).then_some(id))
+                    .collect::<Vec<_>>()
+            );
+        }
+        let rows: Vec<(i64,String,String,Option<String>,bool)>=query_as(
+          "SELECT s.id,s.name,s.kind,r.role,bool_or(r.role IS NOT NULL) OVER (PARTITION BY s.pipeline_id)
+           FROM stages s LEFT JOIN report_stage_roles r ON r.stage_id=s.id WHERE s.pipeline_id=ANY($1)")
+          .bind(pipes).fetch_all(&mut *self.tx).await?;
+        let mut roles = json!({});
+        for (id, name, kind, role, stored) in rows {
+            let effective = if stored {
+                role.as_deref().unwrap_or("")
+            } else {
+                guess_role(&name, &kind)
+            };
+            if !effective.is_empty() {
+                roles[id.to_string()] = json!(effective);
+            }
+        }
+        settings["stage_roles"] = roles;
+        Ok(settings)
+    }
+
     pub async fn report_config(&mut self, pipe: i64) -> Result<Value> {
         if !self.pipelines().await?.iter().any(|(id, _)| *id == pipe) {
             return Err("Запись не найдена".into());

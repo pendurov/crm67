@@ -693,6 +693,18 @@ with tempfile.TemporaryDirectory() as work:
         assert by_stage[1]["entered_in_period"]==0 and by_stage[1]["passed_through"]==1
         assert by_stage[1]["exits"]["won"]==1 and by_stage[1]["median_seconds"]==61
         assert by_stage[won]["entered_in_period"]==1 and by_stage[won]["passed_through"]==0
+        # Two incoming messages before the same answer represent one wait.
+        sql(f"""INSERT INTO deal_communications(deal_id,user_id,kind,direction,body,created_at)
+          VALUES ({sample},1,'email','incoming','One','2023-11-14 22:13:30'),
+                 ({sample},1,'email','incoming','Two','2023-11-14 22:13:45'),
+                 ({sample},NULL,'email','outgoing','Automatic','2023-11-14 22:14:00'),
+                 ({sample},1,'email','outgoing','Reply','2023-11-14 22:15:00')""","http_test")
+        report_sample=analytics_get("report?filter[pipeline_id][]=1&from=2023-11-15&to=2023-11-15&with=deals")
+        row=next(d for d in report_sample["deals"] if d["id"]==sample)
+        assert row["first_touch_at"]==1700000000 and row["reply_median_seconds"]==90,row
+        assert not row["has_open_task"] and not row["abandoned"] and row["replied"]
+        assert report_sample["total"]["reply_count"]==1 and report_sample["total"]["reply_median_min"]==2
+        assert len(report_sample["total"]["reaction_all"]["buckets"])==6
         sql(f"DELETE FROM deals WHERE id={sample}","http_test")
         feed_path=f"v4/today/communications?filter[lead_id]={deal}&limit=1"
         feed=call(feed_path,**sync_headers)

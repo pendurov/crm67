@@ -48,7 +48,7 @@ SELECT jsonb_build_object('total',(SELECT item FROM measures WHERE g=1 AND w=1),
  'working_hours',coalesce((SELECT item FROM measures WHERE w=0 AND created_in_working_hours),blank),
  'off_hours',coalesce((SELECT item FROM measures WHERE w=0 AND NOT created_in_working_hours),blank),
  'outbound_pipeline_id',ARRAY(SELECT p FROM unnest($3) p WHERE EXISTS(SELECT FROM times WHERE pipeline_id=p)
- AND EXISTS(SELECT FROM stages s JOIN report_stage_roles r ON r.stage_id=s.id WHERE s.pipeline_id=p AND r.role='first_touch')),
+ AND EXISTS(SELECT FROM pipeline_rules r WHERE r.pipeline_id=p AND r.outbound)),
  'inbox',(SELECT jsonb_build_object('received',count(*),'pending',count(*) FILTER(WHERE status='pending'),'resolved',count(finished),
  'median_seconds',floor(.5+percentile_cont(.5) WITHIN GROUP (ORDER BY floor(extract(epoch FROM finished))-floor(extract(epoch FROM started)))),
  'median_business_seconds',floor(.5+percentile_cont(.5) WITHIN GROUP (ORDER BY crm67_business_seconds(started,finished,f->'settings'))))

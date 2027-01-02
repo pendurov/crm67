@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 use super::*;
 use std::collections::HashMap;
 type Params = HashMap<String, String>;
@@ -50,7 +50,7 @@ impl Request {
             }
             people = Some(ids)
         }
-        let options = self.report_options().await?;
+        let options = self.report_rules(&pipes).await?;
         let mut filters = json!({"settings":options,"new":get("scope")=="new","mode":"both","offset":0,"limit":50});
         if let Some(page) = page {
             for k in ["mode", "list", "reason"] {

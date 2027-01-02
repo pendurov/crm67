@@ -38,7 +38,11 @@ impl Request {
                 .ok_or(BAD)?;
             Ok(Some(format!("@{seconds}")))
         };
-        let mut settings = self.report_options().await?;
+        let mut settings = if tab == "stage_times" {
+            self.report_options().await?
+        } else {
+            self.report_rules(&pipes).await?
+        };
         let hours = json!({"work_days":settings["work_days"],"work_start":settings["work_start"],"work_end":settings["work_end"]});
         let start = day(arg("from"))?;
         let end = day(arg("to"))?;

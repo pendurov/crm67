@@ -171,6 +171,11 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             signed=self.headers["X-Today-CRM-Timestamp"].encode()+b"."+data
             assert self.headers["X-Today-CRM-Signature"]=="sha256="+hmac.new(b"b"*43,signed,hashlib.sha256).hexdigest()
             cmd=env["data"]
+            if cmd.get("fields",{}).get("name")=="rejected":
+                self.send_response(409)
+                self.end_headers()
+                self.wfile.write(b'{"error":"channel_failed","provider":"hidden"}')
+                return
             payload=json.dumps(dict(channels=[dict(id="site",name="QA",channel="website",status="active",
                 enabled=cmd["action"]!="disconnect",snippet="<script></script>",token="hidden")],
                 schemas=[dict(channel="website",available=True,fields=[])],secret="hidden")).encode()
@@ -1403,12 +1408,18 @@ with tempfile.TemporaryDirectory() as work:
         assert conn.getresponse().read()==b"sample"
         conn.close()
         manager=hosted+"/project/channels"
+        cookie=delegate
+        call(manager,dict(action="list"),status=403)
+        cookie=original
         call(manager,dict(action="list",url="http://example.test"),status=400)
         call(manager,dict(action="list"),status=403,**ht_auth)
         call(hosted+"/sales/channels",dict(action="list"),status=404)
         snapshot=call(manager,dict(action="list"))
         assert "hidden" not in str(snapshot) and snapshot["channels"][0]["snippet"]=="<script></script>"
         assert [ch["code"] for ch in call(hosted)[0]["channels"]]==["website"]
+        denied=call(manager,dict(action="connect",channel="telegram",fields=dict(name="rejected",token="test-only")),status=400)
+        assert "hidden" not in str(denied) and "test-only" not in str(denied)
+        assert call(hosted)[0]["state"]["owner_id"]==1
         call(manager,dict(action="disconnect",id="site",channel="website"))
         assert not call(hosted)[0]["state"]["active"]
         call(manager,dict(action="update",id="site",channel="website",fields=dict(enabled=True)))
@@ -1493,9 +1504,11 @@ if len(sys.argv) > 2:
         env = dict(os.environ, CRM67_DATABASE_URL=sys.argv[2], HOST="127.0.0.1",
                    PORT=str(port), CRM67_OWNER_EMAIL=owner["email"], CRM67_OWNER_PASSWORD_FILE=secret)
         config=os.path.join(work,"hosted.json")
-        env.update(CRM67_CONNECTIONS_FILE=config,CRM67_WEBHOOKS="1")
+        receiver = http.server.ThreadingHTTPServer(("127.0.0.1",0),Receiver)
+        threading.Thread(target=receiver.serve_forever,daemon=True).start()
+        env.update(CRM67_CONNECTIONS_FILE=config,CRM67_WEBHOOKS="1",TODAY_CRM_WEBHOOK_ALLOWED_HOSTS="127.0.0.1")
         with open(config,"w") as f:
-            json.dump([dict(ht,url="https://api.helpteo.example.test/hook"),dict(mail67,url="https://mail.example.test/hook"),
+            json.dump([dict(ht,url=f"http://127.0.0.1:{receiver.server_port}/hook"),dict(mail67,url="https://mail.example.test/hook"),
                        dict(mail67,id="team",mailbox="team@example.test",auto_connect=True,
                             url="https://mail.example.test/team",token="tcrm_"+"e"*43,secret="f"*43)],f)
         provisioned = json.loads(Path(config).read_text())
@@ -1531,7 +1544,12 @@ if len(sys.argv) > 2:
                 assert services[2]["state"]["active"] and services[2]["state"]["inbox_unknown"]
                 assert not services[2]["state"]["personal"] and services[2]["state"]["pipeline_id"]==1
                 assert "auto_connect" not in str(services)
+                if boot:
+                    assert [item["code"] for item in services[0]["channels"]]==["website"]
                 if password==owner["password"]:
+                    call("integrations/hosted/project/channels",dict(action="list"))
+                    receiver.shutdown()
+                    receiver.server_close()
                     csv_preview()
                     call("integrations/hosted/project",dict(active=False))
                     subprocess.run(["psql","-X","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",

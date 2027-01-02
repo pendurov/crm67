@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Сторож записи гостя: гость ничего не меняет в данных CRM.
 // 1. Каждый маршрут записи с объявленным правом (need / needAny, метод не GET) отвечает гостю 403 «Нет прав на это
 //    действие» до обработчика: у гостевой роли нет прав на запись (каталог прав), даже со всеми
@@ -71,7 +72,9 @@ const GUEST_SIGNED_DENIED = [
 function countRows() {
   const names = db
     .prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_%' AND name NOT LIKE '%_fts%' AND name!='sessions'",
+      db.plans
+        ? "SELECT tablename AS name FROM pg_tables WHERE schemaname='public' AND tablename!='sessions'"
+        : "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_%' AND name NOT LIKE '%_fts%' AND name!='sessions'",
     )
     .pluck()
     .all();

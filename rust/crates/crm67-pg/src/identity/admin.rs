@@ -176,31 +176,57 @@ impl Accounts {
         assigned: bool,
     ) -> Result<i64> {
         let row = self
-            .save_staff_role(h, None, name, rights, deals, assigned)
+            .save_role(h,None,&serde_json::json!({"name":name,"rights":rights,"deal_scope":deals,"pipeline_scope":if assigned{"assigned"}else{"all"}}))
             .await?;
         row["id"].as_i64().ok_or_else(|| "Нет номера роли".into())
     }
 
-    pub async fn save_staff_role(
+    pub async fn save_role(
         &self,
         h: &HeaderMap,
         id: Option<i64>,
-        name: &str,
-        rights: &[Right],
-        deals: Scope,
-        assigned: bool,
+        body: &serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let name = name.trim_matches(crm_core::space);
         let mut edit = self.administrator(h, SETTINGS_ROLES).await?;
-        let guest = if let Some(id) = id {
+        let mut data = if let Some(id) = id {
             edit.change_role(id).await?;
             let old = edit.role(id).await?;
             if old.owner() {
                 return Err("Нет прав".into());
             }
-            old.guest()
+            let raw:String=query_scalar("SELECT jsonb_build_object('name',name,'rights',rights_json,'kind',kind,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope)::text FROM roles WHERE id=$1 FOR UPDATE").bind(id).fetch_one(&mut *edit.tx).await?;
+            let current: serde_json::Value = serde_json::from_str(&raw)?;
+            if body.get("kind").is_some_and(|k| k != &current["kind"]) {
+                return Err("Гостя нельзя перевести в сотрудники и обратно".into());
+            }
+            current
         } else {
-            false
+            serde_json::json!({"kind":"staff","deal_scope":"own","pipeline_scope":"all","rights":[]})
+        };
+        for (key, value) in body.as_object().ok_or("Недопустимая роль")? {
+            data[key] = value.clone();
+        }
+        let guest = match data["kind"].as_str() {
+            Some("guest") => true,
+            Some("staff") => false,
+            _ => return Err("Недопустимая роль".into()),
+        };
+        let name = data["name"]
+            .as_str()
+            .unwrap_or_default()
+            .trim_matches(crm_core::space);
+        let rights = data["rights"]
+            .as_array()
+            .ok_or("Проверьте права")?
+            .iter()
+            .map(|s| Right::parse(s.as_str().unwrap_or_default()).map_err(|_| "Проверьте права"))
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let deals = serde_json::from_value(data["deal_scope"].clone())
+            .map_err(|_| "Проверьте видимость")?;
+        let assigned = match data["pipeline_scope"].as_str() {
+            Some("assigned") => true,
+            Some("all") => false,
+            _ => return Err("Проверьте воронки".into()),
         };
         let scope = match deals {
             Scope::Own => "own",
@@ -210,7 +236,7 @@ impl Accounts {
         let scope = if guest { "all" } else { scope };
         let pipes = if assigned || guest { "assigned" } else { "all" };
         let kind = if guest { "guest" } else { "staff" };
-        let raw = serde_json::to_string(rights)?;
+        let raw = serde_json::to_string(&rights)?;
         let role = Role::from_row(0, kind, &raw, scope, pipes);
         if name.is_empty()
             || name.encode_utf16().count() > 120
@@ -239,11 +265,11 @@ impl Accounts {
                 format!("изменена роль, видимость {scope}, воронки {pipes}, права {codes}"),
             )
         } else {
-            let id=query_scalar("INSERT INTO roles(name,kind,rights_json,deal_scope,pipeline_scope) VALUES($1,'staff',$2::jsonb,$3,$4) RETURNING id")
-                .bind(name).bind(&codes).bind(scope).bind(pipes).fetch_one(&mut *edit.tx).await?;
+            let id=query_scalar("INSERT INTO roles(name,kind,rights_json,deal_scope,pipeline_scope) VALUES($1,$5,$2::jsonb,$3,$4) RETURNING id")
+                .bind(name).bind(&codes).bind(scope).bind(pipes).bind(kind).fetch_one(&mut *edit.tx).await?;
             (id, "создана роль".to_string())
         };
-        let row:String=query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'builtin',builtin,'name',name,'rights',rights_json,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope,'users',(SELECT count(*) FROM users WHERE role_id=r.id))::text FROM roles r WHERE id=$1")
+        let row:String=query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'builtin',builtin,'name',name,'rights',rights_json,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope,'users',(SELECT count(*) FROM users WHERE role_id=r.id AND disabled_at IS NULL))::text FROM roles r WHERE id=$1")
             .bind(id).fetch_one(&mut *edit.tx).await?;
         edit.finish("role", id, name, &event).await?;
         Ok(serde_json::from_str(&row)?)
@@ -258,7 +284,7 @@ impl Accounts {
                 .fetch_optional(&mut *edit.tx)
                 .await?
                 .ok_or("Запись не найдена")?;
-        if builtin.is_some() || kind != "staff" {
+        if builtin.is_some() || kind == "owner" {
             return Err("Нельзя удалить эту роль".into());
         }
         if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM invites WHERE role_id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>$2)")
@@ -272,6 +298,9 @@ impl Accounts {
         if let Some(to) = target {
             let dest = edit.role(to).await?;
             edit.assignment(&dest, edit.group, &[])?;
+            if dest.guest() != (kind == "guest") {
+                return Err("Гостя нельзя перевести в сотрудники и обратно".into());
+            }
             if to == id || dest.owner() || !dest.may_replace(&edit.role(id).await?) {
                 return Err("Проверьте роль для перевода".into());
             }
@@ -380,10 +409,13 @@ impl Accounts {
         {
             return Err("Проверьте отдел".into());
         }
-        if (kind == "guest") != target.guest()
-            || target.scope_conflict()
-            || (target.guest() && pipes.is_empty())
-        {
+        if (kind == "guest") != target.guest() {
+            return Err("Гостя нельзя перевести в сотрудники и обратно".into());
+        }
+        if target.guest() && pipes.is_empty() {
+            return Err("Выберите воронки гостя".into());
+        }
+        if target.scope_conflict() {
             return Err("Недопустимое назначение роли".into());
         }
         if kind == "owner" && !target.owner() {
@@ -392,7 +424,7 @@ impl Accounts {
         let access_until = profile.access_until;
         if let Some(term) = access_until {
             if !target.guest() {
-                return Err("Проверьте срок доступа".into());
+                return Err("Срок доступа задаётся только гостю".into());
             }
             let until = crm_core::access::access_until(term, now() / 1000, false)?;
             query("UPDATE users SET access_until=$1 WHERE id=$2")

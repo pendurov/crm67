@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Накопленные дубли для тестов: такие лежат в базе с тех пор, когда защиты от дублей ещё не было (их склеивают
 // слиянием). Проверочные триггеры на время снимаются, ключи новой записи пишутся как обычно, потом защита ставится заново.
 const CHECKS = [
@@ -11,6 +12,8 @@ const CHECKS = [
 
 // снять проверки до конца теста: для тестов прав, где заготовки нарочно повторяют один телефон-метку во многих записях
 export function dropDuplicateChecks(db) {
+  // PostgreSQL checks duplicates in the write service. Direct fixture inserts already bypass it.
+  if (db.plans) return;
   for (const name of CHECKS) db.exec(`DROP TRIGGER IF EXISTS ${name}`);
 }
 

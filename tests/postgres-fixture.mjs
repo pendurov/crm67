@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 export function postgresFixture(env) {
   if (!env.PGHOST?.startsWith('/tmp/crm67-pg.') || env.PGUSER !== 'crm67_test')
     throw Error('Expected disposable PostgreSQL');
+  if (env.TODAY_CRM_WEBHOOK_ALLOWED_HOSTS === '127.0.0.1') env.CRM67_WEBHOOKS = '1';
   const name = 'case_' + randomUUID().replaceAll('-', '');
   execFileSync('createdb', [name], { env });
   env.CRM67_DATABASE_URL = `postgres://crm67_test@localhost/${name}?host=${env.PGHOST}`;
@@ -36,6 +37,11 @@ export function postgresFixture(env) {
       let statement = sql
         .trim()
         .replace(/;$/, '')
+        .replace(/(\w+\.\w+|name) COLLATE NOCASE/gi, 'crm67_lower($1)')
+        .replace(
+          'PRAGMA table_info(users)',
+          "SELECT column_name AS name FROM information_schema.columns WHERE table_schema='public' AND table_name='users'",
+        )
         .replaceAll("datetime('now')", 'now()')
         .replaceAll("datetime('now',?)", "to_char((now()+?::interval) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')")
         .replaceAll(/datetime\('now','(-?\d+ (?:days?|hours?))'\)/g, "now()+interval '$1'")
@@ -48,8 +54,21 @@ export function postgresFixture(env) {
           return `:'v${i}'`;
         });
       if (i !== values.length) throw Error('Parameter mismatch: ' + sql);
-      const insert = /^insert into /i.test(statement) &&
-        !/^insert into (sessions|user_pipelines|deal_contacts|app_settings|custom_field_values)\b/i.test(statement);
+      if (/^INSERT (OR IGNORE )?INTO deal_contacts\b/i.test(statement)) {
+        // The PostgreSQL trigger already links the deal's primary contact.
+        statement = statement.replace('OR IGNORE ', '') + ' ON CONFLICT DO NOTHING';
+      }
+      if (/^INSERT OR REPLACE INTO tag_colors/i.test(statement))
+        statement = statement.replace('OR REPLACE ', '') + ' ON CONFLICT(tag_key) DO UPDATE SET color=excluded.color';
+      statement = statement.replace(
+        /^(INSERT INTO api_keys \(name,prefix,token_hash,scopes_json)\) VALUES \((.*)\)$/i,
+        "$1,kind) VALUES ($2,'integration')",
+      );
+      const insert =
+        /^insert into /i.test(statement) &&
+        !/^insert into (tag_colors|sessions|user_pipelines|deal_contacts|app_settings|custom_field_values)\b/i.test(
+          statement,
+        );
       if (insert && !/ returning /i.test(statement)) statement += ' RETURNING id';
       if (!write || insert)
         statement = 'WITH result AS (' + statement + ") SELECT coalesce(json_agg(result),'[]') FROM result";

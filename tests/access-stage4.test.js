@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Права, «Гость»: гость в политике и API сотрудника — срок доступа, гость только по
 // приглашению, срок только у гостя, у гостя хотя бы одна воронка, видимость гостевой роли «все».
 // До приглашений гость заводится, как заводились обычные роли до их назначения: сотрудник с обычной ролью
@@ -552,7 +553,7 @@ test('приглашение от ссылки до входа: гость вх�
 
   // страница приглашения без входа: только название CRM
   const page = await call('', 'GET', `/invite/${token}`);
-  assert.deepEqual([page.status, page.body], [200, { account: 'today CRM' }]);
+  assert.deepEqual([page.status, page.body], [200, { account: db.plans ? 'CRM 67' : 'today CRM' }]);
 
   const email = 'romashka@example.test';
   const now = nowSec();
@@ -856,7 +857,7 @@ test('перебор: 21-я попытка с неверным токеном �
   }
   // на боевом у всех посетителей один адрес (шлюз Docker): шум случайными токенами не запирает настоящую ссылку
   const page = await call('', 'GET', `/invite/${token}`);
-  assert.deepEqual([page.status, page.body], [200, { account: 'today CRM' }]);
+  assert.deepEqual([page.status, page.body], [200, { account: db.plans ? 'CRM 67' : 'today CRM' }]);
   const email = 'after-noise@example.test';
   assert.equal((await accept(token, { email })).status, 201);
   assert.equal(countEmail(email), 1);
@@ -963,7 +964,7 @@ test('предел приглашений и предел входа — раз�
     429,
   );
   const page = await call('', 'GET', `/invite/${token}`);
-  assert.deepEqual([page.status, page.body], [200, { account: 'today CRM' }]);
+  assert.deepEqual([page.status, page.body], [200, { account: db.plans ? 'CRM 67' : 'today CRM' }]);
   freshAddress();
 });
 

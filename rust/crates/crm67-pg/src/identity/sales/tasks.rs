@@ -535,7 +535,7 @@ impl Accounts {
         let u = r.user().ok_or("Нет прав")?;
         let me = u.id;
         let details = can(u, SEE_CONTACT_DETAILS);
-        if !can(u, SEE_NOTES) {
+        if m != Method::GET && !can(u, SEE_NOTES) {
             return Err("Нет прав".into());
         }
         let before = r

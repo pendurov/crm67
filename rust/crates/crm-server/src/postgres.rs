@@ -436,6 +436,9 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                         | "Нужен адрес с http:// или https://"
                         | "Выберите вариант из списка"
                         | "Этап не найден"
+                        | "Гостя нельзя перевести в сотрудники и обратно"
+                        | "Выберите воронки гостя"
+                        | "Срок доступа задаётся только гостю"
                         | "Недопустимая роль"
                         | "Добавьте адрес контакту или компании сделки"
                         | "Недопустимое назначение роли"
@@ -1511,7 +1514,6 @@ async fn admin(
     b: &Value,
     q: &HashMap<String, String>,
 ) -> Result<Response> {
-    use crm_core::access::catalog::Right;
     use crm67_pg::identity::Staff;
     let field = |key: &str| b[key].as_str().unwrap_or_default();
     let number = |raw: &str| raw.parse::<i64>().map_err(|_| "Проверьте номер");
@@ -1621,29 +1623,11 @@ async fn admin(
             let moved = db.remove_role(h, number(id)?, to).await?;
             Ok(ok(json!({"ok":true,"moved":moved})))
         }
-        (&Method::POST, ["roles"]) | (&Method::PATCH, ["roles", _])
-            if field("kind") == "staff" || (m == Method::PATCH && b.get("kind").is_none()) =>
-        {
-            let rights = b["rights"]
-                .as_array()
-                .ok_or("Проверьте права")?
-                .iter()
-                .map(|s| {
-                    Right::parse(s.as_str().unwrap_or_default()).map_err(|_| "Проверьте права")
-                })
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            let scope = serde_json::from_value(b["deal_scope"].clone())
-                .map_err(|_| "Проверьте видимость")?;
-            let assigned = match field("pipeline_scope") {
-                "assigned" => true,
-                "all" => false,
-                _ => return Err("Проверьте воронки".into()),
-            };
+        (&Method::POST, ["roles"]) | (&Method::PATCH, ["roles", _]) => {
             let id = parts.get(1).map(|v| number(v)).transpose()?;
             Ok(reply(
                 if id.is_none() { 201 } else { 200 },
-                db.save_staff_role(h, id, name, &rights, scope, assigned)
-                    .await?,
+                db.save_role(h, id, b).await?,
             ))
         }
         _ => Ok(error(

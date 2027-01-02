@@ -108,7 +108,7 @@ test('разделы настроек: администратору — преж
   const withRoles = OLD_SECTIONS(true);
   withRoles.splice(withRoles.indexOf('users') + 1, 0, 'roles');
   withRoles.splice(withRoles.indexOf('general') + 1, 0, 'keys'); // администратору — с правами api.*
-  withRoles.splice(withRoles.indexOf('integrations'), 0, 'message-templates', 'auto-replies');
+  withRoles.splice(withRoles.indexOf('integrations'), 0, 'helpteo', 'mail67', 'message-templates', 'auto-replies');
   withRoles.splice(withRoles.indexOf('integrations') + 1, 0, 'migration'); // «Переезд из ОМА» — только владельцу
   assert.deepEqual(keys(settingsSections(OWNER)), withRoles);
   assert.deepEqual(keys(settingsSections(MEMBER)), OLD_SECTIONS(false));
@@ -143,6 +143,8 @@ test('разделы настроек: администратору — преж
     'roles',
     'pipelines',
     'fields',
+    'helpteo',
+    'mail67',
     'message-templates',
     'auto-replies',
     'integrations',
@@ -511,4 +513,17 @@ test('карточка сделки: права по отдельности (т�
   assert.equal(dealCardRights({ rights: ['contacts.create'] }).createContact, false);
   assert.equal(dealCardRights({ rights: ['deals.edit', 'contacts.create'] }).createContact, true);
   assert.equal(composerKinds({ rights: ['notes.create'] }).note, true);
+});
+
+test('CRM 67 показывает Helpteo и Почту 67 до подключения только тем, кто управляет интеграциями', async () => {
+  const { settingsSections, settingsMenu } = await import('../src/settings-sections.ts');
+  const names = auth =>
+    settingsMenu(settingsSections(auth))
+      .flatMap(group => group.items)
+      .map(([key]) => key)
+      .filter(key => key === 'helpteo' || key === 'mail67');
+  const admin = { role_kind: 'staff', rights: ['settings.integrations'] };
+  assert.deepEqual(names(admin), ['helpteo', 'mail67']);
+  assert.deepEqual(names({ ...admin, rights: ['see.notes'] }), []);
+  assert.deepEqual(names({ ...admin, role_kind: 'guest' }), []);
 });

@@ -1470,7 +1470,15 @@ if len(sys.argv) > 2:
             json.dump([dict(ht,url="https://api.helpteo.example.test/hook"),dict(mail67,url="https://mail.example.test/hook"),
                        dict(mail67,id="team",mailbox="team@example.test",auto_connect=True,
                             url="https://mail.example.test/team",token="tcrm_"+"e"*43,secret="f"*43)],f)
-        for password in [owner["password"], "Must-not-overwrite-123"]:
+        provisioned = json.loads(Path(config).read_text())
+        for boot in range(4):
+            password = owner["password"] if boot == 0 else "Must-not-overwrite-123"
+            # Remove the grant, then return it with the same stable ID. Manual
+            # pauses must survive both changes, temporary absence must not.
+            if boot == 2:
+                Path(config).write_text("[]")
+            if boot == 3:
+                Path(config).write_text(json.dumps(provisioned))
             with open(secret, "w", encoding="utf-8") as f:
                 f.write(password + "\n")
             server = subprocess.Popen([os.path.abspath(sys.argv[1])], cwd=work, env=env)
@@ -1486,6 +1494,11 @@ if len(sys.argv) > 2:
                     raise TimeoutError("bootstrap")
                 assert call("login", owner)["role_kind"] == "owner"
                 services=call("integrations/hosted")
+                if boot == 2:
+                    assert services == []
+                    assert not call("me")["comms"]["mail"]
+                    call("logout", {})
+                    continue
                 assert services[0]["state"]["active"]==(password==owner["password"]) and services[1]["state"] is None
                 assert services[2]["state"]["active"] and services[2]["state"]["inbox_unknown"]
                 assert not services[2]["state"]["personal"] and services[2]["state"]["pipeline_id"]==1
@@ -1497,7 +1510,7 @@ if len(sys.argv) > 2:
                         """INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ('expired',1,1);
                            INSERT INTO undo_actions(token,user_id,label,changes_json,created_at) VALUES ('expired',1,'Test','{}','2001-01-01');
                            INSERT INTO import_plans(user_id,kind,settings_json,created_at,expires_at) VALUES (1,'new_deals','{}',0,1)"""],check=True)
-                else:
+                elif boot == 1:
                     for _ in range(50):
                         remaining=subprocess.check_output(["psql","-XAtq","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",
                             "SELECT (SELECT count(*) FROM sessions WHERE token_hash='expired')+(SELECT count(*) FROM undo_actions WHERE token='expired')+(SELECT count(*) FROM import_plans WHERE expires_at=1)"])

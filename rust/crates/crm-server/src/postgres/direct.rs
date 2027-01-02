@@ -43,6 +43,10 @@ fn refused(e: Error) -> Response {
         Error::Source(f) if f.too_big => {
             error(413, "Проверьте объём выгрузки. Выберите меньше воронок")
         }
+        Error::Source(f) if f.text == "Вложения" => error(
+            422,
+            "Не удалось получить вложения. Повторите попытку или выберите перенос без файлов",
+        ),
         Error::BadUrl(_) | Error::BadToken => error(400, "Проверьте адрес и данные подключения"),
         Error::Auth { .. } => error(400, "Проверьте права доступа и данные подключения"),
         _ => error(
@@ -205,6 +209,93 @@ async fn forget(current: &Mutex<Option<Session>>, job: i64) {
         s.cancel.cancel();
     }
 }
+// Only retain sanitized bytes, never the temporary provider download links.
+async fn collect_files(
+    model: &mut crm_core::migration_csv::Model,
+    work: &Scratch,
+    summary: &Value,
+    size: &mut u64,
+) -> crate::migration::error::Result<()> {
+    use crate::migration::js;
+    use base64::prelude::{BASE64_STANDARD, Engine as _};
+    use crm_core::migration_csv::{MAX_BYTES, RemoteFile};
+    if summary["files_failed"].as_u64().unwrap_or_default() > 0 {
+        return Err(Error::source("Вложения"));
+    }
+    if summary["files"] == 0 {
+        return Ok(());
+    }
+    let mut matched = 0;
+    let notes = work.0.join("notes.json");
+    if tokio::fs::metadata(&notes).await?.len() > MAX_BYTES {
+        return Err(Error::too_big("Вложения"));
+    }
+    let data: Value = serde_json::from_slice(&tokio::fs::read(notes).await?)
+        .map_err(|_| Error::source("Вложения"))?;
+    for (entity, kind) in [
+        ("leads", "deal"),
+        ("contacts", "contact"),
+        ("companies", "company"),
+    ] {
+        for note in data[entity]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["note_type"] == "attachment")
+        {
+            let id = js::string(&note["id"]);
+            if !js::digits(&id) {
+                return Err(Error::source("Вложения"));
+            }
+            let key = format!("{kind}:file:{id}");
+            let path = work.0.join("files").join(&id);
+            let Ok(meta) = tokio::fs::symlink_metadata(&path).await else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() == 0 || meta.len() > crm_core::uploads::LIMIT as u64 {
+                return Err(Error::source("Вложения"));
+            }
+            matched += 1;
+            if model.files.contains_key(&key) {
+                continue;
+            }
+            let params = &note["params"];
+            let name = ["original_name", "file_name"]
+                .into_iter()
+                .filter_map(|k| params[k].as_str())
+                .find_map(|s| crm_core::uploads::upload_name(Some(&js::encode(s))))
+                .unwrap_or_else(|| format!("file-{id}"));
+            let file = crate::native::upload::clean(tokio::fs::read(path).await?, None)
+                .await
+                .map_err(|_| Error::source("Вложения"))?;
+            let bytes = file.body.len();
+            *size += (bytes as u64).div_ceil(3) * 4;
+            if *size > MAX_BYTES || bytes > crm_core::uploads::LIMIT {
+                return Err(Error::too_big("Вложения"));
+            }
+            model.files.insert(
+                key,
+                RemoteFile {
+                    kind: kind.into(),
+                    target: js::string(&note["entity_id"]),
+                    name,
+                    mime: file.mime,
+                    bytes,
+                    body: BASE64_STANDARD.encode(file.body),
+                    author: (!note["created_by"].is_null())
+                        .then(|| js::string(&note["created_by"])),
+                    created: note["created_at"]
+                        .as_i64()
+                        .filter(|s| (1..=253402300799).contains(s)),
+                },
+            );
+        }
+    }
+    if summary["files"] != matched {
+        return Err(Error::source("Вложения"));
+    }
+    Ok(())
+}
 fn read_export(
     work: &Scratch,
     origin: &str,
@@ -244,6 +335,7 @@ fn read_export(
 async fn download(source: &Source, job: &Value) -> crate::migration::error::Result<Vec<u8>> {
     use crm_core::migration_csv::Model;
     let mut model = Model {
+        files: Default::default(),
         activity: Default::default(),
         loose: None,
         pipelines: vec![],
@@ -253,7 +345,13 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
     };
     let mut seen = BTreeSet::new();
     let opts = Options {
-        files: Files::None,
+        files: match job["settings"]["files"].as_str() {
+            Some("all") => Files::All,
+            Some("open") => Files::Open,
+            _ => Files::None,
+        },
+        max_file_bytes: crm_core::uploads::LIMIT as u64,
+        max_total_bytes: crm_core::migration_csv::MAX_BYTES,
         overview: Some(&job["overview"]),
         ..Options::default()
     };
@@ -266,7 +364,8 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
     {
         let id = p["id"].as_i64().ok_or_else(|| Error::source("Воронка"))?;
         let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
-        source.export_pipeline(id, &work.0, &opts).await?;
+        let summary = source.export_pipeline(id, &work.0, &opts).await?;
+        collect_files(&mut model, &work, &summary, &mut size).await?;
         let origin = origin.clone();
         let (pipe, updated, bytes, activity) = tokio::task::spawn_blocking(move || {
             let data = read_export(&work, &origin, false, &mut size)?;
@@ -293,7 +392,7 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
             .flat_map(|d| d.companies.iter().map(|c| c.id.clone()))
             .collect();
         let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
-        source
+        let summary = source
             .export_loose(
                 &work.0,
                 &Options {
@@ -303,6 +402,7 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
                 },
             )
             .await?;
+        collect_files(&mut model, &work, &summary, &mut size).await?;
         let (rows, activity) = tokio::task::spawn_blocking(move || {
             let data = read_export(&work, &origin, true, &mut size)?;
             Ok::<_, Error>((snapshot::directory(&data), snapshot::activity(&data)?))
@@ -431,13 +531,13 @@ async fn direct_postgres() -> Result<()> {
             db.assign(&h, manager, role, &[]).await?;
         }
     }
-    for n in [1, 0] {
+    for (n, cancel) in [(1, true), (1, false), (0, false)] {
         db.remote_source(&h, portal, overview.clone()).await?;
         db.relocation(
             &h,
             &Method::PUT,
             "/api/migration/settings",
-            &json!({"pipelines":[],"loose":true}),
+            &json!({"pipelines":[],"loose":true,"files":"all"}),
             None,
         )
         .await?;
@@ -451,12 +551,15 @@ async fn direct_postgres() -> Result<()> {
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"contacts":[{"id":81,"name":"Keep original"},{"id":83,"name":"Directory customer","_embedded":{"companies":[{"id":85}]}}]}}),
             json!({"_embedded":{"companies":[{"id":85,"name":"Directory company"}]}}),
-            json!({"_embedded":{"notes":[{"id":71,"entity_id":83,"created_at":1700000000,"params":{"text":"Customer note"}}]}}),
+            json!({"_embedded":{"notes":[{"id":71,"entity_id":83,"created_at":1700000000,"params":{"text":"Customer note"}},{"id":76,"entity_id":83,"note_type":"attachment","params":{"file_name":"invoice.txt","original_name":"../invoice.txt"}}]}}),
             json!({"_embedded":{"notes":[{"id":72,"entity_id":85,"params":{"text":"Company note"}}]}}),
             json!({"_embedded":{"tasks":[{"id":74,"entity_type":"contacts","entity_id":83,"text":"Meet","duration":1800,"task_type_id":7}]}}),
             json!({"_embedded":{"tasks":[{"id":75,"entity_type":"companies","entity_id":85,"text":"Review","duration":600,"complete_till":1767301199}]}}),
         ];
-        let fake = Fake::new(data.iter().map(Answer::json)).await;
+        let fake = Fake::new(data.iter().map(Answer::json).chain([
+            Answer::new(200, "invoice-body").with("content-type", "application/octet-stream"),
+        ]))
+        .await;
         let mut client = amo_client::AmoClient::new(
             portal,
             "fake-token",
@@ -474,6 +577,23 @@ async fn direct_postgres() -> Result<()> {
         assert_eq!(view["plan"]["counts"]["deals"], 0);
         for key in ["notes", "tasks"] {
             assert_eq!(view["plan"]["counts"][key], 2 * n, "{view}");
+        }
+        assert_eq!(view["plan"]["counts"]["files"], n, "{view}");
+        assert_eq!(view["plan"]["counts"]["fileBytes"], 12 * n, "{view}");
+        if cancel {
+            db.relocation(
+                &h,
+                &Method::POST,
+                "/api/migration/cancel",
+                &Value::Null,
+                None,
+            )
+            .await?;
+            assert_eq!(
+                std::fs::read_dir(crm_core::maintenance::upload_dir().unwrap())?.count(),
+                0
+            );
+            continue;
         }
         let done = db
             .relocation(

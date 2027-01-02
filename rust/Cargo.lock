@@ -302,7 +302,9 @@ dependencies = [
 name = "crm67-pg"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "crm-core",
+ "getrandom 0.4.4",
  "http",
  "rusqlite",
  "serde_json",

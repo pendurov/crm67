@@ -26,7 +26,8 @@ export CRM67_DATABASE_URL="postgres://$PGUSER@localhost/postgres?host=$tmp"
 sql() { psql -XAtq -v ON_ERROR_STOP=1 -c "$1"; }
 test_runtime() {
     createdb direct_test
-    CRM67_DIRECT_TEST_URL="postgres://$PGUSER@localhost/direct_test?host=$tmp" cargo test --locked -p crm-server --bin today-crm-server direct_postgres -- --ignored
+    mkdir "$tmp/direct-uploads"
+    UPLOAD_DIR="$tmp/direct-uploads" CRM67_DIRECT_TEST_URL="postgres://$PGUSER@localhost/direct_test?host=$tmp" cargo test --locked -p crm-server --bin today-crm-server direct_postgres -- --ignored
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM deals d JOIN contacts c ON c.id=d.contact_id JOIN notes n ON n.deal_id=d.id JOIN tasks t ON t.deal_id=d.id WHERE d.name='Remote order' AND d.price=999 AND c.name='Remote customer' AND n.body='Remote note' AND t.title='Call back' AND t.due_at IS NOT NULL") == 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM deals d JOIN deal_contacts dc ON dc.deal_id=d.id WHERE d.name='Remote order'") == 2 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM access_activity WHERE event LIKE '%(перенос из ОМА)' AND target_name='Manager'") == 1 ]]
@@ -40,6 +41,10 @@ test_runtime() {
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM entity_notes n JOIN contacts c ON c.id=n.entity_id JOIN tasks t ON t.contact_id=c.id WHERE n.entity_type='contact' AND n.body='Customer note' AND extract(epoch FROM n.created_at)=1700000000 AND t.title='Meet' AND t.task_type='Встреча' AND t.duration_minutes=30") == 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM entity_notes n JOIN companies c ON c.id=n.entity_id JOIN tasks t ON t.company_id=c.id WHERE n.entity_type='company' AND n.body='Company note' AND t.title='Review' AND t.all_day=1 AND t.duration_minutes=0") == 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM contacts c JOIN companies f ON c.company_id=f.id JOIN entity_notes n ON n.entity_id=c.id AND n.entity_type='contact' WHERE c.name='B24 contact' AND f.name='B24 company' AND n.body='B24 contact note'") == 1 ]]
+    local imported
+    imported=$(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT stored_name FROM attachments a JOIN contacts c ON a.entity_type='contact' AND c.id=a.entity_id WHERE c.name='Directory customer' AND a.filename='invoice.txt' AND a.byte_size=12")
+    [[ "$imported" =~ ^[0-9a-f]{48}$ && $(cat "$tmp/direct-uploads/$imported") == invoice-body ]]
+    [[ $(find "$tmp/direct-uploads" -type f | wc -l) -eq 1 ]]
     createdb signal_test
     CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
     createdb http_test

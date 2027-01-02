@@ -62,6 +62,7 @@ pub struct Options<'a> {
     /// Свободное место папки, байт (disk::free_space).
     pub free: &'a (dyn Fn(&Path) -> io::Result<u64> + Send + Sync),
     pub max_file_bytes: u64,
+    pub max_total_bytes: u64,
     /// Обзор источника из задания. Битрикс24 без него спросит обзор заново.
     pub overview: Option<&'a Value>,
     /// Уже выгруженные контакты и компании (номера записей текстом): выгрузка «без сделок» их
@@ -76,6 +77,7 @@ impl Default for Options<'_> {
             progress: &|_| (),
             free: &disk::free_space,
             max_file_bytes: MAX_FILE_BYTES,
+            max_total_bytes: u64::MAX,
             overview: None,
             skip_contacts: None,
             skip_companies: None,
@@ -586,6 +588,7 @@ pub async fn download_files(
     };
     let bitrix = matches!(storage, Storage::Bitrix(_));
     let total = todo.len();
+    let mut remaining = options.max_total_bytes;
     let mut in_row = 0;
     for (done, (entity, i)) in todo.into_iter().enumerate() {
         let tell = || steps.tell("files", Some((done + 1, total)));
@@ -614,6 +617,11 @@ pub async fn download_files(
             continue;
         }
         if target.exists() {
+            if remaining != u64::MAX {
+                remaining = remaining
+                    .checked_sub(target.metadata()?.len())
+                    .ok_or_else(|| Error::too_big("Вложения"))?;
+            }
             out.got += 1;
             tell()?;
             continue;
@@ -626,6 +634,11 @@ pub async fn download_files(
         }
         let trouble = match result {
             Ok(()) => {
+                if remaining != u64::MAX {
+                    remaining = remaining
+                        .checked_sub(target.metadata()?.len())
+                        .ok_or_else(|| Error::too_big("Вложения"))?;
+                }
                 out.got += 1;
                 in_row = 0;
                 tell()?;

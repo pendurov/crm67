@@ -24,6 +24,8 @@ name = "sales"
 required-features = ["parity"]
 
 [dependencies]
+base64.workspace = true
+getrandom.workspace = true
 crm-core.workspace = true
 serde_json.workspace = true
 http.workspace = true

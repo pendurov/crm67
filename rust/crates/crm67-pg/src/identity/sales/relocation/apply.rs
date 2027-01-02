@@ -260,6 +260,27 @@ impl Request {
             contacts.extend(rows.contacts.iter().map(|c| c.id.as_str()));
             companies.extend(rows.companies.iter().map(|c| c.id.as_str()));
         }
+        // Existing deals can gain customer notes or attachments on a later pass.
+        // Include only mapped cards, without recreating a previously deleted client.
+        if !found.is_empty() && (!model.activity.is_empty() || !model.files.is_empty()) {
+            let skipped = || {
+                selected(model, cfg)
+                    .flat_map(|(_, p)| &p.deals)
+                    .filter(|d| found.contains_key(&d.id))
+            };
+            let ids: BTreeSet<_> = skipped()
+                .flat_map(|d| d.contacts())
+                .map(|c| c.id.as_str())
+                .collect();
+            let known = self.mapped(Kind::Contact, ids.clone()).await?;
+            contacts.extend(ids.into_iter().filter(|id| known.contains_key(*id)));
+            let ids: BTreeSet<_> = skipped()
+                .flat_map(|d| &d.companies)
+                .map(|c| c.id.as_str())
+                .collect();
+            let known = self.mapped(Kind::Company, ids.clone()).await?;
+            companies.extend(ids.into_iter().filter(|id| known.contains_key(*id)));
+        }
         let mut pending = Vec::new();
         if !model.activity.is_empty() {
             let existing: BTreeSet<String> = query_scalar::<_, String>(
@@ -282,6 +303,8 @@ impl Request {
                 }
             }
         }
+        let attachments = media::pending(self, model, &contacts, &companies, &deals).await?;
+        let file_bytes: usize = attachments.iter().map(|key| model.files[key].bytes).sum();
         let n = contacts.len();
         let m = companies.len();
         let mut people = self.mapped(Kind::Contact, contacts).await?;
@@ -343,9 +366,12 @@ impl Request {
         }
         self.match_csv(Kind::Contact, candidates, &mut people, &mut merges)
             .await?;
-        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":tasks});
+        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":attachments.len(),"fileBytes":file_bytes,"tasks":tasks});
         let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
         let mut plan = json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0});
+        if !attachments.is_empty() {
+            plan["attachments"] = json!(attachments);
+        }
         if !pending.is_empty() {
             plan["activity"] = json!(pending);
         }
@@ -467,12 +493,13 @@ impl Request {
         model: &amo::Model,
         cfg: &Value,
         plan: &Value,
+        saved: &media::Saved,
     ) -> Result<Value> {
         query("SET LOCAL crm67.importing='yes'")
             .execute(&mut *self.tx)
             .await?;
         let rows = || selected(model, cfg).flat_map(|(_, p)| p.deals.iter());
-        let known = self
+        let mut known = self
             .mapped(Kind::Deal, rows().map(|d| d.id.as_str()).collect())
             .await?;
         let mut contacts = self
@@ -577,6 +604,7 @@ impl Request {
                         .bind(id).bind(&linked[1..]).execute(&mut *self.tx).await?;
                 }
                 self.link_source(job, "deal", &d.id, id).await?;
+                known.insert(d.id.clone(), id);
                 if let Some(extra) = &d.extra {
                     self.fields(Kind::Deal, id, fields.get(&("deal".into(), d.id.clone())))
                         .await?;
@@ -721,6 +749,21 @@ impl Request {
                     self.link_source(job, "note", key, nid).await?;
                 }
             }
+        }
+        for (key, stored) in &saved.names {
+            let f = model.files.get(key).ok_or(STALE)?;
+            let map = match f.kind.as_str() {
+                "deal" => &known,
+                "company" => &cards.companies,
+                "contact" => &cards.contacts,
+                _ => return Err(BAD.into()),
+            };
+            let target = map.get(&f.target).ok_or(STALE)?;
+            let id:i64=query_scalar("INSERT INTO attachments(entity_type,entity_id,user_id,filename,mime_type,byte_size,stored_name,created_at)
+                VALUES($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now())) RETURNING id")
+                .bind(&f.kind).bind(target).bind(owner(cfg,&f.author,me)).bind(&f.name).bind(&f.mime).bind(f.bytes as i64).bind(stored).bind(f.created)
+                .fetch_one(&mut *self.tx).await?;
+            self.link_source(job, "note", key, id).await?;
         }
         let mut totals = plan["counts"].clone();
         totals["merged"] = json!(merges.len());

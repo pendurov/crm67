@@ -608,7 +608,20 @@ pub struct CardActivity {
     pub event: CardEvent,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteFile {
+    pub kind: String,
+    pub target: String,
+    pub name: String,
+    pub mime: String,
+    pub bytes: usize,
+    pub body: String,
+    pub author: Option<String>,
+    pub created: Option<i64>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub files: std::collections::BTreeMap<String, RemoteFile>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub activity: std::collections::BTreeMap<String, CardActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -855,6 +868,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
         p.source_id = i + 1;
     }
     Ok(Model {
+        files: Default::default(),
         activity: Default::default(),
         loose: None,
         pipelines: pipelines.into_values().collect(),

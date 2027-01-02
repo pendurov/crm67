@@ -4,6 +4,7 @@ use super::*;
 use crm_core::migration_csv as amo;
 use std::collections::{BTreeMap, BTreeSet};
 mod apply;
+mod media;
 const BAD: &str = "Проверьте параметры переноса";
 const CONFLICT: &str = "Состояние переезда изменилось";
 const STALE: &str = "База изменилась после плана";
@@ -168,6 +169,7 @@ impl Accounts {
         } else if remote && path.ends_with("/plan") {
             return Err(CONFLICT.into());
         }
+        let mut saved = media::Saved::default();
         let mut report = json!({});
         let next = match path {
             "/api/migration/cancel" => "cancelled",
@@ -211,7 +213,8 @@ impl Accounts {
                     if plan != progress["plan"] {
                         return Err(STALE.into());
                     }
-                    report = r.csv_apply(id, actor, &model, &cfg, &plan).await?;
+                    saved = media::prepare(&model, &plan).await?;
+                    report = r.csv_apply(id, actor, &model, &cfg, &plan, &saved).await?;
                     progress =
                         json!({"pipelines":report["progress"].take(),"loose":report["loose"]});
                     report.as_object_mut().ok_or(BAD)?.remove("progress");
@@ -236,6 +239,8 @@ impl Accounts {
           finished_at=CASE WHEN $6 THEN to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') END WHERE id=$1")
         .bind(id).bind(next).bind(cfg.to_string()).bind(progress.to_string()).bind(report.to_string()).bind(finished).execute(&mut *r.tx).await?;
         let view = r.migration_view(&[]).await?;
+        // On an ambiguous commit result PostgreSQL may have persisted the references.
+        saved.keep();
         r.tx.commit().await?;
         Ok(view)
     }
@@ -244,7 +249,13 @@ impl Accounts {
 impl Request {
     async fn csv_settings(&mut self, b: &Value, ov: &Value, me: i64) -> Result<Value> {
         let loose = b["loose"] == true;
-        if (loose && ov["direct"] != true) || b["files"].as_str().is_some_and(|f| f != "none") {
+        let files = match b["files"].as_str() {
+            None if b["files"].is_null() => "none",
+            Some("none") => "none",
+            Some(f @ ("all" | "open")) if ov["direct"] == true => f,
+            _ => return Err(BAD.into()),
+        };
+        if loose && ov["direct"] != true {
             return Err(BAD.into());
         }
         let mut pipes = vec![];
@@ -292,6 +303,6 @@ impl Request {
                 json!({"mode":"user","userId":id})
             };
         }
-        Ok(json!({"pipelines":pipes,"loose":loose,"files":"none","users":users}))
+        Ok(json!({"pipelines":pipes,"loose":loose,"files":files,"users":users}))
     }
 }

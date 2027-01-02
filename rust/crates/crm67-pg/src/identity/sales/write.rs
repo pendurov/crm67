@@ -4,6 +4,16 @@ use super::*;
 use crm_core::sales_values as values;
 use std::collections::BTreeSet;
 
+pub(super) enum SaveMode {
+    Normal,
+    ForceDuplicate,
+    // These IDs come from exact keys in the locked lead, never the request body.
+    InboxMatch {
+        contact: Option<i64>,
+        company: Option<i64>,
+    },
+}
+
 pub(super) const CONTACT: &[&str] = &[
     "name",
     "first_name",
@@ -144,7 +154,18 @@ impl Accounts {
                     let mut data = body.clone();
                     let force = data["force_duplicate"] == true && req.can_force_duplicate();
                     data.as_object_mut().unwrap().remove("force_duplicate");
-                    req.persist_card(kind, id, &data, true, force).await?
+                    req.persist_card(
+                        kind,
+                        id,
+                        &data,
+                        true,
+                        if force {
+                            SaveMode::ForceDuplicate
+                        } else {
+                            SaveMode::Normal
+                        },
+                    )
+                    .await?
                 } else {
                     req.save(kind, id, body).await?
                 };
@@ -234,15 +255,16 @@ impl Request {
         body: &Value,
         run_rules: bool,
     ) -> Result<i64> {
-        self.persist_card(kind, id, body, run_rules, false).await
+        self.persist_card(kind, id, body, run_rules, SaveMode::Normal)
+            .await
     }
-    async fn persist_card(
+    pub(super) async fn persist_card(
         &mut self,
         kind: Kind,
         id: Option<i64>,
         body: &Value,
         run_rules: bool,
-        force: bool,
+        mode: SaveMode,
     ) -> Result<i64> {
         let actor = self.user().ok_or("Недостаточно прав")?.id;
         let (table, label) = kind.names();
@@ -262,6 +284,18 @@ impl Request {
             json!({})
         };
         let mut row = self.patch(kind, columns, &old, body).await?;
+        if let SaveMode::InboxMatch { contact, company } = mode {
+            if kind != Kind::Deal || id.is_some() {
+                return Err("Проверьте связь".into());
+            }
+            if let Some(id) = contact {
+                row["contact_id"] = id.into();
+            }
+            if let Some(id) = company {
+                row["company_id"] = id.into();
+            }
+        }
+        let force = matches!(mode, SaveMode::ForceDuplicate);
         if kind == Kind::Deal {
             self.validate_deal(&old, &mut row, body).await?;
         }

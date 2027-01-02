@@ -98,6 +98,8 @@ impl Request {
         if !active {
             return Err("Проверьте этап воронки".into());
         }
+        let mut matched_contact = None;
+        let mut matched_company = None;
         let mut company = None;
         let mut contact = lead["contact_id"].as_i64();
         for kind in [Kind::Company, Kind::Contact] {
@@ -136,10 +138,26 @@ impl Request {
             if ids.is_empty() && kind == Kind::Company {
                 let name = field(lead, "company_name", 255)?;
                 let base = can(self.user().ok_or("Нет прав")?, SECTION_BASE);
-                ids=query_scalar("SELECT id FROM companies WHERE deleted_at IS NULL AND crm67_lower(name)=crm67_lower($1) AND ($2 OR owner_id=$3) ORDER BY id LIMIT 2").bind(name).bind(base).bind(creator).fetch_all(&mut *self.tx).await?;
+                let normalized = values::company(name);
+                ids=query_scalar("SELECT c.id FROM companies c
+                    WHERE c.deleted_at IS NULL AND ($2 OR c.owner_id=$3)
+                    AND (crm67_lower(c.name)=crm67_lower($1) OR ($4<>'' AND EXISTS(
+                        SELECT FROM entity_keys k WHERE k.kind='company' AND k.entity_id=c.id AND k.key='name:'||$4)))
+                    ORDER BY c.id LIMIT 2")
+                    .bind(name).bind(base).bind(creator).bind(normalized)
+                    .fetch_all(&mut *self.tx).await?;
             }
             let n = match ids.as_slice() {
                 [one] if !self.sales_rows(kind, 0, 1, Some(*one)).await?.is_empty() => *one,
+                [one] => {
+                    // Link only the new deal. Never amend a hidden card or attach it to a new contact.
+                    if kind == Kind::Contact {
+                        matched_contact = Some(*one);
+                    } else {
+                        matched_company = Some(*one);
+                    }
+                    continue;
+                }
                 [] if creates => self.save(kind, None, &body).await?,
                 [] => return Err("Нет прав".into()),
                 _ => return Err("Проверьте совпадения карточек".into()),
@@ -150,8 +168,8 @@ impl Request {
                 contact = Some(n)
             }
         }
-        self.save(Kind::Deal,None,&json!({"stage_id":stage,"name":lead["title"],"owner_id":owner,
-            "source":lead["source"],"description":lead["message"],"contact_id":contact,"company_id":company})).await
+        self.persist_card(Kind::Deal,None,&json!({"stage_id":stage,"name":lead["title"],"owner_id":owner,
+            "source":lead["source"],"description":lead["message"],"contact_id":contact,"company_id":company}),true,super::write::SaveMode::InboxMatch{contact:matched_contact,company:matched_company}).await
     }
 
     pub async fn inbox(

@@ -399,7 +399,7 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"companies/{twin}")["notes"][0]["body"] == "Company note"
         call(undo,{})
         assert call(f"contacts/{contact}")["company_id"] == company
-        call(undo,{},status=404)
+        assert call(undo,{},status=410)["error"] == "Объединение уже отменено"
         other_contact = call("contacts",dict(name="Another"))["id"]
         undo = combine("contact", other_contact, contact)
         assert call(f"deals/{deal}")["contact_id"] == other_contact

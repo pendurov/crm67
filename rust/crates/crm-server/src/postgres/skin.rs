@@ -160,3 +160,63 @@ pub(super) async fn save(
     remove(dir, old).await;
     Ok(ok(json!({"skin":bundle.skin})))
 }
+
+// Managed instances clean up interrupted uploads without exposing a maintenance route.
+pub(super) async fn sweep(db: &Accounts) -> Result<()> {
+    let Some(dir) = upload_dir() else {
+        return Ok(());
+    };
+    let root = dir.join("skins");
+    let mut keep = HashMap::new();
+    for (user, raw) in db.skin_inventory().await? {
+        let files: HashMap<String, String> = serde_json::from_str(&raw)?;
+        keep.insert(user, files.into_values().collect::<HashSet<_>>());
+    }
+    tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+        use std::fs;
+        let Ok(meta) = root.symlink_metadata() else {
+            return Ok(());
+        };
+        if !meta.is_dir() {
+            return Ok(());
+        }
+        for entry in fs::read_dir(root)? {
+            let entry = entry?;
+            let Ok(user) = entry.file_name().to_string_lossy().parse::<i64>() else {
+                continue;
+            };
+            if user <= 0
+                || entry.file_name() != std::ffi::OsStr::new(&user.to_string())
+                || !entry.file_type()?.is_dir()
+            {
+                continue;
+            }
+            let folder = entry.path();
+            let files = keep.get(&user);
+            for item in fs::read_dir(&folder)? {
+                let item = item?;
+                if !item.file_type()?.is_file()
+                    || files.is_some_and(|set| {
+                        set.contains(item.file_name().to_string_lossy().as_ref())
+                    })
+                {
+                    continue;
+                }
+                if item
+                    .metadata()?
+                    .modified()?
+                    .elapsed()
+                    .is_ok_and(|age| age >= Duration::from_secs(86400))
+                {
+                    fs::remove_file(item.path())?;
+                }
+            }
+            if files.is_none() && fs::read_dir(&folder)?.next().is_none() {
+                fs::remove_dir(&folder)?;
+            }
+        }
+        Ok(())
+    })
+    .await??;
+    Ok(())
+}

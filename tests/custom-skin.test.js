@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Свой скин сотрудника («загрузить скин» в настройках): проверка скина и картинок на сервере,
 // картинки пересохраняются, видит и включает скин только сам сотрудник, удаление возвращает обычную тему.
 import assert from 'node:assert/strict';
@@ -11,6 +12,7 @@ const require = createRequire(import.meta.url);
 const { PNG } = require('../vendor/pngjs-7.0.0/lib/png.js');
 const jpeg = require('../vendor/jpeg-js-0.4.4/index.js');
 
+process.env.CRM67_SKIN_SWEEP_SECONDS = '1';
 const api = await startApi('custom-skin');
 const { admin } = api;
 
@@ -211,7 +213,9 @@ test('ночная уборка: стирает чужие скину файлы
   mkdirSync(orphan, { recursive: true });
   writeFileSync(join(orphan, 'x'), 'x');
   utimesSync(join(orphan, 'x'), old, old);
-  await api.admin.post('/maintenance/run', {});
+  if (process.env.CRM67_COMPARE_PG === '1') {
+    for (let i = 0; i < 80 && existsSync(orphan); i++) await new Promise(resolve => setTimeout(resolve, 50));
+  } else await api.admin.post('/maintenance/run', {});
   assert.deepEqual(readdirSync(dir).sort(), [kept, 'fresh'].sort());
   assert.equal(existsSync(orphan), false);
   assert.equal((await staff.client.raw('/me/custom-skin/files/l.png')).status, 200);

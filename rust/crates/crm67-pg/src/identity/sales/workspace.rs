@@ -404,6 +404,11 @@ impl Request {
 }
 
 impl Accounts {
+    pub async fn skin_inventory(&self) -> Result<Vec<(i64, String)>> {
+        Ok(query_as("SELECT user_id,files_json::text FROM user_skins")
+            .fetch_all(&self.pool)
+            .await?)
+    }
     pub async fn skin_user(&self, h: &HeaderMap, method: &Method) -> Result<i64> {
         let route = Declaration::signed_in().with_handler(());
         let r = self

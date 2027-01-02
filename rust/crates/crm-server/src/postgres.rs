@@ -50,6 +50,23 @@ pub fn router(db: Accounts) -> Router {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
+    let skins = Arc::downgrade(&app);
+    tokio::spawn(async move {
+        let interval = std::env::var("CRM67_SKIN_SWEEP_SECONDS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(86400)
+            .clamp(1, 86400);
+        loop {
+            {
+                let Some(app) = skins.upgrade() else { break };
+                if skin::sweep(&app.db).await.is_err() {
+                    eprintln!("CRM 67: не удалось очистить старые файлы оформления");
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+        }
+    });
     tokio::spawn(live::listen(Arc::downgrade(&app)));
     if std::env::var("CRM67_IDLE_RULES").as_deref() == Ok("1") {
         let worker = Arc::downgrade(&app);

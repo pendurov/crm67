@@ -386,13 +386,47 @@ pub fn pipeline(
     let people = index(&data["contacts"]);
     let firms = index(&data["companies"]);
     let mut notes: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+    let mut metadata: BTreeMap<String, BTreeMap<String, RemoteNote>> = BTreeMap::new();
     for n in list(&data["notes"]["leads"]) {
-        let body = text(&n["params"]["text"]);
-        if !body.is_empty() {
+        if n["note_type"] == "attachment" {
+            continue;
+        }
+        let p = &n["params"];
+        let meta = RemoteNote {
+            by: id(&n["created_by"]),
+            at: time(&n["created_at"]),
+            kind: text(&n["note_type"]),
+            duration: text(&p["duration"]).parse().ok().filter(|v| *v >= 0),
+            subject: cut(&text(&p["subject"]), 500),
+        };
+        let mut body = text(&p["text"]);
+        if body.is_empty() {
+            body = match meta.communication() {
+                Some(("call", _)) => format!("Звонок, {} с", meta.duration.unwrap_or_default()),
+                Some(("email", _)) => meta.subject.clone(),
+                _ => text(&p["service"]),
+            };
+        }
+        if body.is_empty() {
+            continue;
+        }
+        let deal = required(&n["entity_id"])?;
+        let key = required(&n["id"])?;
+        let limit = if meta.communication().is_some() {
+            10000
+        } else {
+            50000
+        };
+        if metadata
+            .entry(deal.clone())
+            .or_default()
+            .insert(key.clone(), meta)
+            .is_none()
+        {
             notes
-                .entry(required(&n["entity_id"])?)
+                .entry(deal)
                 .or_default()
-                .push((required(&n["id"])?, cut(&body, 50000)));
+                .push((key, cut(&body, limit)));
         }
     }
     let types = task_types(data);
@@ -487,6 +521,7 @@ pub fn pipeline(
             notes: messages,
             extra: Some(Box::new(RemoteDeal {
                 contacts,
+                note_meta: metadata.remove(&key).unwrap_or_default(),
                 history: history(events.remove(&key).unwrap_or_default(), &stages, d, &stage),
                 description: text(&d["description"]),
                 source: text(&d["source"]),

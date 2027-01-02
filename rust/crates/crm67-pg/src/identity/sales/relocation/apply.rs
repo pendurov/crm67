@@ -239,6 +239,7 @@ impl Request {
         }
         let found = self.mapped(Kind::Deal, deals.clone()).await?;
         let mut notes = 0;
+        let mut calls = 0;
         let mut tasks = 0;
         for (_, pipe) in selected(model, cfg) {
             for d in &pipe.deals {
@@ -251,7 +252,18 @@ impl Request {
                 for c in &d.companies {
                     companies.insert(c.id.as_str());
                 }
-                notes += d.notes.len();
+                for (key, _) in &d.notes {
+                    let channel = d
+                        .extra
+                        .as_ref()
+                        .and_then(|e| e.note_meta.get(key))
+                        .and_then(amo::RemoteNote::communication);
+                    if matches!(channel, Some(("call", _))) {
+                        calls += 1;
+                    } else {
+                        notes += 1;
+                    }
+                }
                 tasks += d.extra.as_ref().map_or(0, |x| x.tasks.len());
             }
         }
@@ -366,8 +378,11 @@ impl Request {
         }
         self.match_csv(Kind::Contact, candidates, &mut people, &mut merges)
             .await?;
-        let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":attachments.len(),"fileBytes":file_bytes,"tasks":tasks});
+        let mut counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":attachments.len(),"fileBytes":file_bytes,"tasks":tasks});
         let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
+        if calls > 0 {
+            counts["calls"] = json!(calls);
+        }
         let mut plan = json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0});
         if !attachments.is_empty() {
             plan["attachments"] = json!(attachments);
@@ -633,14 +648,22 @@ impl Request {
                     }
                 }
                 for (key, note) in &d.notes {
-                    let nid: i64 = query_scalar(
-                        "INSERT INTO notes(deal_id,user_id,body) VALUES($1,$2,$3) RETURNING id",
-                    )
-                    .bind(id)
-                    .bind(me)
-                    .bind(note)
-                    .fetch_one(&mut *self.tx)
-                    .await?;
+                    let meta = d.extra.as_ref().and_then(|e| e.note_meta.get(key));
+                    let author = meta.map_or(me, |m| owner(cfg, &m.by, me));
+                    let at = meta.and_then(|m| m.at);
+                    let nid: i64 = if let Some(m) = meta
+                        && let Some((kind, dir)) = m.communication()
+                    {
+                        // Historical messages must not trigger unread badges or delivery.
+                        query_scalar("INSERT INTO deal_communications(deal_id,user_id,body,kind,direction,subject,duration_sec,created_at,seen_at)
+                        SELECT $1,$2,$3,$4,$5,$6,$7,stamp,stamp FROM
+                        (SELECT to_char(coalesce(to_timestamp($8::bigint),now()) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS') stamp) t RETURNING id")
+                        .bind(id).bind(author).bind(note).bind(kind).bind(dir).bind(&m.subject)
+                        .bind(if kind=="call"{m.duration}else{None}).bind(at).fetch_one(&mut *self.tx).await?
+                    } else {
+                        query_scalar("INSERT INTO notes(deal_id,user_id,body,created_at) VALUES($1,$2,$3,coalesce(to_timestamp($4::bigint),now())) RETURNING id")
+                        .bind(id).bind(author).bind(note).bind(at).fetch_one(&mut *self.tx).await?
+                    };
                     self.link_source(job, "note", key, nid).await?;
                 }
                 query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")

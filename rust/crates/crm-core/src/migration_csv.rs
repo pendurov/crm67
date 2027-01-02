@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 //! Выгрузка сделок ОМА файлом. Работает и у аккаунта с истёкшей
 //! подпиской, где API уже закрыт. Файл раскладывается в те же папки воронок, что пишет
 //! выгрузка по сети, дальше план, перенос и сверка общие.
@@ -887,7 +887,28 @@ pub struct RemoteStep {
     pub at: Option<i64>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteNote {
+    pub by: Option<String>,
+    pub at: Option<i64>,
+    pub kind: String,
+    pub duration: Option<i64>,
+    pub subject: String,
+}
+impl RemoteNote {
+    pub fn communication(&self) -> Option<(&str, &str)> {
+        match self.kind.as_str() {
+            "call_in" => Some(("call", "incoming")),
+            "call_out" => Some(("call", "outgoing")),
+            "email_in" => Some(("email", "incoming")),
+            "email_out" => Some(("email", "outgoing")),
+            _ => None,
+        }
+    }
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct RemoteDeal {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub note_meta: std::collections::BTreeMap<String, RemoteNote>,
     #[serde(default)]
     pub contacts: Vec<ContactCard>,
     #[serde(default)]

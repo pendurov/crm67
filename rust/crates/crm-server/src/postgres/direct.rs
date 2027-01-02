@@ -621,7 +621,9 @@ async fn direct_postgres() -> Result<()> {
             json!({"name":"Remote sales","_embedded":{"statuses":[{"id":100,"name":"Initial"},{"id":142,"name":"Won"}]}}),
             json!({"_embedded":{"leads":[{"id":901,"created_at":1700000000,"updated_at":1700000099,"name":"Remote order","status_id":100,"responsible_user_id":52,"_embedded":{"contacts":[{"id":82},{"id":81,"is_main":true},{"id":82}]},"price":999}]}}),
             json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"},{"id":82,"name":"Additional customer"}]}}),
-            json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"params":{"text":"Remote note"}}]}}),
+            json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"created_by":53,"created_at":1700000000,"params":{"text":"Remote note"}},
+            {"id":778,"entity_id":901,"note_type":"call_in","created_by":53,"created_at":1700000001,"params":{"duration":"42"}},
+            {"id":779,"entity_id":901,"note_type":"email_out","created_by":52,"created_at":1700000002,"params":{"text":"Quote attached","subject":"Quote"}}]}}),
             json!({"_embedded":{"notes":[]}}),
             json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","responsible_user_id":53,"complete_till":1767261600}]}}),
             json!({"_embedded":{"tasks":[]}}),
@@ -663,10 +665,18 @@ async fn direct_postgres() -> Result<()> {
             view["plan"]["counts"]["users"].as_u64().unwrap_or_default(),
             n as u64
         );
+        assert_eq!(
+            view["plan"]["counts"]["calls"].as_u64().unwrap_or_default(),
+            n as u64
+        );
         for k in ["deals", "contacts", "notes", "tasks"] {
             assert_eq!(
                 view["plan"]["counts"][k],
-                if k == "contacts" { 2 * n } else { n },
+                if matches!(k, "contacts" | "notes") {
+                    2 * n
+                } else {
+                    n
+                },
                 "{view}"
             )
         }

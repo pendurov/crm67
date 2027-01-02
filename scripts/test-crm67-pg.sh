@@ -47,6 +47,8 @@ test_runtime() {
     [[ $(find "$tmp/direct-uploads" -type f | wc -l) -eq 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM users u JOIN roles r ON r.id=u.role_id JOIN tasks t ON t.owner_id=u.id WHERE t.title='Call back' AND u.email='new-agent@test.example' AND r.builtin='manager' AND u.password_hash<>''") == 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM access_activity WHERE target_name='New Agent' AND event LIKE '%добавлен в CRM%'") == 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM notes n JOIN users u ON n.user_id=u.id WHERE n.body='Remote note' AND u.email='new-agent@test.example' AND extract(epoch FROM n.created_at)=1700000000") == 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM deal_communications c JOIN users u ON u.id=c.user_id JOIN deals d ON c.deal_id=d.id WHERE d.name='Remote order' AND c.seen_at=c.created_at AND ((c.kind='call' AND c.direction='incoming' AND c.duration_sec=42 AND c.created_at='2023-11-14 22:13:21' AND u.name='New Agent') OR (c.kind='email' AND c.direction='outgoing' AND c.subject='Quote' AND c.body='Quote attached' AND c.created_at='2023-11-14 22:13:22' AND u.name='Manager'))") == 2 ]]
     createdb signal_test
     CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
     createdb http_test

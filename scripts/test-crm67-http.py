@@ -74,6 +74,9 @@ def csv_preview():
     assert job["status"]=="planned" and job["plan"]["counts"]["deals"]==2,job
     assert not call("deals?q=CsvOne")
 
+def sql(statement, database=None):
+    return subprocess.check_output(["psql","-XAtq","-d",database or sys.argv[2],"-v","ON_ERROR_STOP=1","-c",statement]).decode().strip()
+
 def csv_finish():
     assert call("migration/plan")["counts"]["notes"]==2
     assert call("migration/start",{})["status"]=="done"
@@ -100,8 +103,6 @@ def csv_finish():
         call("migration/start",{})
         report=call("migration/report")["report"]
         assert report["ok"] and report["totals"]["dealsReused"]==(0 if fresh else 6),report
-    def sql(statement):
-        return subprocess.check_output(["psql","-XAtq","-d",sys.argv[2],"-v","ON_ERROR_STOP=1","-c",statement]).decode().strip()
     assert sql("SELECT count(*) FROM crm67_csv_source")=="0"
     assert sql("SELECT count(*) FROM deals WHERE name='Поставка столов'")=="2"
     assert sql("SELECT phone,work_phone,email FROM contacts WHERE name='Иван Вымыслов'")=="+7 (900) 000-00-02|+7 (495) 000-00-01|ivan@example.test"
@@ -655,7 +656,14 @@ with tempfile.TemporaryDirectory() as work:
         token=feed["_page"]["next_cursor"]
         assert call(feed_path+"&cursor="+token,**sync_headers)["_embedded"]["communications"][0]["text"]=="Text"
         call(feed_path+"&cursor="+token+"&filter[kind]=email",status=400,**sync_headers)
-        assert len(call(f"v4/leads/{deal}?with=communications",**sync_headers)["_embedded"]["communications"])==2
+        sql(f"UPDATE deals SET loss_reason='Historic' WHERE id={deal}", "http_test")
+        expanded=call(f"v4/leads/{deal}?with=communications,contacts,loss_reason",**sync_headers)
+        assert len(expanded["_embedded"]["communications"])==2
+        assert expanded["communications_next_before_id"] is None
+        assert expanded["_embedded"]["contacts"][0]["is_main"]
+        historical=expanded["_embedded"]["loss_reason"]
+        assert historical==[{"id":None,"name":"Historic","_links":{"self":{"href":"/api/v4/leads/loss_reasons"}}}]
+        sql(f"UPDATE deals SET loss_reason='' WHERE id={deal}", "http_test")
         events=call(f"v4/events?filter[entity_id][]={deal}&filter[type][]=sale_field_changed",**sync_headers)["_embedded"]["events"]
         assert events[0]["value_after"][0]["sale_field_value"]["sale"]==450
         assert call("v4/events?filter[type][]=lead_status_changed",**sync_headers)["_embedded"]["events"][0]["entity_type"]=="lead"

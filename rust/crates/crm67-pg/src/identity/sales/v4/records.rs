@@ -2,8 +2,8 @@
 use super::*;
 
 const DEALS:&str="SELECT d.*,s.pipeline_id,s.kind stage_kind,
- (SELECT id FROM loss_reasons WHERE crm67_lower(name)=crm67_lower(d.loss_reason) ORDER BY id LIMIT 1) reason,
- coalesce((SELECT max(created_at) FROM deal_stage_history WHERE deal_id=d.id AND to_stage_id=d.stage_id),d.created_at) entered
+ (SELECT id FROM loss_reasons WHERE crm67_lower(trim(name))=crm67_lower(nullif(trim(d.loss_reason),'')) ORDER BY position,id LIMIT 1) reason,
+ (SELECT created_at FROM deal_stage_history WHERE deal_id=d.id ORDER BY id DESC LIMIT 1) entered
  FROM deals d JOIN stages s ON s.id=d.stage_id";
 const TASKS:&str="SELECT t.*,coalesce(deal_id,contact_id,company_id) entity_id,
  CASE WHEN deal_id IS NOT NULL THEN 'leads' WHEN contact_id IS NOT NULL THEN 'contacts' WHEN company_id IS NOT NULL THEN 'companies' END entity_type,
@@ -43,13 +43,23 @@ fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
     let mut fields = vec![];
     if area == "leads" {
         if with.contains(&"contacts") {
-            embed["contacts"] = row["links"].clone()
+            let mut links = row["links"].clone();
+            if let Some(items) = links.as_array_mut()
+                && !items.iter().any(|c| c["is_main"] == true)
+            {
+                if let Some(first) = items.first_mut() {
+                    first["is_main"] = json!(true);
+                } else if let Some(id) = row["fallback_contact"].as_i64() {
+                    items.push(json!({"id":id,"is_main":true}));
+                }
+            }
+            embed["contacts"] = links;
         }
         if with.contains(&"loss_reason") {
-            embed["loss_reason"] = if row["reason"].is_null() {
+            embed["loss_reason"] = if nonempty(&row["loss_reason"]).is_null() {
                 json!([])
             } else {
-                json!([{"id":row["reason"],"name":row["loss_reason"]}])
+                json!([{"id":row["reason"],"name":row["loss_reason"],"_links":{"self":{"href":"/api/v4/leads/loss_reasons"}}}])
             }
         }
         out["price"] = row["price"].clone();
@@ -57,7 +67,11 @@ fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
         out["status_kind"] = row["stage_kind"].clone();
         out["pipeline_id"] = row["pipeline_id"].clone();
         out["loss_reason_id"] = row["reason"].clone();
-        out["status_entered_at"] = row["entered_at"].clone();
+        out["status_entered_at"] = if row["entered_at"].is_null() {
+            row["created"].clone()
+        } else {
+            row["entered_at"].clone()
+        };
         out["closed_at"] = if row["stage_kind"] == "active" {
             Value::Null
         } else {
@@ -261,6 +275,7 @@ impl Request {
         match area{
  "leads"=>extra.push_str(",floor(extract(epoch FROM x.entered))::bigint entered_at,
  (SELECT floor(extract(epoch FROM min(crm67_due(due_at))))::bigint FROM tasks WHERE deal_id=x.id AND deleted_at IS NULL AND completed_at IS NULL) closest,
+ (SELECT id FROM contacts WHERE id=x.contact_id AND deleted_at IS NULL) fallback_contact,
  ARRAY(SELECT jsonb_build_object('id',c.id,'is_main',c.id IS NOT DISTINCT FROM x.contact_id) FROM deal_contacts l JOIN contacts c ON c.id=l.contact_id WHERE l.deal_id=x.id AND c.deleted_at IS NULL ORDER BY l.created_at,c.id) links"),
  "contacts"=>extra.push_str(",ARRAY(SELECT jsonb_build_object('id',d.id) FROM deal_contacts l JOIN deals d ON d.id=l.deal_id WHERE l.contact_id=x.id AND d.deleted_at IS NULL ORDER BY d.id) links"),
  "companies"=>extra.push_str(",ARRAY(SELECT jsonb_build_object('id',d.id) FROM deals d WHERE d.company_id=x.id AND d.deleted_at IS NULL ORDER BY d.id) links"),

@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 //! The global integration key and employee credentials have different visibility.
 //! Do not run global SQL for sessions or personal tokens.
 use super::*;
@@ -148,8 +148,7 @@ impl Accounts {
                 .get("communications")
                 .cloned()
                 .unwrap_or(json!([]));
-            data["_embedded"]["communications_next_before_id"] =
-                feed["_page"]["next_before_id"].clone();
+            data["communications_next_before_id"] = feed["_page"]["next_before_id"].clone();
             (status, data)
         } else {
             r.v4_read(&parts, q).await?

@@ -656,7 +656,14 @@ with tempfile.TemporaryDirectory() as work:
         assert call("v4/leads/unsorted?filter[state]=all",**sync_headers)["_total_items"]>=1
         assert call("v4/today/report?pipeline_id=1&with=deals&"+period,**sync_headers)["total"]["revenue"]==450
         assert call("v4/today/report/compare?pipeline_id=1&"+period,**sync_headers)["metrics"]
-        assert call("v4/today/reaction?pipeline_id=1&"+period,**sync_headers)["total"]["leads"]==3
+        reaction=call("v4/today/reaction?pipeline_id=1&"+period,**sync_headers)
+        assert reaction["total"]["leads"]==3
+        assert reaction["inbox"]["received"]>=1 and reaction["inbox"]["resolved"]>=1
+        assert reaction["inbox"]["median_seconds"]>=0
+        assert set(reaction["working_hours"])==set(reaction["off_hours"])==set(reaction["total"])
+        late=next(row for row in reaction["overdue_tasks"] if row["responsible_user_id"]==1)
+        assert late["count"]>=1 and late["oldest_due_at"]==late["tasks"][0]["complete_till"]
+        assert any(t["id"]==task and t["entity_id"]==deal and t["entity_type"]=="leads" and t["overdue_seconds"]>0 for t in late["tasks"])
         assert call("v4/today/stage_times?pipeline_id=1&"+period,**sync_headers)["_embedded"]["stages"]
         feed_path=f"v4/today/communications?filter[lead_id]={deal}&limit=1"
         feed=call(feed_path,**sync_headers)

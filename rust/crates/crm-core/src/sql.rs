@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 pub(crate) mod duplicates;
+pub mod fuzzy;
 #[cfg(feature = "legacy")]
 pub mod search;
 #[cfg(feature = "legacy")]

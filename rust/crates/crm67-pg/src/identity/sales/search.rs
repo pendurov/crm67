@@ -143,6 +143,13 @@ impl Request {
             result[key] = Value::Array(rows);
             result["totals"][key] = json!(total);
         }
+        if !text.is_empty()
+            && result["totals"]
+                .as_object()
+                .is_some_and(|totals| totals.values().all(|v| v == 0))
+        {
+            self.similar_names(q, &filter, &mut result).await?;
+        }
         Ok(result)
     }
 }

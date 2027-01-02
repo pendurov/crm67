@@ -28,7 +28,7 @@ fn edge(s: &str) -> &str {
 }
 pub(crate) use index::TYPES;
 pub use index::{BATCH, index_text, pending, refresh, refresh_until};
-pub(crate) use unicode::{letter, number};
+pub(crate) use unicode::{letter, mark, number};
 
 include!("search/words.rs");
 

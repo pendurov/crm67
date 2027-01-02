@@ -7,69 +7,8 @@ use indexmap::IndexSet;
 use rusqlite::{Connection, Result};
 use std::collections::HashSet;
 
-fn swap(w: &str) -> Option<String> {
-    const EN: &str = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`";
-    const RU: &str = "йцукенгшщзхъфывапролджэячсмитьбюё";
-    for (from, to) in [(EN, RU), (RU, EN)] {
-        if w.chars().all(|c| c.is_ascii_digit() || from.contains(c)) && w.chars().any(letter) {
-            let s: String = w
-                .chars()
-                .map(|c| {
-                    from.chars()
-                        .position(|v| v == c)
-                        .and_then(|i| to.chars().nth(i))
-                        .unwrap_or(c)
-                })
-                .collect();
-            if !squash(&s).is_empty() {
-                return Some(s);
-            }
-        }
-    }
-    None
-}
-fn cyrillic(w: &str) -> String {
-    if !w.chars().any(|c| ('а'..='я').contains(&c)) {
-        return w.into();
-    }
-    w.chars()
-        .map(|c| {
-            "acekmoptxybh"
-                .find(c)
-                .and_then(|i| "асекмортхувн".chars().nth(i))
-                .unwrap_or(c)
-        })
-        .collect()
-}
-pub(super) fn distance(a: &[u16], b: &[u16], limit: usize) -> usize {
-    if a.len().abs_diff(b.len()) > limit {
-        return limit + 1;
-    }
-    let mut old = vec![0; b.len() + 1];
-    let mut prev = (0..=b.len()).collect::<Vec<_>>();
-    let mut line = old.clone();
-    for i in 1..=a.len() {
-        line[0] = i;
-        let mut best = i;
-        for j in 1..=b.len() {
-            let mut n = (prev[j] + 1)
-                .min(line[j - 1] + 1)
-                .min(prev[j - 1] + usize::from(a[i - 1] != b[j - 1]));
-            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                n = n.min(old[j - 2] + 1)
-            }
-            line[j] = n;
-            best = best.min(n);
-        }
-        if best > limit {
-            return limit + 1;
-        }
-        std::mem::swap(&mut old, &mut prev);
-        std::mem::swap(&mut prev, &mut line);
-    }
-    prev[b.len()]
-}
-
+pub(super) use crate::sql::fuzzy::distance;
+use crate::sql::fuzzy::{cyrillic, swap};
 fn quoted(s: &str) -> String {
     format!("\"{}\"", s.replace('"', "\"\""))
 }

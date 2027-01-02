@@ -1,8 +1,7 @@
-use super::{digit_variants, fold, letter, plain, space, squash, unicode, words};
+use super::{digit_variants, fold, letter, plain, space, squash, words};
 use crate::{access::messenger, sql::mask};
 use indexmap::IndexSet;
 use rusqlite::{Connection, OptionalExtension, Result, params};
-use unicode_normalization::UnicodeNormalization;
 
 // Порядок задаёт младшие четыре бита rowid в search_fts. Новые типы только в конец.
 pub(crate) const TYPES: [&str; 13] = [
@@ -21,49 +20,7 @@ pub(crate) const TYPES: [&str; 13] = [
     "company_name",
 ];
 
-pub(super) fn key(word: &str) -> String {
-    const CYR: [&str; 32] = [
-        "a", "b", "v", "g", "d", "e", "zh", "z", "i", "i", "k", "l", "m", "n", "o", "p", "r", "s",
-        "t", "u", "f", "h", "ts", "ch", "sh", "sh", "", "i", "", "e", "iu", "ia",
-    ];
-    let mut latin = String::new();
-    for c in fold(word).nfd().filter(|&c| !unicode::mark(c)) {
-        match c {
-            'а'..='я' => latin.push_str(CYR[c as usize - 'а' as usize]),
-            'a'..='z' | '0'..='9' => latin.push(c),
-            _ => {}
-        }
-    }
-    let s = latin
-        .replace("sch", "sh")
-        .replace("ch", "%")
-        .replace("ph", "f")
-        .replace("kh", "h")
-        .replace("ck", "k");
-    let mut t = String::new();
-    for (i, c) in s.char_indices() {
-        match c {
-            'c' if s[i + 1..].starts_with(['e', 'i', 'y']) => t.push('s'),
-            'c' | 'q' => t.push('k'),
-            'x' => t.push_str("ks"),
-            'w' => t.push('v'),
-            _ => t.push(c),
-        }
-    }
-    let mut k = String::new();
-    for c in t
-        .replace("tz", "ts")
-        .replace(['y', 'j'], "i")
-        .replace('%', "ch")
-        .chars()
-    {
-        if !k.ends_with(c) {
-            k.push(c)
-        }
-    }
-    k
-}
-
+pub(super) use crate::sql::fuzzy::key;
 pub fn index_text(values: &[&str], name: Option<&str>) -> String {
     let parts = values
         .iter()

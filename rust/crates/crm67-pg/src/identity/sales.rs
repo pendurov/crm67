@@ -25,6 +25,7 @@ fn can(user: &User, right: Right) -> bool {
 }
 
 mod changes;
+mod matching;
 mod search;
 #[derive(Default)]
 struct Selection<'a> {
@@ -35,6 +36,7 @@ struct Selection<'a> {
     pipeline: Option<i64>,
     stage: Option<i64>,
     search: &'a str,
+    candidates: bool,
     global: Option<&'a search::Search>,
     deleted: bool,
     count: bool,
@@ -109,6 +111,7 @@ impl Request {
             pipeline,
             stage,
             search,
+            candidates,
             global,
             deleted,
             count,
@@ -235,7 +238,16 @@ impl Request {
         if let Some(filter) = global {
             filter.apply(kind, &mut constraints, &mut doc);
         }
-        if !search.is_empty() && !(kind == Kind::Deal && params.is_some()) {
+        if candidates {
+            let fields = match kind {
+                Kind::Deal => "e.name",
+                Kind::Contact => {
+                    "e.name||' '||e.phone||' '||e.work_phone||' '||e.email||' '||e.email2||' '||e.email3"
+                }
+                Kind::Company => "e.name||' '||e.phone||' '||e.email||' '||e.email2||' '||e.email3",
+            };
+            constraints.push_str(&format!(" AND crm67_grams({fields}) && crm67_grams($9)"));
+        } else if !search.is_empty() && !(kind == Kind::Deal && params.is_some()) {
             // Hidden phones and email addresses must not become searchable through result counts.
             if !details {
                 return Ok((vec![], 0));
@@ -268,7 +280,7 @@ impl Request {
         } else {
             "e.id"
         };
-        let total = if count {
+        let total = if count && !candidates {
             "count(*) OVER()"
         } else {
             "0::bigint"

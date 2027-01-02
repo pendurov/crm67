@@ -11,6 +11,8 @@ use crate::migration::{
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::PathBuf};
 use tokio::sync::Mutex;
 
+const STALE: &str = "Состояние переезда изменилось";
+const RENEW: &str = "/api/migration/token";
 const EXPIRED: &str = "Подключение истекло. Обновите подключение и повторите построение плана";
 struct Session {
     job: i64,
@@ -116,19 +118,89 @@ impl Direct {
         let mut guard = self.current.lock().await;
         let view = db.remote_source(h, &url, overview).await?;
         let job = view["id"].as_i64().ok_or("Состояние переезда изменилось")?;
-        *guard = Some(Session {
+        self.install(&mut guard, job, source, cancel);
+        Ok(reply(201, view))
+    }
+
+    fn install(&self, guard: &mut Option<Session>, job: i64, source: Source, cancel: Cancel) {
+        let source = Arc::new(source);
+        let expires = Arc::downgrade(&source);
+        if let Some(old) = guard.replace(Session {
             job,
-            source: Arc::new(source),
+            source,
             cancel,
-        });
+        }) {
+            old.cancel.cancel();
+        }
         let current = Arc::downgrade(&self.current);
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(3600)).await;
             if let Some(state) = current.upgrade() {
-                forget(&state, job).await;
+                let mut guard = state.lock().await;
+                // The same job may have renewed its credentials while this timer slept.
+                if guard
+                    .as_ref()
+                    .is_some_and(|s| expires.ptr_eq(&Arc::downgrade(&s.source)))
+                    && let Some(s) = guard.take()
+                {
+                    s.cancel.cancel();
+                }
             }
         });
-        Ok(reply(201, view))
+    }
+
+    async fn renew(&self, db: &Accounts, h: &HeaderMap, b: &Value) -> Result<Response> {
+        let Ok(_slot) = self.export.try_lock() else {
+            return Ok(error(409, "Уже идёт загрузка"));
+        };
+        let Some(job) = db.remote_job(h, &Method::POST, RENEW).await? else {
+            return Ok(error(409, STALE));
+        };
+        if job["id"] != b["jobId"] || job["accountUrl"] != b["accountUrl"] {
+            return Ok(error(409, STALE));
+        }
+        let url = job["accountUrl"].as_str().ok_or(STALE)?;
+        let secret = b["token"].as_str().unwrap_or_default().trim();
+        if !amo_client::token_text(secret) {
+            return Ok(refused(Error::BadToken));
+        }
+        if job["source"] == "bitrix24"
+            && bitrix_client::webhook_origin(secret).as_deref().ok() != Some(url)
+        {
+            return Ok(error(400, "Нужен вебхук того же портала Битрикс24"));
+        }
+        let cancel = Cancel::default().until(Duration::from_secs(3600));
+        let source = match Source::new(url, secret, None, cancel.clone()) {
+            Ok(s) => s,
+            Err(e) => return Ok(refused(e)),
+        };
+        self.check_and_install(db, h, job, source, cancel).await
+    }
+
+    async fn check_and_install(
+        &self,
+        db: &Accounts,
+        h: &HeaderMap,
+        job: Value,
+        source: Source,
+        cancel: Cancel,
+    ) -> Result<Response> {
+        match tokio::time::timeout(Duration::from_secs(90), source.check()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Ok(refused(e)),
+            Err(_) => {
+                return Ok(error(
+                    504,
+                    "Не удалось получить данные из другой CRM. Повторите попытку",
+                ));
+            }
+        }
+        let mut guard = self.current.lock().await;
+        if db.remote_job(h, &Method::POST, RENEW).await?.as_ref() != Some(&job) {
+            return Ok(error(409, STALE));
+        }
+        self.install(&mut guard, job["id"].as_i64().ok_or(STALE)?, source, cancel);
+        Ok(ok(job))
     }
     pub(super) async fn handle(
         &self,
@@ -138,8 +210,31 @@ impl Direct {
         path: &str,
         b: &Value,
     ) -> Result<Option<Response>> {
+        if m == Method::GET && path == "/api/migration" {
+            if h.contains_key(header::AUTHORIZATION) {
+                return Err("Нет прав".into());
+            }
+            let read = Declaration::signed_in().with_handler(());
+            let mut view = db
+                .request(h, m, path, "local", &read)
+                .await?
+                .migration_view(&[])
+                .await?;
+            if view["overview"]["direct"] == true {
+                view["needsToken"] = json!(
+                    !self
+                        .current
+                        .lock()
+                        .await
+                        .as_ref()
+                        .is_some_and(|s| view["id"] == s.job && s.cancel.check().is_ok())
+                );
+            }
+            return Ok(Some(ok(view)));
+        }
         if m == Method::POST {
             match path {
+                RENEW => return self.renew(db, h, b).await.map(Some),
                 "/api/migration/connect" => return self.connect(db, h, b).await.map(Some),
                 "/api/migration/start" | "/api/migration/cancel" => {
                     let view = db.relocation(h, m, path, b, None).await?;
@@ -721,12 +816,43 @@ async fn direct_postgres() -> Result<()> {
             None,
         )
         .await?;
-    let rest = Fake::new(data[12..].iter().map(Answer::json)).await;
+    let direct = Direct::default();
+    let wrong = json!({"jobId":before["id"],"accountUrl":bitrix,"token":"https://other.bitrix24.ru/rest/7/secret/"});
+    assert_eq!(direct.renew(&db, &h, &wrong).await?.status(), 400);
+    assert_eq!(
+        direct
+            .renew(
+                &db,
+                &h,
+                &json!({"jobId":0,"accountUrl":bitrix,"token":hook})
+            )
+            .await?
+            .status(),
+        409
+    );
+    assert!(direct.current.lock().await.is_none());
+    let rest = Fake::new(
+        [Answer::json(&data[0])]
+            .into_iter()
+            .chain(data[12..].iter().map(Answer::json)),
+    )
+    .await;
     let mut client =
         bitrix_client::BitrixClient::new(bitrix, hook, Duration::from_secs(8), Cancel::default())?;
     client.set_test_net(rest.net(&[]));
-    let raw = download(Some(&Source::Bitrix(client)), &before, &db, &h).await?;
-    assert_eq!(rest.seen().len(), data.len() - 12);
+    let response = direct
+        .check_and_install(
+            &db,
+            &h,
+            before.clone(),
+            Source::Bitrix(client),
+            Cancel::default(),
+        )
+        .await?;
+    assert_eq!(response.status(), 200);
+    let src = direct.current.lock().await.as_ref().unwrap().source.clone();
+    let raw = download(Some(&src), &before, &db, &h).await?;
+    assert_eq!(rest.seen().len(), data.len() - 12 + 1);
     let snapshot: crm_core::migration_csv::Model = serde_json::from_slice(&raw)?;
     let notes = &snapshot.pipelines[0].deals[0].notes;
     assert_eq!(notes.len(), 1, "{notes:?}");

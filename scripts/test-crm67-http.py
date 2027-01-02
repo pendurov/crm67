@@ -65,6 +65,7 @@ def csv_preview():
     source_csv(status=409)
     call("migration/cancel",{})
     assert call("migration")["status"]=="cancelled"
+    call("migration/token",dict(jobId=1,token="bad"),status=409)
     source_csv()
     call("migration/start",{},status=409)
     call("migration/settings",dict(pipelines=[dict(id=123)]),"PUT",400)
@@ -530,6 +531,7 @@ with tempfile.TemporaryDirectory() as work:
         call("migration",status=403)
         source_csv(status=403)
         call("migration/connect",dict(url="invalid",token="bad"),status=403)
+        call("migration/token",dict(jobId=1,token="bad"),status=403)
         call("trash/expiring",status=403)
         call("trash/purge",dict(confirm=True,items=[]),status=403)
         call("settings/message-templates",status=403)

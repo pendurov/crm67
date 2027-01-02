@@ -327,7 +327,7 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     {
         return respond(export::csv(app.clone(), h, file).await);
     }
-    if path.starts_with("/api/migration/") {
+    if path == "/api/migration" || path.starts_with("/api/migration/") {
         match Box::pin(app.direct.handle(&app.db, &h, &method, path, &data)).await {
             Ok(Some(r)) => return r,
             Err(e) => return respond(Err(e)),

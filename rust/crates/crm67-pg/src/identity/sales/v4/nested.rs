@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 //! Indexed status pairs are OR'ed per side. Different sides and fields intersect.
 use super::*;
 use std::collections::BTreeMap;
@@ -9,11 +9,33 @@ struct Pair {
 }
 #[derive(Default)]
 pub(super) struct Nested {
+    contacts: Vec<i64>,
+    companies: Vec<i64>,
     stages: BTreeMap<(&'static str, i64), Pair>,
     fields: serde_json::Map<String, Value>,
 }
 impl Nested {
     pub(super) fn take(&mut self, area: &str, key: &str, v: &str) -> Result<bool> {
+        if area == "leads" {
+            for (base, ids) in [
+                ("filter[contact_id]", &mut self.contacts),
+                ("filter[company_id]", &mut self.companies),
+            ] {
+                if let Some(tail) = key.strip_prefix(base) {
+                    if !tail.is_empty()
+                        && tail != "[]"
+                        && !tail
+                            .strip_prefix('[')
+                            .and_then(|s| s.strip_suffix(']'))
+                            .is_some_and(|s| s.parse::<usize>().is_ok())
+                    {
+                        return Err(BAD.into());
+                    }
+                    ids.push(number(v)?);
+                    return Ok(true);
+                }
+            }
+        }
         if area == "leads"
             && let Some(s) = key.strip_prefix("filter[custom_fields][")
         {
@@ -59,6 +81,15 @@ impl Nested {
         Ok(true)
     }
     pub(super) fn apply(self, data: &mut Value, conditions: &mut Vec<String>) {
+        if !self.contacts.is_empty() {
+            data["linked_contacts"] = json!(self.contacts);
+            let ids = "SELECT value::bigint FROM jsonb_array_elements_text($1::text::jsonb->'linked_contacts')";
+            conditions.push(format!("(x.contact_id IN ({ids}) OR x.id IN (SELECT deal_id FROM deal_contacts WHERE contact_id IN ({ids})))"));
+        }
+        if !self.companies.is_empty() {
+            data["linked_companies"] = json!(self.companies);
+            conditions.push("x.company_id IN (SELECT value::bigint FROM jsonb_array_elements_text($1::text::jsonb->'linked_companies'))".into());
+        }
         for side in ["current", "value_after", "value_before"] {
             let mut ids = Vec::new();
             let mut pipes = Vec::new();

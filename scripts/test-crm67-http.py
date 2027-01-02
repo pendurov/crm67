@@ -680,6 +680,19 @@ with tempfile.TemporaryDirectory() as work:
         assert again["stage_path"][-1]["status_id"]==1
         assert next(t["visits"] for t in again["stage_times"] if t["status_id"]==1)>=2
         cookie = owner
+        call(f"deals/{deal}/contacts",dict(contact_id=other_contact),status=201)
+        call(f"deals/{deal}",dict(company_id=twin),"PATCH")
+        cookie=""
+        by_customer=f"filter[id]={deal}&filter[company_id][]={twin}&filter[contact_id][0]=999999&filter[contact_id][1]={other_contact}"
+        assert call("v4/leads?with_total=1&"+by_customer,**filter_headers)["_total_items"]==1
+        assert call("v4/today/aggregate?entity=leads&group_by[]=company_id&"+by_customer,**filter_headers)["_total"]["count"]==1
+        assert call(f"v4/leads?filter[id]={deal}&filter[contact_id]={contact}",**filter_headers)["_embedded"]["leads"][0]["id"]==deal
+        call(f"v4/leads?filter[id]={deal}&filter[company_id]=999999",**filter_headers,status=204)
+        call(f"v4/leads?filter[id]={deal}&filter[contact_id][]=999999",**filter_headers,status=204)
+        call("v4/leads?filter[contact_id][bad]=1",**filter_headers,status=400)
+        cookie=owner
+        call(f"deals/{deal}/contacts/{other_contact}",method="DELETE")
+        call(f"deals/{deal}",dict(company_id=None),"PATCH")
         call(api_keys+"/"+str(reader["id"]),method="DELETE")
         call("v1/deals",**read_headers,status=401)
         key = call("me/keys", dict(kind="personal", name="Read"), status=201)

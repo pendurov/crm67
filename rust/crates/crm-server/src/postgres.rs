@@ -503,7 +503,13 @@ async fn dispatch(
         let mut req = db
             .request(&session, &Method::GET, "/api/me", "local", &read)
             .await?;
-        return Ok(cookie(ok(req.profile().await?), &token));
+        return Ok(cookie(
+            reply(
+                if invite.is_some() { 201 } else { 200 },
+                req.profile().await?,
+            ),
+            &token,
+        ));
     }
     if m == Method::POST && resource == "logout" {
         db.logout(h).await?;
@@ -1511,7 +1517,7 @@ async fn admin(
     let number = |raw: &str| raw.parse::<i64>().map_err(|_| "Проверьте номер");
     let name = field("name");
     match (m, parts) {
-        (&Method::POST, ["invites"]) => Ok(ok(db.create_invite(h, b).await?)),
+        (&Method::POST, ["invites"]) => Ok(reply(201, db.create_invite(h, b).await?)),
         (&Method::DELETE, ["invites", id]) => {
             db.revoke_invite(h, number(id)?).await?;
             Ok(ok(json!({"ok":true})))

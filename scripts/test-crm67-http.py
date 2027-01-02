@@ -30,7 +30,7 @@ def call(path, body=None, method=None, status=None, **headers):
         create = body is not None and method in (None, "POST") and (path in {
             "deals","tasks","contacts","companies","pipelines","stages","custom-fields",
             "pipeline-groups","roles","users","user-groups","inbox","entities/bulk-task","deals/quick"}
-            or path.startswith("entity-notes/")
+            or path == "invites" or path.startswith(("invite/", "entity-notes/"))
             or (path.startswith("tasks/") and path.endswith("/checklist"))
             or (path.startswith("deals/") and path.endswith(("/notes", "/communications"))))
         status = 201 if create else 200

@@ -36,6 +36,7 @@ export function postgresFixture(env) {
       let statement = sql
         .trim()
         .replace(/;$/, '')
+        .replaceAll("datetime('now')", 'now()')
         .replaceAll("datetime('now',?)", "to_char((now()+?::interval) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')")
         .replaceAll(/datetime\('now','(-?\d+ (?:days?|hours?))'\)/g, "now()+interval '$1'")
         .replaceAll('SELECT 1+max(coalesce(', 'SELECT 1+greatest(coalesce(')
@@ -47,7 +48,8 @@ export function postgresFixture(env) {
           return `:'v${i}'`;
         });
       if (i !== values.length) throw Error('Parameter mismatch: ' + sql);
-      const insert = /^insert into /i.test(statement);
+      const insert = /^insert into /i.test(statement) &&
+        !/^insert into (sessions|user_pipelines|deal_contacts|app_settings|custom_field_values)\b/i.test(statement);
       if (insert && !/ returning /i.test(statement)) statement += ' RETURNING id';
       if (!write || insert)
         statement = 'WITH result AS (' + statement + ") SELECT coalesce(json_agg(result),'[]') FROM result";
@@ -56,7 +58,7 @@ export function postgresFixture(env) {
         input: statement + ';',
         encoding: 'utf8',
       });
-      if (write) return { lastInsertRowid: insert ? JSON.parse(output)[0].id : undefined };
+      if (write) return { lastInsertRowid: insert ? JSON.parse(output)[0]?.id : undefined };
       const rows = JSON.parse(output);
       return scalar ? rows.map(r => Object.values(r)[0]) : rows;
     }
@@ -76,5 +78,5 @@ export function postgresFixture(env) {
       },
     };
   }
-  return { prepare, plans };
+  return { prepare, plans, exec: sql => prepare(sql).run() };
 }

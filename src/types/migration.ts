@@ -42,6 +42,7 @@ export type MigrationPlan = {
     fileBytes: number;
     tasks: number;
     notes: number;
+    calls?: number;
   };
   merges: Merge[];
   nameConflicts: NameConflict[];
@@ -88,6 +89,14 @@ export type MigrationReport = Pick<
   report: {
     pipelines?: ReportEntry[];
     loose?: ReportEntry | null;
-    totals?: { users?: number; contacts: number; merged: number; deals: number; companies: number; failed: number };
+    totals?: {
+      calls?: number;
+      users?: number;
+      contacts: number;
+      merged: number;
+      deals: number;
+      companies: number;
+      failed: number;
+    };
   };
 };

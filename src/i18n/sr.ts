@@ -2775,6 +2775,7 @@ const sr: Record<string, string> = {
   'CSV должен содержать заголовок и хотя бы одну строку': 'CSV mora da sadrži zaglavlje i bar jedan red',
   'Email нового контакта': 'Imejl novog kontakta',
   'Проверьте почту и роль новых сотрудников': 'Proverite imejl adrese i uloge novih zaposlenih',
+  'Звонков в истории сделок: {0}': 'Pozivi u istoriji poslova: {0}',
   'Новых сотрудников в плане: {0}': 'Novi zaposleni u planu: {0}',
   'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».': 'Kreirano naloga: {0}. Postavite lozinke u odeljku „Korisnici“.',
   'Email уже используется': 'Imejl se već koristi',

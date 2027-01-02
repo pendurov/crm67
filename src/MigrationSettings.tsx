@@ -729,6 +729,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
               4: sizeText(p.counts.fileBytes),
             })}
       </p>
+      {!!p.counts.calls && <p>{t('Звонков в истории сделок: {0}', { 0: num(p.counts.calls) })}</p>}
       {!!p.counts.users && <p>{t('Новых сотрудников в плане: {0}', { 0: num(p.counts.users) })}</p>}
       {leads && (
         <p className="migration-hint">
@@ -981,6 +982,7 @@ export function ReportView({
               {totals.failed! > 0 && ` ${t('Воронок с ошибкой: {0}.', { 0: num(totals.failed) })}`}
             </p>
 
+            {!!totals.calls && <p>{t('Звонков в истории сделок: {0}', { 0: num(totals.calls) })}</p>}
             {!!totals.users && (
               <p>
                 {t('Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».', { 0: num(totals.users) })}

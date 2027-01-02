@@ -350,7 +350,7 @@ const REPORT = {
   error: '',
   seenAt: null,
   report: {
-    totals: { deals: 100, contacts: 90, companies: 20, merged: 5, failed: 0, filesFailed: 2 },
+    totals: { calls: 3, users: 2, deals: 100, contacts: 90, companies: 20, merged: 5, failed: 0, filesFailed: 2 },
     pipelines: [
       {
         id: 1,
@@ -379,6 +379,8 @@ test('done: отчёт со сверкой, склейками, воронкам
   const out = html(job('done', { hasReport: true }), { report: REPORT });
   assert.match(out, /Перенесено 90 контактов, найдено и склеено 5 дублей/);
   assert.match(out, /Сверка по воронкам/);
+  assert.match(out, /Звонков в истории сделок: 3/);
+  assert.match(out, /Создано учётных записей: 2/);
   assert.match(out, /расходится/);
   assert.match(out, /сходится/);
   assert.match(out, /href="\/companies\/31"/);
@@ -516,7 +518,13 @@ test('прямой переезд в CRM 67 ограничивает выбор 
     create.users[2] = { pick: 'create', roleId: '' };
     assert.match(html(j, { draft: create }), /Роль по умолчанию/);
     assert.deepEqual(S.payloadOf(create, j).users[2], { mode: 'create' });
-    const planned = job('planned', { source, overview: j.overview, settings: S.payloadOf(create, j), plan: { ...PLAN, counts: { ...PLAN.counts, users: 1 } } });
+    const planned = job('planned', {
+      source,
+      overview: j.overview,
+      settings: S.payloadOf(create, j),
+      plan: { ...PLAN, counts: { ...PLAN.counts, users: 1, calls: 7 } },
+    });
+    assert.match(html(planned), /Звонков в истории сделок: 7/);
     assert.match(html(planned), /Новых сотрудников в плане: 1/);
     assert.match(html(j), /без файлов/);
     const saved = { ...j, settings: { ...data, pipelines: [], loose: true, files: 'all' } };

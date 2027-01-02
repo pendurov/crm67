@@ -2784,6 +2784,7 @@ const en: Record<string, string> = {
   'CSV должен содержать заголовок и хотя бы одну строку': 'A CSV must contain a header and at least one row',
   'Email нового контакта': 'New contact email',
   'Проверьте почту и роль новых сотрудников': 'Check email addresses and roles for new employees',
+  'Звонков в истории сделок: {0}': 'Calls in deal history: {0}',
   'Новых сотрудников в плане: {0}': 'New employees in the plan: {0}',
   'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».': 'Accounts created: {0}. Set passwords in Users.',
   'Email уже используется': 'The email is already in use',

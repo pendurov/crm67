@@ -65,6 +65,7 @@ pub(super) async fn file(db: &Accounts, h: &HeaderMap, name: &str) -> Result<Res
             (header::CONTENT_TYPE, mime),
             (header::CACHE_CONTROL, "private, no-store"),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (header::CONTENT_SECURITY_POLICY, "sandbox"),
         ],
         data,
     )

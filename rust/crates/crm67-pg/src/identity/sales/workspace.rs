@@ -208,7 +208,7 @@ impl Accounts {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
         }
-        let route = Declaration::signed_in().with_handler(());
+        let route = Declaration::personal().with_handler(());
         let mut req = self
             .request(h, &Method::POST, "/api/me", "local", &route)
             .await?;
@@ -410,6 +410,11 @@ impl Accounts {
             .request(h, method, "/api/me/custom-skin", "local", &route)
             .await?;
         if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        if let Err(e) = &r.authentication().outcome
+            && e.status == 403
+        {
             return Err("Нет прав".into());
         }
         Ok(r.user().ok_or("Нужен вход")?.id)

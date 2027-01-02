@@ -5,7 +5,7 @@ impl Accounts {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
         }
-        let route = Declaration::signed_in().with_handler(());
+        let route = Declaration::personal().with_handler(());
         let mut r = self
             .request(h, &Method::POST, "/api/me", "local", &route)
             .await?;

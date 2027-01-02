@@ -133,7 +133,8 @@ fn key_read(path: &str) -> bool {
     };
     match resource.split('/').collect::<Vec<_>>().as_slice() {
         ["deals" | "companies" | "contacts" | "tasks" | "pipelines" | "stages" | "me"]
-        | ["deals", "board"] => true,
+        | ["deals", "board"]
+        | ["me", "custom-skin"] => true,
         ["deals" | "companies" | "contacts" | "tasks", id] => {
             id.parse::<i64>().is_ok_and(|n| n > 0)
         }
@@ -210,6 +211,27 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         );
     }
     if let Some(path) = parts.uri.path().strip_prefix("/api/attachments/") {
+        if let Some(rule) = crm_core::access::route::browser_route(&method, parts.uri.path()) {
+            match app
+                .db
+                .request(&h, &method, parts.uri.path(), "local", rule)
+                .await
+            {
+                Ok(req) => {
+                    if let Err(e) = &req.authentication().outcome {
+                        return error(
+                            e.status,
+                            if e.status == 401 {
+                                "Нужен вход в систему"
+                            } else {
+                                "Нет прав на это действие"
+                            },
+                        );
+                    }
+                }
+                Err(e) => return respond(Err(e)),
+            }
+        }
         return respond(files::serve(&app.db, &h, &method, path, body, None).await);
     }
     if method == Method::POST && parts.uri.path().trim_end_matches('/') == "/api/migration/csv" {
@@ -536,6 +558,18 @@ async fn dispatch(
     if req.user().is_none() || (h.contains_key(header::AUTHORIZATION) && !req.personal_key()) {
         return Ok(error(401, "Нужен вход в систему"));
     }
+    if let Some(rule) = crm_core::access::route::browser_route(m, path)
+        && !req.authorized(m, rule)?
+    {
+        if let Some(id) = resource
+            .strip_prefix("deals/")
+            .and_then(|v| v.split('/').next())
+            .and_then(|v| v.parse::<i64>().ok())
+        {
+            req.require_visible(Kind::Deal, id).await?;
+        }
+        return Ok(error(403, "Нет прав на это действие"));
+    }
     if resource == "me/keys" {
         if m == Method::GET {
             return Ok(ok(req.keys().await?));
@@ -569,7 +603,11 @@ async fn dispatch(
             ))
     {
         drop(req);
-        return Ok(ok(db.preference(h, resource, b).await?));
+        let value = db.preference(h, resource, b).await?;
+        if resource == "me/presence" {
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
+        return Ok(ok(value));
     }
     let parts = resource.split('/').collect::<Vec<_>>();
     if let ["import", "plans" | "help", ..] = parts.as_slice() {

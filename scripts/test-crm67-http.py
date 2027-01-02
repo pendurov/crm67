@@ -218,7 +218,7 @@ with tempfile.TemporaryDirectory() as work:
             assert call("me")["ping_days"]==days
         for days in [0,31,1.5,"2"]:
             call("me/ping-days",dict(days=days),"PUT",status=400)
-        call("me/presence", {})
+        call("me/presence", {},status=204)
         assert call("settings", dict(name="Test CRM"), "PATCH")["name"] == "Test CRM"
         call("settings", dict(currency="invalid"), "PATCH", status=400)
         company = call("companies", dict(name="Test"))["id"]

@@ -145,6 +145,12 @@ test('гость: все маршруты записи с правом — 403, 
   const bad = [];
   for (const route of withRight) {
     const r = await call(guest, route.method === 'ALL' ? 'POST' : route.method, fill(route.path), {});
+    if (db.plans && /^\/api\/(maintenance|updates)\//.test(route.path)) {
+      // The managed build removes these handlers for every role, including the owner.
+      assert.equal(r.status, 404, key(route));
+      assert.equal((await call(owner, route.method, fill(route.path), {})).status, 404, key(route));
+      continue;
+    }
     if (r.status !== 403 || JSON.stringify(r.body) !== JSON.stringify(DENIED))
       bad.push(`${key(route)}: ${r.status} ${JSON.stringify(r.body).slice(0, 80)}`);
   }

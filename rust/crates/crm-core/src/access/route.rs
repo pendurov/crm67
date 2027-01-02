@@ -151,6 +151,63 @@ impl<H> Declared<H> {
         }
     }
 }
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+// Shared browser declarations. Literal paths such as deals/bulk take precedence over deals/:id.
+pub fn browser_route(method: &Method, path: &str) -> Option<&'static Declared<()>> {
+    struct Rule {
+        method: &'static str,
+        segments: Vec<&'static str>,
+        gate: Declared<()>,
+    }
+    static RULES: std::sync::LazyLock<Vec<Rule>> = std::sync::LazyLock::new(|| {
+        let lines: Vec<&str> =
+            serde_json::from_str(include_str!("../../fixtures/declarations.json"))
+                .expect("route declarations");
+        let mut rules = Vec::new();
+        for line in lines {
+            let (left, rhs) = line.split_once(" → ").expect("route");
+            let (method, pattern) = left.split_once(' ').expect("method");
+            let (mode, tail) = rhs.split_once(' ').unwrap_or((rhs, ""));
+            let rights = || {
+                tail.split_whitespace()
+                    .map(|s| Right::parse(s).expect("known right"))
+                    .collect::<Vec<_>>()
+            };
+            let gate = match (mode, tail) {
+                ("signed", "") => Declaration::signed_in(),
+                ("signed", "личное") => Declaration::personal(),
+                ("need", _) => Declaration::need(&rights()),
+                ("any", _) => Declaration::need_any(&rights()),
+                ("open" | "key", _) => continue,
+                _ => panic!("invalid declaration {line}"),
+            };
+            rules.push(Rule {
+                method,
+                segments: pattern.split('/').collect(),
+                gate: gate.with_handler(()),
+            });
+        }
+        rules.sort_by_key(|r| r.segments.iter().filter(|s| s.starts_with(':')).count());
+        rules
+    });
+    let segments = path.trim_end_matches('/').split('/').collect::<Vec<_>>();
+    RULES
+        .iter()
+        .find(|r| {
+            r.method == method.as_str()
+                && r.segments.len() == segments.len()
+                && r.segments.iter().zip(&segments).all(|(p, s)| {
+                    p == s
+                        || (p.starts_with(':')
+                            && !s.is_empty()
+                            && p.split_once('.').is_none_or(|(_, ext)| {
+                                s.rsplit_once('.').is_some_and(|(_, v)| v == ext)
+                            }))
+                })
+        })
+        .map(|r| &r.gate)
+}
+
 #[cfg(feature = "legacy")]
 #[cfg(test)]
 mod tests {

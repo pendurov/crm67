@@ -176,7 +176,7 @@ impl Accounts {
         } else {
             None
         };
-        let mut authentication = auth::authenticate_using(
+        let authentication = auth::authenticate_using(
             h,
             path,
             ip,
@@ -207,7 +207,22 @@ impl Accounts {
                 Ok(Some(employee_row(&r)?))
             },
         )?;
-        let allowed = match &authentication.outcome {
+        let mut req = Request { tx, authentication };
+        if req.authentication.outcome.is_ok() && !req.authorized(method, route)? {
+            req.authentication.outcome = Err(crm_core::error(403, "Нет прав на это действие"));
+        }
+        Ok(req)
+    }
+}
+
+pub struct Request {
+    tx: Transaction<'static, Postgres>,
+    authentication: auth::Authentication,
+}
+
+impl Request {
+    pub fn authorized<H>(&self, method: &Method, route: &Declared<H>) -> Result<bool> {
+        Ok(match &self.authentication.outcome {
             Ok(Principal::Employee { user: u, via, .. }) => {
                 let role = Role::from_row(
                     u.role_id,
@@ -227,21 +242,9 @@ impl Accounts {
                 matches!(route.auth_route(), auth::Route::ApiKey(_))
             }
             Ok(Principal::Anonymous) => matches!(route.auth_route(), auth::Route::Open),
-            Err(_) => true,
-        };
-        if !allowed {
-            authentication.outcome = Err(crm_core::error(403, "Нет прав на это действие"))
-        }
-        Ok(Request { tx, authentication })
+            Err(_) => false,
+        })
     }
-}
-
-pub struct Request {
-    tx: Transaction<'static, Postgres>,
-    authentication: auth::Authentication,
-}
-
-impl Request {
     pub fn authentication(&self) -> &auth::Authentication {
         &self.authentication
     }

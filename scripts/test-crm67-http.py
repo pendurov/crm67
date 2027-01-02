@@ -146,12 +146,19 @@ def transfer(path, data=None, status=200, name="Test%20file.txt"):
 
 
 deliveries = []
+file_expiries=[]
 class Receiver(http.server.BaseHTTPRequestHandler):
+    def log_request(self,code="-",size="-"):
+        # Never include short-lived signed URLs in test output.
+        if not self.path.startswith("/hook/files/"):
+            super().log_request(code,size)
+
     def do_GET(self):
         if self.path.startswith("/hook/files/att-1?"):
             q=parse_qs(urlsplit(self.path).query)
             expires=q["expires"][0]
             assert 0<int(expires)-time.time()<=301
+            file_expiries.append(int(expires))
             data=f"crm67-file\nproject\natt-1\n{expires}".encode()
             assert q["signature"][0]==hmac.new(ht["secret"].encode(),data,hashlib.sha256).hexdigest()
         else:
@@ -1406,10 +1413,22 @@ with tempfile.TemporaryDirectory() as work:
         with_file=dict(event,external_id="ht-file",attachments=[dict(file,id="att-1",url="https://expired.invalid/test")])
         got=call("v1/messages",with_file,status=201,**ht_auth)
         media_path=f"communications/{got['id']}/files/0"
-        conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
-        conn.request("GET","/api/"+media_path,headers={"Cookie":cookie})
-        assert conn.getresponse().read()==b"sample"
-        conn.close()
+        call(media_path,status=401,Cookie="")
+        assert not file_expiries
+        for attempt in range(2):
+            # Reopen the original message from history. Only CRM sees the signed upstream URL.
+            history=call(f"inbox/{got['inbox_lead_id']}/communications")
+            row=next(item for item in history if item["id"]==got["id"])
+            assert row["external_files"]==[dict(n=0,name="sample.mp3",mime="audio/mpeg",size=6)]
+            assert "att-1" not in str(row) and "expired.invalid" not in str(row)
+            if attempt:
+                time.sleep(1.05)
+            conn=http.client.HTTPConnection("127.0.0.1",port,timeout=10)
+            conn.request("GET","/api/"+media_path,headers={"Cookie":cookie})
+            response=conn.getresponse()
+            assert response.status==200 and response.read()==b"sample"
+            conn.close()
+        assert len(file_expiries)==2 and file_expiries[1]>file_expiries[0]
         manager=hosted+"/project/channels"
         cookie=delegate
         call(manager,dict(action="list"),status=403)

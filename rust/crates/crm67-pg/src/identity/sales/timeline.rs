@@ -191,7 +191,20 @@ impl Request {
         }
         item["activity"] = json!(events);
         item["activity_total"] = json!(n);
-        item["tasks"] = json!([]);
+        let args =
+            std::collections::HashMap::from([(format!("{}_id", kind.names().1), id.to_string())]);
+        item["tasks"] = json!(self.task_page(0, 200, &args).await?.0);
+        item["company_name"] = Value::Null;
+        item["contact_name"] = Value::Null;
+        if kind == Kind::Contact
+            && let Some(company) = item["company_id"].as_i64()
+            && let Some(co) = self
+                .sales_rows(Kind::Company, 0, 1, Some(company))
+                .await?
+                .pop()
+        {
+            item["company_name"] = co["name"].clone();
+        }
         if kind != Kind::Deal {
             let mut entries = Vec::new();
             if notes {
@@ -206,7 +219,43 @@ impl Request {
                     entries.push(row);
                 }
             }
+            item["timeline_notes"] = json!(entries);
             item["notes"] = Value::Array(entries);
+            let owners = self.people().await?;
+            let u = self.user().ok_or("Нет прав")?;
+            let pipelines = u.pipeline_ids.clone();
+            let base = can(u, SECTION_BASE);
+            let actor = u.id;
+            let guest = u.role_kind == "guest";
+            let deals:String=query_scalar("SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]')::text FROM (
+                SELECT d.id,d.name,d.price,d.stage_id,s.pipeline_id,s.name stage_name,s.kind stage_kind
+                FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.deleted_at IS NULL
+                AND ($1::bigint[] IS NULL OR d.owner_id=ANY($1)) AND ($2::bigint[] IS NULL OR s.pipeline_id=ANY($2))
+                AND CASE WHEN $3 THEN d.company_id=$4 ELSE d.contact_id=$4 OR EXISTS(SELECT FROM deal_contacts dc WHERE dc.deal_id=d.id AND dc.contact_id=$4) END
+                ORDER BY d.id DESC LIMIT 200) x").bind(&owners).bind(&pipelines).bind(kind==Kind::Company).bind(id).fetch_one(&mut *self.tx).await?;
+            item["deals"] = serde_json::from_str(&deals)?;
+            if kind == Kind::Company {
+                let clients:String=query_scalar("SELECT coalesce(jsonb_agg(x ORDER BY x.id DESC),'[]')::text FROM (
+                    SELECT c.id,c.name,c.position FROM contacts c WHERE c.company_id=$1 AND c.deleted_at IS NULL
+                    AND ($2 OR (NOT $3 AND c.owner_id=$4) OR EXISTS(SELECT FROM deals d JOIN stages s ON s.id=d.stage_id
+                    WHERE d.deleted_at IS NULL AND ($5::bigint[] IS NULL OR d.owner_id=ANY($5)) AND ($6::bigint[] IS NULL OR s.pipeline_id=ANY($6))
+                    AND (d.contact_id=c.id OR EXISTS(SELECT FROM deal_contacts dc WHERE dc.contact_id=c.id AND dc.deal_id=d.id))))
+                    ORDER BY c.id DESC LIMIT 200) x").bind(id).bind(base).bind(guest).bind(actor).bind(owners).bind(pipelines).fetch_one(&mut *self.tx).await?;
+                item["contacts"] = serde_json::from_str(&clients)?;
+            }
+            if !details {
+                for key in ["deals", "contacts"] {
+                    if let Some(rows) = item.get_mut(key).and_then(Value::as_array_mut) {
+                        for row in rows {
+                            for col in ["name", "position"] {
+                                if let Some(value) = row[col].as_str() {
+                                    row[col] = json!(crm_core::sql::mask(value));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             return Ok(Some(item));
         }
@@ -238,8 +287,12 @@ impl Request {
             item["company_email"] = co["email"].clone();
         }
         item["contacts"] = json!(contacts);
-        let args = std::collections::HashMap::from([("deal_id".to_string(), id.to_string())]);
-        item["tasks"] = json!(self.task_page(0, 200, &args).await?.0);
+        let summary:String=query_scalar("SELECT jsonb_build_object('next_task_at',min(crm67_due(due_at)),'open_tasks_count',count(*),'overdue_tasks_count',count(*) FILTER(WHERE crm67_due(due_at)<now()))::text FROM tasks WHERE deal_id=$1 AND completed_at IS NULL AND deleted_at IS NULL AND ($2 OR owner_id=$3)").bind(id).bind(notes).bind(self.user().ok_or("Нет прав")?.id).fetch_one(&mut *self.tx).await?;
+        item.as_object_mut()
+            .ok_or("Карточка")?
+            .extend(serde_json::from_str::<serde_json::Map<String, Value>>(
+                &summary,
+            )?);
         let (messages, before) = self
             .message_rows(id, i64::MAX, 50, None, &item["attachments"])
             .await?;

@@ -357,7 +357,7 @@ impl Request {
         if kind == Kind::Deal {
             let contacts: Vec<i64> = query_scalar(
                 "SELECT c.id FROM deal_contacts l JOIN contacts c ON c.id=l.contact_id
-                WHERE l.deal_id=$1 AND c.deleted_at IS NULL ORDER BY l.created_at,c.id",
+                WHERE l.deal_id=$1 AND c.deleted_at IS NULL ORDER BY (c.id=(SELECT contact_id FROM deals WHERE id=$1)) DESC,l.created_at,c.id",
             )
             .bind(id)
             .fetch_all(&mut *self.tx)
@@ -525,9 +525,9 @@ impl Accounts {
                 table,
                 before,
                 if restore {
-                    "Карточка восстановлена"
+                    "Запись восстановлена из корзины"
                 } else {
-                    "Карточка удалена"
+                    "Запись перемещена в корзину"
                 },
             )
             .await?;
@@ -567,9 +567,9 @@ impl Request {
         let raw:String=query_scalar(&format!("UPDATE {table} e SET deleted_at=CASE WHEN $2 THEN NULL ELSE now() END WHERE id=$1 {guard} RETURNING to_jsonb(e)::text"))
             .bind(id).bind(restore).fetch_optional(&mut *r.tx).await?.ok_or("Запись не найдена")?;
         let event = if restore {
-            "Карточка восстановлена"
+            "Запись восстановлена из корзины"
         } else {
-            "Карточка удалена"
+            "Запись перемещена в корзину"
         };
         if kind == Kind::Deal {
             query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")

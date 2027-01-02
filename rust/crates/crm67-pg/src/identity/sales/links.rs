@@ -34,7 +34,17 @@ impl Accounts {
             let id = remove
                 .or_else(|| b["contact_id"].as_i64())
                 .ok_or("Укажите контакт")?;
-            r.require_visible(Kind::Contact, id).await?;
+            if r.sales_rows(Kind::Contact, 0, 1, Some(id))
+                .await?
+                .is_empty()
+            {
+                return Err(if remove.is_some() {
+                    "Запись не найдена"
+                } else {
+                    "Проверьте контакт"
+                }
+                .into());
+            }
             id
         };
         query("SELECT set_config('crm67.actor',$1,true)")

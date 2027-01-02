@@ -62,9 +62,23 @@ impl Request {
         if !details && !search.is_empty() {
             return Err("Нет прав".into());
         }
+        let contact = q.get("contact_id").and_then(|s| s.parse::<i64>().ok());
+        let company = q.get("company_id").and_then(|s| s.parse::<i64>().ok());
+        for (kind, filter) in [
+            (Kind::Contact, contact),
+            (Kind::Company, company),
+            (Kind::Deal, q.get("deal_id").and_then(|s| s.parse().ok())),
+        ] {
+            if let Some(id) = filter {
+                self.require_visible(kind, id).await?;
+            }
+        }
         let (total,raw):(i64,String)=query_as(
             "WITH selected AS MATERIALIZED (
              SELECT t.id FROM tasks t WHERE (t.deleted_at IS NOT NULL)=($14='deleted') AND t.id>$1 AND ($2::bigint IS NULL OR t.id=$2)
+             AND NOT EXISTS(SELECT FROM deals dd WHERE dd.id=t.deal_id AND dd.deleted_at IS NOT NULL)
+             AND NOT EXISTS(SELECT FROM contacts cc WHERE cc.id=t.contact_id AND cc.deleted_at IS NOT NULL)
+             AND NOT EXISTS(SELECT FROM companies co WHERE co.id=t.company_id AND co.deleted_at IS NOT NULL)
              AND (NOT $3 OR (t.completed_at IS NULL AND t.due_at IS NOT NULL))
              AND ($4 OR t.owner_id=ANY($5) OR ($6 AND EXISTS(
                  SELECT FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=t.deal_id AND d.deleted_at IS NULL
@@ -79,16 +93,24 @@ impl Request {
              AND ($14<>'today' OR $15<>'' OR (crm67_due(t.due_at) AT TIME ZONE 'UTC')::date=(now() AT TIME ZONE 'UTC')::date)
              AND ($17='' OR strpos(crm67_lower(t.title),crm67_lower($17))>0)
              AND ($18='' OR t.task_type=$18)
-             AND ($19::bigint IS NULL OR t.deal_id=$19)),
+             AND ($19::bigint IS NULL OR t.deal_id=$19)
+             AND ($20::bigint IS NULL OR t.contact_id=$20 OR EXISTS(
+                 SELECT FROM deal_contacts dc JOIN deals dd ON dd.id=dc.deal_id JOIN stages ds ON ds.id=dd.stage_id
+                 WHERE dc.contact_id=$20 AND dc.deal_id=t.deal_id AND ($7 IS NULL OR dd.owner_id=ANY($7)) AND ($8 IS NULL OR ds.pipeline_id=ANY($8))))
+             AND ($21::bigint IS NULL OR t.company_id=$21 OR EXISTS(
+                 SELECT FROM deals dd JOIN stages ds ON ds.id=dd.stage_id WHERE dd.company_id=$21 AND dd.id=t.deal_id
+                 AND ($7 IS NULL OR dd.owner_id=ANY($7)) AND ($8 IS NULL OR ds.pipeline_id=ANY($8))))),
              page AS (SELECT id FROM selected ORDER BY id LIMIT $9 OFFSET $10)
              SELECT (SELECT count(*) FROM selected),coalesce(jsonb_agg(
-                (to_jsonb(t) || jsonb_build_object('checklist',coalesce(
+                (to_jsonb(t) || jsonb_build_object('owner_name',(SELECT name FROM users WHERE id=t.owner_id),
+                'stage_name',(SELECT s.name FROM deals d JOIN stages s ON s.id=d.stage_id WHERE d.id=t.deal_id),
+                'checklist',coalesce(
                 (SELECT jsonb_agg(to_jsonb(c) || jsonb_build_object('done_by_name',u.name) ORDER BY c.sort_order,c.id) FROM task_checklist_items c LEFT JOIN users u ON u.id=c.done_by WHERE c.task_id=t.id),'[]'))) ORDER BY t.id),'[]')::text
              FROM tasks t JOIN page USING(id)")
             .bind(after).bind(exact).bind(pending).bind(all).bind(owners).bind(notes).bind(people).bind(pipes)
             .bind(i64::from(limit.clamp(1,200))).bind(offset).bind(filter_owners).bind(authors)
             .bind(q.get("important").is_some_and(|s|s=="1")).bind(state).bind(start).bind(end).bind(search)
-            .bind(q.get("type").map_or("",String::as_str)).bind(q.get("deal_id").and_then(|s|s.parse::<i64>().ok()))
+            .bind(q.get("type").map_or("",String::as_str)).bind(q.get("deal_id").and_then(|s|s.parse::<i64>().ok())).bind(contact).bind(company)
             .fetch_one(&mut *self.tx).await?;
         let rows: Vec<Value> = serde_json::from_str(&raw)?;
         let mut out = Vec::new();
@@ -117,10 +139,15 @@ impl Request {
                 }
             }
             for (key, kind) in LINKS {
-                if let Some(n) = item[key].as_i64()
-                    && self.sales_rows(kind, 0, 1, Some(n)).await?.is_empty()
-                {
-                    item[key] = Value::Null;
+                if let Some(n) = item[key].as_i64() {
+                    if let Some(link) = self.sales_rows(kind, 0, 1, Some(n)).await?.pop() {
+                        item[format!("{}_name", kind.names().1)] = link["name"].clone();
+                    } else {
+                        item[key] = Value::Null;
+                        if kind == Kind::Deal {
+                            item["stage_name"] = Value::Null;
+                        }
+                    }
                 }
             }
             let files = if notes
@@ -316,7 +343,17 @@ impl Request {
         }
         for (key, kind) in LINKS {
             if row[key] != old[key] {
-                for value in [&row[key], &old[key]] {
+                if let Some(previous) = old[key].as_i64()
+                    && req.sales_rows(kind, 0, 1, Some(previous)).await?.is_empty()
+                {
+                    if !row[key].is_null() {
+                        return Err("Проверьте связь".into());
+                    }
+                    row[key] = old[key].clone();
+                    continue;
+                }
+                {
+                    let value = &row[key];
                     if !value.is_null()
                         && req
                             .sales_rows(kind, 0, 1, Some(value.as_i64().ok_or("Проверьте связь")?))

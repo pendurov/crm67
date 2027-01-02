@@ -158,6 +158,7 @@ impl Request {
             return Ok(());
         }
         if action == "task" {
+            self.require_visible(kind, id).await?;
             let mut task = pick(
                 b,
                 &[
@@ -245,8 +246,7 @@ impl Accounts {
             .request(h, &Method::POST, "/api/bulk", "local", &route)
             .await?;
         let u = r.user().ok_or("Нет прав")?;
-        if (area == "entities" && !can(u, SECTION_BASE)) || (action == "copy" && op != "bulk-copy")
-        {
+        if action == "copy" && op != "bulk-copy" {
             return Err("Нет прав".into());
         }
         if token {
@@ -272,6 +272,9 @@ impl Accounts {
                 r.watch(table, id).await?
             };
             if area == "tasks" {
+                if action == "complete" && !r.task_detail(id).await?["completed_at"].is_null() {
+                    return Err("Проверьте статус задачи".into());
+                }
                 r.task_write(Some(id), &task_patch(action, b)?).await?;
             } else if op == "bulk-copy" {
                 copies.push(r.copy_sale(id, b).await?)

@@ -284,6 +284,15 @@ impl Request {
             }
             if let Some(ids) = contacts {
                 self.replace_contacts(saved, ids).await?;
+            } else if row["contact_id"].is_null()
+                && let Some(previous) = old["contact_id"].as_i64()
+            {
+                query("DELETE FROM deal_contacts WHERE deal_id=$1 AND contact_id=$2")
+                    .bind(saved)
+                    .bind(previous)
+                    .execute(&mut *self.tx)
+                    .await?;
+                query("UPDATE deals SET contact_id=(SELECT dc.contact_id FROM deal_contacts dc JOIN contacts c ON c.id=dc.contact_id AND c.deleted_at IS NULL WHERE dc.deal_id=$1 ORDER BY dc.created_at,dc.contact_id LIMIT 1) WHERE id=$1").bind(saved).execute(&mut *self.tx).await?;
             }
             query("INSERT INTO activity(deal_id,user_id,event) SELECT $1,$2,unnest($3::text[])")
                 .bind(saved)
@@ -428,10 +437,9 @@ impl Request {
         for (key, target) in [("company_id", Kind::Company), ("contact_id", Kind::Contact)] {
             if row[key] != old[key]
                 && let Some(n) = row[key].as_i64()
+                && self.sales_rows(target, 0, 1, Some(n)).await?.is_empty()
             {
-                if self.sales_rows(target, 0, 1, Some(n)).await?.is_empty() {
-                    return Err("Проверьте связь".into());
-                }
+                return Err("Проверьте связь".into());
             }
         }
         Ok(row)
@@ -572,7 +580,7 @@ impl Request {
             {
                 return Err(msg.into());
             }
-            query(
+            let changed = query(
                 "INSERT INTO custom_field_values(field_id,entity_id,value) VALUES($1,$2,$3)
                 ON CONFLICT(field_id,entity_id) DO UPDATE SET value=excluded.value
                 WHERE custom_field_values.value IS DISTINCT FROM excluded.value",
@@ -581,7 +589,13 @@ impl Request {
             .bind(id)
             .bind(raw)
             .execute(&mut *self.tx)
-            .await?;
+            .await?
+            .rows_affected();
+            if changed > 0 && kind != Kind::Deal {
+                let actor = self.user().ok_or("Нет прав")?.id;
+                query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) VALUES($1,$2,$3,$4)")
+                  .bind(kind.names().1).bind(id).bind(actor).bind(format!("Поле «{name}»: {raw}")).execute(&mut *self.tx).await?;
+            }
         }
         Ok(())
     }

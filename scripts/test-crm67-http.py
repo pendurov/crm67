@@ -1467,7 +1467,9 @@ if len(sys.argv) > 2:
         config=os.path.join(work,"hosted.json")
         env.update(CRM67_CONNECTIONS_FILE=config,CRM67_WEBHOOKS="1")
         with open(config,"w") as f:
-            json.dump([dict(ht,url="https://api.helpteo.example.test/hook"),dict(mail67,url="https://mail.example.test/hook")],f)
+            json.dump([dict(ht,url="https://api.helpteo.example.test/hook"),dict(mail67,url="https://mail.example.test/hook"),
+                       dict(mail67,id="team",mailbox="team@example.test",auto_connect=True,
+                            url="https://mail.example.test/team",token="tcrm_"+"e"*43,secret="f"*43)],f)
         for password in [owner["password"], "Must-not-overwrite-123"]:
             with open(secret, "w", encoding="utf-8") as f:
                 f.write(password + "\n")
@@ -1485,6 +1487,9 @@ if len(sys.argv) > 2:
                 assert call("login", owner)["role_kind"] == "owner"
                 services=call("integrations/hosted")
                 assert services[0]["state"]["active"]==(password==owner["password"]) and services[1]["state"] is None
+                assert services[2]["state"]["active"] and services[2]["state"]["inbox_unknown"]
+                assert not services[2]["state"]["personal"] and services[2]["state"]["pipeline_id"]==1
+                assert "auto_connect" not in str(services)
                 if password==owner["password"]:
                     csv_preview()
                     call("integrations/hosted/project",dict(active=False))

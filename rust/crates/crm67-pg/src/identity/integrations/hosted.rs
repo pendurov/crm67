@@ -119,7 +119,7 @@ async fn apply(
         if !active {
             let (link, _) = old.ok_or(MISSING)?;
             query("UPDATE webhook_endpoints SET active=0 WHERE id=(SELECT webhook_endpoint_id FROM integration_links WHERE id=$1)").bind(link).execute(&mut *db).await?;
-            query("UPDATE integration_links SET active=0 WHERE id=$1")
+            query("UPDATE integration_links SET active=0,hosted_paused=true WHERE id=$1")
                 .bind(link)
                 .execute(&mut *db)
                 .await?;
@@ -132,7 +132,7 @@ async fn apply(
             links::configure(db, &Method::POST, &[], &config, Some(id)).await?
         };
         let link = saved.1["id"].as_i64().ok_or(BAD)?;
-        let (key,hook):(i64,i64)=query_as("UPDATE integration_links SET hosted_id=$1 WHERE id=$2 RETURNING api_key_id,webhook_endpoint_id").bind(id).bind(link).fetch_one(&mut *db).await?;
+        let (key,hook):(i64,i64)=query_as("UPDATE integration_links SET hosted_id=$1,hosted_paused=false WHERE id=$2 RETURNING api_key_id,webhook_endpoint_id").bind(id).bind(link).fetch_one(&mut *db).await?;
         let token = item["token"].as_str().ok_or(BAD)?;
         query("UPDATE api_keys SET token_hash=$1,prefix=$2 WHERE id=$3")
             .bind(auth::hash(token))
@@ -154,7 +154,7 @@ async fn apply(
 }
 
 impl Accounts {
-    // Соблюдаем выбор администратора при перезапуске. Новый ящик требует выбора доступа.
+    // Автоматически подключаем только согласованный в панели общий ящик.
     pub async fn sync_hosted(&self) -> Result<()> {
         let entries = manifest()?;
         let mut tx = self.pool.begin().await?;
@@ -164,22 +164,24 @@ impl Accounts {
         let list = apply(&mut tx, &Method::GET, &[], &Value::Null, &entries).await?;
         let mut active = Vec::new();
         if std::env::var("CRM67_WEBHOOKS").as_deref() == Ok("1") {
-            for service in list.as_array().ok_or(BAD)? {
+            let paused:Vec<String>=query_scalar("SELECT hosted_id FROM integration_links WHERE hosted_id IS NOT NULL AND hosted_paused")
+                .fetch_all(&mut *tx).await?;
+            for (service, entry) in list.as_array().ok_or(BAD)?.iter().zip(&entries) {
                 let id = service["id"].as_str().ok_or(BAD)?;
-                let mut config = service["state"].clone();
-                if service["provider"] == "helpteo" {
-                    if service["channels"] == json!([]) {
-                        continue;
-                    }
-                    if config.is_null() {
-                        let pipe:Option<i64>=query_scalar("SELECT id FROM pipelines WHERE archived_at IS NULL ORDER BY id LIMIT 1").fetch_optional(&mut *tx).await?;
-                        let Some(pipe) = pipe else { continue };
-                        config = json!({"pipeline_id":pipe,"active":true});
-                    }
-                }
-                if config["active"] != true {
+                let helpteo = service["provider"] == "helpteo";
+                if paused.iter().any(|v| v == id) || (helpteo && service["channels"] == json!([])) {
                     continue;
                 }
+                let mut config = service["state"].clone();
+                if config.is_null() {
+                    if !helpteo && entry["auto_connect"] != true {
+                        continue;
+                    }
+                    let pipe:Option<i64>=query_scalar("SELECT id FROM pipelines WHERE archived_at IS NULL ORDER BY sort_order,id LIMIT 1").fetch_optional(&mut *tx).await?;
+                    let Some(pipe) = pipe else { continue };
+                    config = json!({"pipeline_id":pipe});
+                }
+                config["active"] = json!(true);
                 if !query_scalar::<_, bool>(
                     "SELECT EXISTS(SELECT FROM pipelines WHERE archived_at IS NULL AND id=$1)",
                 )

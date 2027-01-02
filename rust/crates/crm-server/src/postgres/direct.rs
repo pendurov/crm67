@@ -502,6 +502,12 @@ async fn direct_postgres() -> Result<()> {
         json!({"result":{"result":{"q0":{"tasks":[{"id":"222","title":"Bitrix task","ufCrmTask":["L_301"]}]}}}}),
         json!({"result":{"result":{"q0":[]}}}),
         json!({"result":{"result":{"q0":[{"ID":"33","COMMENT":"Bitrix comment"}]}}}),
+        json!({"result":{}}),
+        json!({"result":{}}),
+        json!({"result":[{"ID":"83","NAME":"B24 contact","COMPANY_ID":"85"}]}),
+        json!({"result":[{"ID":"85","TITLE":"B24 company"}]}),
+        json!({"result":{"result":{"q0":[{"ID":"34","COMMENT":"B24 contact note"}]}}}),
+        json!({"result":{"result":{"q0":[{"ID":"35","COMMENT":"B24 company note"}]}}}),
     ];
     let fake = Fake::new(data.iter().map(Answer::json)).await;
     let mut client =
@@ -516,7 +522,7 @@ async fn direct_postgres() -> Result<()> {
         &h,
         &Method::PUT,
         "/api/migration/settings",
-        &json!({"pipelines":[{"id":1}]}),
+        &json!({"pipelines":[{"id":1}],"loose":true}),
         None,
     )
     .await?;
@@ -530,7 +536,9 @@ async fn direct_postgres() -> Result<()> {
     let view = db
         .relocation(&h, &Method::POST, plan, &Value::Null, Some((before, raw)))
         .await?;
-    for k in ["deals", "contacts", "notes", "tasks"] {
+    assert_eq!(view["plan"]["counts"]["contacts"], 2, "{view}");
+    assert_eq!(view["plan"]["counts"]["notes"], 3, "{view}");
+    for k in ["deals", "companies", "tasks"] {
         assert_eq!(view["plan"]["counts"][k], 1, "{view}")
     }
     let view = db

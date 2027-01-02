@@ -39,6 +39,7 @@ test_runtime() {
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM contacts WHERE name='Keep original'") == 0 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM entity_notes n JOIN contacts c ON c.id=n.entity_id JOIN tasks t ON t.contact_id=c.id WHERE n.entity_type='contact' AND n.body='Customer note' AND extract(epoch FROM n.created_at)=1700000000 AND t.title='Meet' AND t.task_type='Встреча' AND t.duration_minutes=30") == 1 ]]
     [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM entity_notes n JOIN companies c ON c.id=n.entity_id JOIN tasks t ON t.company_id=c.id WHERE n.entity_type='company' AND n.body='Company note' AND t.title='Review' AND t.all_day=1 AND t.duration_minutes=0") == 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM contacts c JOIN companies f ON c.company_id=f.id JOIN entity_notes n ON n.entity_id=c.id AND n.entity_type='contact' WHERE c.name='B24 contact' AND f.name='B24 company' AND n.body='B24 contact note'") == 1 ]]
     createdb signal_test
     CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
     createdb http_test

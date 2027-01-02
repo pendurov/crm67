@@ -85,7 +85,10 @@ impl Request {
     async fn convert(&mut self, lead: &Value, b: &Value) -> Result<i64> {
         let u = self.user().ok_or("Нет прав")?;
         let creates = can(u, CONTACTS_CREATE);
-        let owner = b["owner_id"].as_i64().unwrap_or(u.id);
+        let owner = b["owner_id"]
+            .as_i64()
+            .or_else(|| lead["assigned_to"].as_i64())
+            .unwrap_or(u.id);
         let creator = if can(u, SECTION_BASE) { owner } else { u.id };
         let stage = b["stage_id"].as_i64().ok_or("Укажите этап")?;
         let active: bool = query_scalar(

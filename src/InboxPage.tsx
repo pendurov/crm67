@@ -86,7 +86,7 @@ export default function InboxPage({
     message: '',
   });
   const [stageId, setStageId] = useState(stages.find(s => s.kind === 'active')?.id || ''),
-    [ownerId, setOwnerId] = useState<number | string>(auth.id);
+    [choice, setChoice] = useState<{ lead: number; owner: string }>();
   useEffect(() => {
     if (selectedId) setId(selectedId);
   }, [selectedId]);
@@ -109,6 +109,10 @@ export default function InboxPage({
   );
   const filtered = list.ready ? list.items : [];
   const lead = filtered.find(x => x.id === id) || filtered[0];
+  const ownerId =
+    choice && choice.lead === lead?.id
+      ? choice.owner
+      : (assignable(users).find(u => u.id === lead?.assigned_to)?.id ?? auth.id);
   const hasChat = canOpenChat(auth) && !!lead?.comms_source && lead.status !== 'accepted';
   const history = lead && (
     <section className="inbox-side">
@@ -371,7 +375,7 @@ export default function InboxPage({
                         value: String(u.id),
                         label: u.name,
                       }))}
-                      onChange={v => setOwnerId(String(v))}
+                      onChange={v => setChoice({ lead: lead.id, owner: String(v) })}
                     />
                   </label>
                   <div className="inbox-actions">

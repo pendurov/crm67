@@ -166,8 +166,8 @@ impl Accounts {
             .request(h, &Method::POST, "/api/chats", "local", &route)
             .await?;
         let u = r.user().ok_or("Нет прав")?;
-        let lead:i64=query_scalar("INSERT INTO inbox_leads(pipeline_id,title,contact_name,source,peer_key,contact_id,created_by)
-            SELECT r.pipeline_id,r.title,r.contact_name,r.source,r.peer_key,r.contact_id,$3
+        let lead:i64=query_scalar("INSERT INTO inbox_leads(pipeline_id,title,contact_name,source,peer_key,contact_id,created_by,assigned_to)
+            SELECT r.pipeline_id,r.title,r.contact_name,r.source,r.peer_key,r.contact_id,$3,r.assigned_to
             FROM chat_rooms r JOIN pipelines p ON p.id=r.pipeline_id WHERE r.id=$1 AND r.conv_key=$2
             AND p.archived_at IS NULL AND ($4::bigint[] IS NULL OR p.id=ANY($4)) FOR UPDATE OF r RETURNING id")
             .bind(id).bind(key).bind(u.id).bind(u.pipeline_ids.clone()).fetch_optional(&mut *r.tx).await?.ok_or("Запись не найдена")?;

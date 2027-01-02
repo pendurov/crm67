@@ -61,6 +61,11 @@ pub async fn migrate(pool: &PgPool) -> Result<()> {
             "hosted_pause",
             include_str!("../migrations/0018_hosted_pause.sql"),
         ),
+        (
+            19,
+            "helpteo",
+            include_str!("../migrations/0019_helpteo.sql"),
+        ),
     ]
     .into_iter()
     .map(|(id, name, sql)| {

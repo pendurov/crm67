@@ -44,7 +44,7 @@ impl Request {
         if self.user().is_some() {
             return Err("Нет прав".into());
         }
-        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task,'hosted',l.hosted_id,'box',l.mailbox,'personal',l.mail_personal,'owner',l.mail_owner_id,'inbox',l.mail_inbox)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
+        let raw:String=query_scalar("SELECT jsonb_build_object('id',l.id,'name',l.name,'pipe',p.id,'kind',l.kind,'channels',l.channels_json,'task',l.missed_task,'hosted',l.hosted_id,'box',l.mailbox,'personal',l.mail_personal,'assigned',crm67_helpteo_owner(l.helpteo_owner_id,p.id),'owner',l.mail_owner_id,'inbox',l.mail_inbox)::text FROM integration_links l JOIN pipelines p ON p.id=l.pipeline_id WHERE api_key_id=$1 AND l.active=1 AND p.archived_at IS NULL FOR UPDATE OF l")
             .bind(key).fetch_optional(&mut *self.tx).await?.ok_or("Нет прав")?;
         let link: Value = serde_json::from_str(&raw)?;
         let id = link["id"].as_i64().ok_or(BAD)?;
@@ -197,11 +197,11 @@ impl Request {
                 let title = if name.is_empty() { peer } else { name };
                 let source = link["name"].as_str().ok_or(BAD)?;
                 if channel.is_some_and(|ch| peers::standalone(ch, peer)) {
-                    chat=Some(query_scalar("INSERT INTO chat_rooms(conv_key,peer_key,pipeline_id,title,contact_name,source,contact_id) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(conv_key) DO UPDATE SET title=chat_rooms.title RETURNING id")
-                    .bind(&conv).bind(&peer_key).bind(pipe).bind(title).bind(name).bind(source).bind(contact).fetch_one(&mut *self.tx).await?);
+                    chat=Some(query_scalar("INSERT INTO chat_rooms(conv_key,peer_key,pipeline_id,title,contact_name,source,contact_id,assigned_to) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(conv_key) DO UPDATE SET title=chat_rooms.title RETURNING id")
+                    .bind(&conv).bind(&peer_key).bind(pipe).bind(title).bind(name).bind(source).bind(contact).bind(link["assigned"].as_i64()).fetch_one(&mut *self.tx).await?);
                 } else {
-                    lead=Some(query_scalar("INSERT INTO inbox_leads(pipeline_id,title,contact_name,phone,source,message,peer_key,contact_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id")
-                        .bind(pipe).bind(title).bind(name).bind(if peer_key.starts_with("phone:"){peer}else{""}).bind(source).bind(body).bind(&peer_key).bind(contact).fetch_one(&mut *self.tx).await?);
+                    lead=Some(query_scalar("INSERT INTO inbox_leads(pipeline_id,title,contact_name,phone,source,message,peer_key,contact_id,assigned_to) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id")
+                        .bind(pipe).bind(title).bind(name).bind(if peer_key.starts_with("phone:"){peer}else{""}).bind(source).bind(body).bind(&peer_key).bind(contact).bind(link["assigned"].as_i64()).fetch_one(&mut *self.tx).await?);
                 }
             }
         }

@@ -17,6 +17,20 @@ fn label(b: &Value) -> Result<&str> {
         .ok_or_else(|| BAD.into())
 }
 impl Accounts {
+    async fn integration_request(&self, h: &HeaderMap, m: &Method) -> Result<Request> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[SETTINGS_INTEGRATIONS]).with_handler(());
+        let r = self
+            .request(h, m, "/api/integrations", "local", &route)
+            .await?;
+        let user = r.user().ok_or("Нет прав")?;
+        if user.role_kind == "guest" || user.pipeline_ids.is_some() || user.deal_scope != "all" {
+            return Err("Нет прав".into());
+        }
+        Ok(r)
+    }
     pub async fn integration(
         &self,
         h: &HeaderMap,
@@ -24,17 +38,7 @@ impl Accounts {
         path: &[&str],
         b: &Value,
     ) -> Result<(u16, Value)> {
-        if h.contains_key(http::header::AUTHORIZATION) {
-            return Err("Нет прав".into());
-        }
-        let route = Declaration::need(&[SETTINGS_INTEGRATIONS]).with_handler(());
-        let mut r = self
-            .request(h, m, "/api/integrations", "local", &route)
-            .await?;
-        let user = r.user().ok_or("Нет прав")?;
-        if user.pipeline_ids.is_some() || user.deal_scope != "all" {
-            return Err("Нет прав".into());
-        }
+        let mut r = self.integration_request(h, m).await?;
         let db = &mut *r.tx;
         let mut status = 200;
         let result = match (m, path) {

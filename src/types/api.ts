@@ -681,6 +681,7 @@ export type DealColumns = { columns: string[]; widths: Record<string, number> };
 export type SavedDealFilter = { id: number; name: string; filter: Partial<DealFilterState> };
 
 export type InboxLead = {
+  assigned_to?: number | null;
   id: number;
   title: string;
   status: 'pending' | 'accepted' | 'rejected';

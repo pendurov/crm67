@@ -165,6 +165,20 @@ class Receiver(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path=="/hook/channels":
+            env=json.loads(data)
+            assert env["type"]=="channels.manage" and env["nonce"]==self.headers["X-Today-CRM-Delivery"]
+            signed=self.headers["X-Today-CRM-Timestamp"].encode()+b"."+data
+            assert self.headers["X-Today-CRM-Signature"]=="sha256="+hmac.new(b"b"*43,signed,hashlib.sha256).hexdigest()
+            cmd=env["data"]
+            payload=json.dumps(dict(channels=[dict(id="site",name="QA",channel="website",status="active",
+                enabled=cmd["action"]!="disconnect",snippet="<script></script>",token="hidden")],
+                schemas=[dict(channel="website",available=True,fields=[])],secret="hidden")).encode()
+            self.send_response(200)
+            self.send_header("Content-Length",str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         deliveries.append((self.headers, data))
         self.send_response(503 if len(deliveries)==1 or b"offline-test" in data else 204)
         self.end_headers()
@@ -1357,6 +1371,8 @@ with tempfile.TemporaryDirectory() as work:
         assert not any(v["name"]=="Helpteo" for v in call(links))
         ht_auth={"Authorization":"Bearer "+ht["token"]}
         mail_auth={"Authorization":"Bearer "+mail67["token"]}
+        call(hosted+"/project",dict(setup,owner_id=9999999),status=400)
+        call(hosted+"/project",dict(setup,owner_id=1))
         event=dict(channel="telegram",peer="ht:42",text="Request",direction="incoming",external_id="ht-1")
         got=call("v1/messages",event,status=201,**ht_auth)
         assert got["inbox_lead_id"] and got==call("v1/messages",event,**ht_auth)
@@ -1367,7 +1383,7 @@ with tempfile.TemporaryDirectory() as work:
         assert len(leads)==9
         call(f"deals/{moving}/messages",dict(channel="telegram",to="ht:42",text="unrelated"),status=400)
         dialog=next(v for v in call("chats?channel=telegram") if v["last_id"]==got["id"])
-        assert dialog["channel_title"]=="Telegram"
+        assert dialog["channel_title"]=="Telegram" and dialog["owner_id"]==1
         thread=dialog["thread"]
         answer=call(f"chats/{thread}/messages",dict(message_id=got["id"],lead_id=got["inbox_lead_id"],text="Hello via Helpteo"),status=201)
         for _ in range(100):
@@ -1386,7 +1402,19 @@ with tempfile.TemporaryDirectory() as work:
         conn.request("GET","/api/"+media_path,headers={"Cookie":cookie})
         assert conn.getresponse().read()==b"sample"
         conn.close()
+        manager=hosted+"/project/channels"
+        call(manager,dict(action="list",url="http://example.test"),status=400)
+        call(manager,dict(action="list"),status=403,**ht_auth)
+        call(hosted+"/sales/channels",dict(action="list"),status=404)
+        snapshot=call(manager,dict(action="list"))
+        assert "hidden" not in str(snapshot) and snapshot["channels"][0]["snippet"]=="<script></script>"
+        assert [ch["code"] for ch in call(hosted)[0]["channels"]]==["website"]
+        call(manager,dict(action="disconnect",id="site",channel="website"))
+        assert not call(hosted)[0]["state"]["active"]
+        call(manager,dict(action="update",id="site",channel="website",fields=dict(enabled=True)))
+        assert call(hosted)[0]["state"]["active"]
         call(hosted+"/project",dict(active=False))
+        call(manager,dict(action="list"))
         call(media_path,status=404)
         assert not call(hosted)[0]["state"]["active"]
         letter={"channel":"email","message_id":"<start@remote.test>","direction":"incoming",

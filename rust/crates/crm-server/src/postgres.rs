@@ -15,6 +15,7 @@ use crm67_pg::{
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
+mod channels;
 mod direct;
 mod export;
 mod files;
@@ -635,6 +636,10 @@ async fn dispatch(
     if let ["import", "plans" | "help", ..] = parts.as_slice() {
         drop(req);
         return Ok(ok(db.import_plan(h, m, path, b).await?));
+    }
+    if let (&Method::POST, ["integrations", "hosted", id, "channels"]) = (m, parts.as_slice()) {
+        drop(req);
+        return channels::manage(db, h, id, b).await;
     }
     if let ["integrations", "keys" | "webhooks" | "links" | "hosted", ..] = parts.as_slice() {
         drop(req);

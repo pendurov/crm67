@@ -49,7 +49,7 @@ pub(crate) fn tls() -> Option<TlsConnector> {
     Some(TlsConnector::from(Arc::new(config)))
 }
 
-async fn exchange<S>(socket: S, request: Request<String>) -> Result<u16, String>
+async fn exchange<S>(socket: S, request: Request<String>) -> Result<hyper::Response<hyper::body::Incoming>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
@@ -61,7 +61,7 @@ where
         .send_request(request)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(response.status().as_u16())
+    Ok(response)
 }
 
 // resolvePublicAddress: имя резолвится перед каждой отправкой, соединение идёт ровно
@@ -86,14 +86,6 @@ pub(crate) async fn resolve(
 }
 
 async fn deliver(tls: &Option<TlsConnector>, item: &Item) -> Result<u16, String> {
-    if !outbound::allowed_url(&item.url) {
-        return Err("Недопустимый адрес webhook".into());
-    }
-    let url = url::Url::parse(&item.url).map_err(|e| e.to_string())?;
-    let host = url.host_str().unwrap_or_default().to_owned();
-    let https = url.scheme() == "https";
-    let port = url.port().unwrap_or(if https { 443 } else { 80 });
-    let address = resolve(&host, port, outbound::local_host).await?;
     let data: Value = serde_json::from_str(&item.payload).map_err(|e| e.to_string())?;
     let body = String::from_utf8(crm_core::json_bytes(json!({
         "id": item.event_id,
@@ -102,9 +94,22 @@ async fn deliver(tls: &Option<TlsConnector>, item: &Item) -> Result<u16, String>
         "data": data,
     })))
     .map_err(|e| e.to_string())?;
+    let response=signed_post(tls,&item.url,&item.secret,&item.event_type,&item.id.to_string(),body).await?;
+    Ok(response.status().as_u16())
+}
+
+async fn signed_post(tls:&Option<TlsConnector>, endpoint:&str, secret:&str, event:&str, delivery:&str, body:String) -> Result<hyper::Response<hyper::body::Incoming>,String> {
+    if !outbound::allowed_url(endpoint) {
+        return Err("Недопустимый адрес webhook".into());
+    }
+    let url = url::Url::parse(endpoint).map_err(|e| e.to_string())?;
+    let host = url.host_str().unwrap_or_default().to_owned();
+    let https = url.scheme() == "https";
+    let port = url.port().unwrap_or(if https { 443 } else { 80 });
+    let address = resolve(&host, port, outbound::local_host).await?;
     let timestamp = (now_ms() / 1000).to_string();
     let signature = hmac(
-        item.secret.as_bytes(),
+        secret.as_bytes(),
         format!("{timestamp}.{body}").as_bytes(),
     );
     let authority = match url.port() {
@@ -119,8 +124,8 @@ async fn deliver(tls: &Option<TlsConnector>, item: &Item) -> Result<u16, String>
         .header("host", authority)
         .header("content-type", "application/json")
         .header("content-length", body.len())
-        .header("x-today-crm-event", &item.event_type)
-        .header("x-today-crm-delivery", item.id.to_string())
+        .header("x-today-crm-event", event)
+        .header("x-today-crm-delivery", delivery)
         .header("x-today-crm-timestamp", &timestamp)
         .header("x-today-crm-signature", format!("sha256={signature}"))
         .body(body)

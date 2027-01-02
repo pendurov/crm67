@@ -54,3 +54,19 @@ pub(super) async fn run(app: Weak<super::App>) {
         }
     }
 }
+
+pub(super) async fn channels(url: &str, secret: &str, data: &Value) -> Option<(u16, Value)> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).ok()?;
+    let nonce = format!("{:032x}", u128::from_be_bytes(random));
+    let event = "channels.manage";
+    let body = json!({"type":event,"nonce":nonce,"data":data}).to_string();
+    let response = signed_post(&tls(), url, secret, event, &nonce, body)
+        .await
+        .ok()?;
+    let status = response.status().as_u16();
+    let bytes = axum::body::to_bytes(axum::body::Body::new(response.into_body()), 1024 * 1024)
+        .await
+        .ok()?;
+    Some((status, serde_json::from_slice(&bytes).ok()?))
+}

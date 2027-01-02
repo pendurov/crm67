@@ -79,6 +79,36 @@ impl Accounts {
                 }
                 json!({"id":n,"name":name})
             }
+            ("drop-pipeline", Some(n)) => {
+                // Serialize deletions so concurrent requests cannot remove the last pipeline.
+                let ids: Vec<i64> = query_scalar("SELECT id FROM pipelines ORDER BY id FOR UPDATE")
+                    .fetch_all(&mut *db)
+                    .await?;
+                if !ids.contains(&n) {
+                    return Err("Запись не найдена".into());
+                }
+                query("SELECT id FROM stages WHERE pipeline_id=$1 ORDER BY id FOR UPDATE")
+                    .bind(n)
+                    .fetch_all(&mut *db)
+                    .await?;
+                let conflict: Option<String> = query_scalar("SELECT CASE
+                    WHEN EXISTS(SELECT FROM deals d JOIN stages s ON s.id=d.stage_id WHERE s.pipeline_id=$1) THEN 'В воронке есть сделки'
+                    WHEN EXISTS(SELECT FROM inbox_leads WHERE pipeline_id=$1) THEN 'В воронке есть неразобранные заявки'
+                    WHEN EXISTS(SELECT FROM lead_forms WHERE pipeline_id=$1) THEN 'К воронке привязаны формы заявок'
+                    WHEN EXISTS(SELECT FROM chat_rooms WHERE pipeline_id=$1) THEN 'К воронке привязаны переписки'
+                    END").bind(n).fetch_one(&mut *db).await?;
+                if let Some(message) = conflict {
+                    return Err(message.into());
+                }
+                if ids.len() <= 1 {
+                    return Err("Последнюю воронку удалить нельзя".into());
+                }
+                query("DELETE FROM pipelines WHERE id=$1")
+                    .bind(n)
+                    .execute(&mut *db)
+                    .await?;
+                json!({"ok":true})
+            }
             ("drop-group", Some(n)) => {
                 if query("DELETE FROM pipeline_groups WHERE id=$1")
                     .bind(n)
@@ -408,7 +438,11 @@ async fn layout(
     }
     let raw = json!(keys).to_string();
     if card {
-        let show = b["show_avatar"] != false;
+        let show = match b["show_avatar"] {
+            Value::Null => true,
+            Value::Bool(v) => v,
+            _ => return Err(bad.into()),
+        };
         query("INSERT INTO deal_card_layouts(pipeline_id,fields_json,show_avatar) SELECT id,$2::jsonb,$3 FROM pipelines WHERE id=$1 ON CONFLICT(pipeline_id) DO UPDATE SET fields_json=excluded.fields_json,show_avatar=excluded.show_avatar RETURNING pipeline_id").bind(pipe).bind(raw).bind(i64::from(show)).fetch_optional(db).await?.ok_or("Запись не найдена")?;
         return Ok(json!({"pipeline_id":pipe,"fields":keys,"show_avatar":show}));
     }

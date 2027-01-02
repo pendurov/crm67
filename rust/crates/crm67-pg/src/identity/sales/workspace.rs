@@ -107,7 +107,7 @@ impl Request {
                 "SELECT id,name,tab,filters_json AS filters FROM saved_reports WHERE user_id=$1 ORDER BY id"
             }
             "card-layout" => {
-                "SELECT p.id AS pipeline_id,coalesce(l.fields_json,'[]') AS fields,coalesce(l.show_avatar,1)=1 AS show_avatar FROM pipelines p LEFT JOIN deal_card_layouts l ON l.pipeline_id=p.id WHERE p.id=$3 AND ($2 IS NULL OR p.id=ANY($2))"
+                "SELECT p.id AS pipeline_id,coalesce(l.fields_json,'[\"client\",\"updated\",\"tags\",\"task\"]') AS fields,coalesce(l.show_avatar,0)=1 AS show_avatar FROM pipelines p LEFT JOIN deal_card_layouts l ON l.pipeline_id=p.id WHERE p.id=$3 AND ($2 IS NULL OR p.id=ANY($2))"
             }
             _ => return Ok(None),
         };

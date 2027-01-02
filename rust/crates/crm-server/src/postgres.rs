@@ -382,6 +382,11 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Ящик недоступен"
                 | "Отправка сообщений отключена на сервере"
                 | "Контакт переписки изменился"
+                | "В воронке есть сделки"
+                | "В воронке есть неразобранные заявки"
+                | "К воронке привязаны формы заявок"
+                | "К воронке привязаны переписки"
+                | "Последнюю воронку удалить нельзя"
                 | "Список воронок изменился"
                 | "Список сделок изменился"
                 | "Выберите этап для переноса сделок"
@@ -856,12 +861,16 @@ async fn dispatch(
             drop(req);
             return Ok(ok(db.configure(h, area, None, b).await?));
         }
-        (&Method::DELETE, ["pipeline-groups", id]) => {
+        (&Method::DELETE, [area @ ("pipelines" | "pipeline-groups"), id]) => {
             drop(req);
             return Ok(ok(db
                 .configure(
                     h,
-                    "drop-group",
+                    if *area == "pipelines" {
+                        "drop-pipeline"
+                    } else {
+                        "drop-group"
+                    },
                     Some(id.parse().map_err(|_| "Проверьте номер")?),
                     b,
                 )

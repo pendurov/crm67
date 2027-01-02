@@ -426,6 +426,59 @@ async fn direct_postgres() -> Result<()> {
             db.assign(&h, manager, role, &[]).await?;
         }
     }
+    for n in [1, 0] {
+        db.remote_source(&h, portal, overview.clone()).await?;
+        db.relocation(
+            &h,
+            &Method::PUT,
+            "/api/migration/settings",
+            &json!({"pipelines":[],"loose":true}),
+            None,
+        )
+        .await?;
+        let plan = "/api/migration/plan";
+        let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
+        let data = [
+            json!({}),
+            json!({"_embedded":{"users":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"_embedded":{"custom_fields":[]}}),
+            json!({"_embedded":{"contacts":[{"id":81,"name":"Keep original"},{"id":83,"name":"Directory customer","_embedded":{"companies":[{"id":85}]}}]}}),
+            json!({"_embedded":{"companies":[{"id":85,"name":"Directory company"}]}}),
+            json!({"_embedded":{"notes":[]}}),
+            json!({"_embedded":{"notes":[]}}),
+            json!({"_embedded":{"tasks":[]}}),
+            json!({"_embedded":{"tasks":[]}}),
+        ];
+        let fake = Fake::new(data.iter().map(Answer::json)).await;
+        let mut client = amo_client::AmoClient::new(
+            portal,
+            "fake-token",
+            Duration::from_secs(8),
+            Cancel::default(),
+        )?;
+        client.set_net(fake.net(&[]));
+        let raw = download(&Source::Amo(client), &before).await?;
+        let view = db
+            .relocation(&h, &Method::POST, plan, &Value::Null, Some((before, raw)))
+            .await?;
+        for key in ["companies", "contacts"] {
+            assert_eq!(view["plan"]["counts"][key], n, "{view}");
+        }
+        assert_eq!(view["plan"]["counts"]["deals"], 0);
+        let done = db
+            .relocation(
+                &h,
+                &Method::POST,
+                "/api/migration/start",
+                &Value::Null,
+                None,
+            )
+            .await?;
+        assert_eq!(done["loose"]["state"], "done", "{done}");
+        assert_eq!(done["pipelines"], json!([]));
+    }
     let bitrix = "https://crm67.bitrix24.ru";
     let hook = "https://crm67.bitrix24.ru/rest/7/test_token_67/";
     let data = [

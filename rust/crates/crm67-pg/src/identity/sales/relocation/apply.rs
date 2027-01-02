@@ -6,16 +6,16 @@ impl Request {
     async fn import_fields(
         &mut self,
         job: i64,
-        pipe: &amo::PipelineRows,
+        specs: &[amo::RemoteField],
     ) -> Result<ImportedFields> {
         let mut fields = ImportedFields::new();
-        if pipe.fields.is_empty() {
+        if specs.is_empty() {
             return Ok(fields);
         }
         query("LOCK TABLE custom_fields IN SHARE ROW EXCLUSIVE MODE")
             .execute(&mut *self.tx)
             .await?;
-        for field in &pipe.fields {
+        for field in specs {
             let existing:Option<(i64,String,String)>=query_as("SELECT id,field_type,options_json::text FROM custom_fields WHERE entity_type=$1 AND crm67_lower(name)=crm67_lower($2) AND api_only=0 ORDER BY id LIMIT 1")
                 .bind(&field.kind).bind(&field.name).fetch_optional(&mut *self.tx).await?;
             let (id, ty, options) = if let Some(row) = existing {
@@ -49,6 +49,13 @@ impl Request {
     }
 }
 
+struct Cards<'a> {
+    cfg: &'a Value,
+    me: i64,
+    job: i64,
+    companies: Directory,
+    contacts: Directory,
+}
 type Directory = BTreeMap<String, i64>;
 fn owner(cfg: &Value, who: &Option<String>, me: i64) -> i64 {
     who.as_deref()
@@ -248,48 +255,69 @@ impl Request {
                 tasks += d.extra.as_ref().map_or(0, |x| x.tasks.len());
             }
         }
+        let loose = json!("loose");
+        if let Some(rows) = &model.loose {
+            contacts.extend(rows.contacts.iter().map(|c| c.id.as_str()));
+            companies.extend(rows.companies.iter().map(|c| c.id.as_str()));
+        }
         let n = contacts.len();
         let m = companies.len();
         let mut people = self.mapped(Kind::Contact, contacts).await?;
         let mut firms = self.mapped(Kind::Company, companies).await?;
         let mut merges = Vec::new();
         let mut candidates = BTreeMap::new();
-        for (p, pipe) in selected(model, cfg) {
-            for c in pipe
-                .deals
-                .iter()
-                .filter(|d| !found.contains_key(&d.id))
-                .flat_map(|d| &d.companies)
-            {
-                candidates
-                    .entry(c.id.as_str())
-                    .or_insert_with(|| Candidate {
-                        pipeline: &p["id"],
-                        name: &c.name,
-                        keys: keys("company", &c.phones, &c.emails, &c.website),
-                        office: None,
-                    });
-            }
+        for (pipeline, c) in selected(model, cfg)
+            .flat_map(|(p, pipe)| {
+                pipe.deals
+                    .iter()
+                    .filter(|d| !found.contains_key(&d.id))
+                    .flat_map(|d| &d.companies)
+                    .map(move |c| (&p["id"], c))
+            })
+            .chain(
+                model
+                    .loose
+                    .iter()
+                    .flat_map(|rows| &rows.companies)
+                    .map(|c| (&loose, c)),
+            )
+        {
+            candidates
+                .entry(c.id.as_str())
+                .or_insert_with(|| Candidate {
+                    pipeline,
+                    name: &c.name,
+                    keys: keys("company", &c.phones, &c.emails, &c.website),
+                    office: None,
+                });
         }
         self.match_csv(Kind::Company, candidates, &mut firms, &mut merges)
             .await?;
         let mut candidates = BTreeMap::new();
-        for (p, pipe) in selected(model, cfg) {
-            for c in pipe
-                .deals
-                .iter()
-                .filter(|d| !found.contains_key(&d.id))
-                .flat_map(|d| d.contacts())
-            {
-                candidates
-                    .entry(c.id.as_str())
-                    .or_insert_with(|| Candidate {
-                        pipeline: &p["id"],
-                        name: &c.name,
-                        keys: keys("contact", &c.phones, &c.emails, ""),
-                        office: c.company.as_ref().and_then(|k| firms.get(k)).copied(),
-                    });
-            }
+        for (pipeline, c) in selected(model, cfg)
+            .flat_map(|(p, pipe)| {
+                pipe.deals
+                    .iter()
+                    .filter(|d| !found.contains_key(&d.id))
+                    .flat_map(|d| d.contacts())
+                    .map(move |c| (&p["id"], c))
+            })
+            .chain(
+                model
+                    .loose
+                    .iter()
+                    .flat_map(|rows| &rows.contacts)
+                    .map(|c| (&loose, c)),
+            )
+        {
+            candidates
+                .entry(c.id.as_str())
+                .or_insert_with(|| Candidate {
+                    pipeline,
+                    name: &c.name,
+                    keys: keys("contact", &c.phones, &c.emails, ""),
+                    office: c.company.as_ref().and_then(|k| firms.get(k)).copied(),
+                });
         }
         self.match_csv(Kind::Contact, candidates, &mut people, &mut merges)
             .await?;
@@ -331,6 +359,62 @@ impl Request {
         }
         Ok(result)
     }
+    async fn import_cards<'a>(
+        &mut self,
+        cards: &mut Cards<'_>,
+        fields: &mut ImportedFields,
+        firms: &[amo::CompanyCard],
+        people: impl Iterator<Item = &'a amo::ContactCard>,
+    ) -> Result<Vec<i64>> {
+        let (me, job, cfg) = (cards.me, cards.job, cards.cfg);
+        let companies = &mut cards.companies;
+        let contacts = &mut cards.contacts;
+        for c in firms {
+            if companies.contains_key(&c.id) {
+                continue;
+            }
+            let mut data = card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
+            if let Some(phone) = data.as_object_mut().ok_or(BAD)?.remove("work_phone") {
+                data["notes"] = json!(
+                    format!(
+                        "{} {}",
+                        phone.as_str().unwrap_or_default(),
+                        data["notes"].as_str().unwrap_or_default()
+                    )
+                    .trim()
+                )
+            }
+            if let Some(f) = fields.remove(&("company".into(), c.id.clone())) {
+                data["fields"] = f;
+            }
+            data["website"] = json!(c.website);
+            data["address"] = json!(c.address);
+            let id = self.save(Kind::Company, None, &data).await?;
+            self.link_source(job, "company", &c.id, id).await?;
+            companies.insert(c.id.clone(), id);
+        }
+        let company = |c: &Option<String>| c.as_ref().and_then(|key| companies.get(key)).copied();
+        let mut linked = Vec::new();
+        for c in people {
+            let id = if let Some(id) = contacts.get(&c.id) {
+                *id
+            } else {
+                let mut data = card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
+                if let Some(f) = fields.remove(&("contact".into(), c.id.clone())) {
+                    data["fields"] = f;
+                }
+                data["position"] = json!(c.position);
+                data["company_id"] = json!(company(&c.company));
+                let id = self.save(Kind::Contact, None, &data).await?;
+                self.link_source(job, "contact", &c.id, id).await?;
+                contacts.insert(c.id.clone(), id);
+                id
+            };
+            linked.push(id);
+        }
+
+        Ok(linked)
+    }
     pub(super) async fn csv_apply(
         &mut self,
         job: i64,
@@ -351,6 +435,13 @@ impl Request {
                 Kind::Contact,
                 rows()
                     .flat_map(|d| d.contacts().map(|c| c.id.as_str()))
+                    .chain(
+                        model
+                            .loose
+                            .iter()
+                            .flat_map(|r| &r.contacts)
+                            .map(|c| c.id.as_str()),
+                    )
                     .collect(),
             )
             .await?;
@@ -359,6 +450,20 @@ impl Request {
                 Kind::Company,
                 rows()
                     .flat_map(|d| d.companies.iter().map(|c| c.id.as_str()))
+                    .chain(
+                        model
+                            .loose
+                            .iter()
+                            .flat_map(|r| &r.companies)
+                            .map(|c| c.id.as_str()),
+                    )
+                    .chain(
+                        model
+                            .loose
+                            .iter()
+                            .flat_map(|r| &r.contacts)
+                            .filter_map(|c| c.company.as_deref()),
+                    )
                     .collect(),
             )
             .await?;
@@ -381,6 +486,13 @@ impl Request {
             };
             map.insert(src.to_owned(), id);
         }
+        let mut cards = Cards {
+            me,
+            job,
+            cfg,
+            contacts,
+            companies,
+        };
         let mut progress = json!({});
         let mut entries = vec![];
         for (p, pipe) in selected(model, cfg) {
@@ -397,7 +509,7 @@ impl Request {
                     .await?;
                 id
             };
-            let mut fields = self.import_fields(job, pipe).await?;
+            let mut fields = self.import_fields(job, &pipe.fields).await?;
             let stages = self.csv_stages(pipe, pipeline).await?;
             let mut skipped = 0;
             for d in &pipe.deals {
@@ -405,51 +517,12 @@ impl Request {
                     skipped += 1;
                     continue;
                 }
-                for c in &d.companies {
-                    if companies.contains_key(&c.id) {
-                        continue;
-                    }
-                    let mut data = card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
-                    if let Some(phone) = data.as_object_mut().ok_or(BAD)?.remove("work_phone") {
-                        data["notes"] = json!(
-                            format!(
-                                "{} {}",
-                                phone.as_str().unwrap_or_default(),
-                                data["notes"].as_str().unwrap_or_default()
-                            )
-                            .trim()
-                        )
-                    }
-                    if let Some(f) = fields.remove(&("company".into(), c.id.clone())) {
-                        data["fields"] = f;
-                    }
-                    data["website"] = json!(c.website);
-                    data["address"] = json!(c.address);
-                    let id = self.save(Kind::Company, None, &data).await?;
-                    self.link_source(job, "company", &c.id, id).await?;
-                    companies.insert(c.id.clone(), id);
-                }
-                let company =
-                    |c: &Option<String>| c.as_ref().and_then(|key| companies.get(key)).copied();
-                let mut linked = Vec::new();
-                for c in d.contacts() {
-                    let id = if let Some(id) = contacts.get(&c.id) {
-                        *id
-                    } else {
-                        let mut data =
-                            card(&c.name, &c.phones, &c.emails, owner(cfg, &c.owner, me));
-                        if let Some(f) = fields.remove(&("contact".into(), c.id.clone())) {
-                            data["fields"] = f;
-                        }
-                        data["position"] = json!(c.position);
-                        data["company_id"] = json!(company(&c.company));
-                        let id = self.save(Kind::Contact, None, &data).await?;
-                        self.link_source(job, "contact", &c.id, id).await?;
-                        contacts.insert(c.id.clone(), id);
-                        id
-                    };
-                    linked.push(id);
-                }
+                let linked = self
+                    .import_cards(&mut cards, &mut fields, &d.companies, d.contacts())
+                    .await?;
+                let company = |c: &Option<String>| {
+                    c.as_ref().and_then(|key| cards.companies.get(key)).copied()
+                };
                 let stage = stages.get(d.stage.as_deref().unwrap_or("")).ok_or(BAD)?;
                 let id:i64=query_scalar("INSERT INTO deals(name,price,owner_id,stage_id,contact_id,company_id,tags,created_at,updated_at,description,source)
                     VALUES ($1,$2,$3,$4,$5,$6,$7,coalesce(to_timestamp($8::bigint),now()),coalesce(to_timestamp($9::bigint),now()),$10,$11) RETURNING id")
@@ -550,11 +623,43 @@ impl Request {
             progress[p["id"].to_string()] = item.clone();
             entries.push(item);
         }
+        let mut loose = Value::Null;
+        if let Some(rows) = &model.loose {
+            let mut fields = self.import_fields(job, &rows.fields).await?;
+            self.import_cards(
+                &mut cards,
+                &mut fields,
+                &rows.companies,
+                rows.contacts.iter(),
+            )
+            .await?;
+            let matched = merges
+                .iter()
+                .filter(|v| v["pipeline"] == "loose")
+                .collect::<Vec<_>>();
+            let people = rows
+                .contacts
+                .iter()
+                .filter(|c| cards.contacts.contains_key(&c.id))
+                .count();
+            let firms = rows
+                .companies
+                .iter()
+                .filter(|c| cards.companies.contains_key(&c.id))
+                .count();
+            if people != rows.contacts.len() || firms != rows.companies.len() {
+                return Err(STALE.into());
+            }
+            loose = json!({"state":"done","merges":matched,"verify":{"rows":[
+                {"what":"Контакты","amo":rows.contacts.len(),"crm":people,"skipped":0,"ok":true},
+                {"what":"Компании","amo":rows.companies.len(),"crm":firms,"skipped":0,"ok":true}
+            ]}});
+        }
         let mut totals = plan["counts"].clone();
         totals["merged"] = json!(merges.len());
         totals["failed"] = json!(0);
         totals["skipped"] = plan["skipped"].clone();
         totals["dealsReused"] = plan["skipped"].clone();
-        Ok(json!({"ok":true,"totals":totals,"pipelines":entries,"progress":progress}))
+        Ok(json!({"ok":true,"totals":totals,"pipelines":entries,"progress":progress,"loose":loose}))
     }
 }

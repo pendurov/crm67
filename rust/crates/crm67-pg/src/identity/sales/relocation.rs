@@ -194,11 +194,12 @@ impl Accounts {
                 } else {
                     parse(bytes).await?.0
                 };
-                if cfg["pipelines"]
-                    .as_array()
-                    .ok_or(BAD)?
-                    .iter()
-                    .any(|p| !model.pipelines.iter().any(|v| p["id"] == v.source_id))
+                if (cfg["loose"] == true) != model.loose.is_some()
+                    || cfg["pipelines"]
+                        .as_array()
+                        .ok_or(BAD)?
+                        .iter()
+                        .any(|p| !model.pipelines.iter().any(|v| p["id"] == v.source_id))
                 {
                     return Err(CONFLICT.into());
                 }
@@ -211,7 +212,8 @@ impl Accounts {
                         return Err(STALE.into());
                     }
                     report = r.csv_apply(id, actor, &model, &cfg, &plan).await?;
-                    progress = json!({"pipelines":report["progress"].take()});
+                    progress =
+                        json!({"pipelines":report["progress"].take(),"loose":report["loose"]});
                     report.as_object_mut().ok_or(BAD)?.remove("progress");
                     "done"
                 }
@@ -241,7 +243,8 @@ impl Accounts {
 
 impl Request {
     async fn csv_settings(&mut self, b: &Value, ov: &Value, me: i64) -> Result<Value> {
-        if b["loose"] == true || b["files"].as_str().is_some_and(|f| f != "none") {
+        let loose = b["loose"] == true;
+        if (loose && ov["direct"] != true) || b["files"].as_str().is_some_and(|f| f != "none") {
             return Err(BAD.into());
         }
         let mut pipes = vec![];
@@ -267,7 +270,7 @@ impl Request {
             }
             pipes.push(item);
         }
-        if pipes.is_empty() {
+        if pipes.is_empty() && !loose {
             return Err(BAD.into());
         }
         let mut users = json!({});
@@ -289,6 +292,6 @@ impl Request {
                 json!({"mode":"user","userId":id})
             };
         }
-        Ok(json!({"pipelines":pipes,"loose":false,"files":"none","users":users}))
+        Ok(json!({"pipelines":pipes,"loose":loose,"files":"none","users":users}))
     }
 }

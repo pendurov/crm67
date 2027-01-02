@@ -14,27 +14,57 @@ pub(super) struct Nested {
     stages: BTreeMap<(&'static str, i64), Pair>,
     fields: serde_json::Map<String, Value>,
 }
+// Normalize only known list parameters. Preserve commas inside explicit array items.
+pub(super) fn lists(args: &[(String, String)]) -> Vec<(String, String)> {
+    let mut result = Vec::with_capacity(args.len());
+    for (key, value) in args {
+        let base = key
+            .strip_suffix(']')
+            .and_then(|k| k.rsplit_once('['))
+            .filter(|(_, index)| index.is_empty() || index.parse::<u32>().is_ok())
+            .map_or(key.as_str(), |(stem, _)| stem);
+        if matches!(
+            base,
+            "group_by"
+                | "filter[id]"
+                | "filter[responsible_user_id]"
+                | "filter[created_by]"
+                | "filter[updated_by]"
+                | "filter[contact_id]"
+                | "filter[company_id]"
+                | "filter[entity_id]"
+                | "filter[pipeline_id]"
+                | "filter[status_id]"
+                | "filter[sources]"
+                | "filter[tags]"
+                | "filter[type]"
+                | "filter[task_type]"
+        ) {
+            if key == base && value.contains(',') {
+                result.extend(
+                    value
+                        .split(',')
+                        .map(|v| (base.to_owned(), v.trim().to_owned())),
+                );
+            } else {
+                result.push((base.to_owned(), value.clone()));
+            }
+        } else {
+            result.push((key.clone(), value.clone()));
+        }
+    }
+    result
+}
 impl Nested {
     pub(super) fn take(&mut self, area: &str, key: &str, v: &str) -> Result<bool> {
-        if area == "leads" {
-            for (base, ids) in [
-                ("filter[contact_id]", &mut self.contacts),
-                ("filter[company_id]", &mut self.companies),
-            ] {
-                if let Some(tail) = key.strip_prefix(base) {
-                    if !tail.is_empty()
-                        && tail != "[]"
-                        && !tail
-                            .strip_prefix('[')
-                            .and_then(|s| s.strip_suffix(']'))
-                            .is_some_and(|s| s.parse::<usize>().is_ok())
-                    {
-                        return Err(BAD.into());
-                    }
-                    ids.push(number(v)?);
-                    return Ok(true);
-                }
-            }
+        if area == "leads" && matches!(key, "filter[contact_id]" | "filter[company_id]") {
+            let ids = if key == "filter[contact_id]" {
+                &mut self.contacts
+            } else {
+                &mut self.companies
+            };
+            ids.push(number(v)?);
+            return Ok(true);
         }
         if area == "leads"
             && let Some(s) = key.strip_prefix("filter[custom_fields][")

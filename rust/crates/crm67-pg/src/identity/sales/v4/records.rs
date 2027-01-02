@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 use super::*;
 
 const DEALS:&str="SELECT d.*,s.pipeline_id,s.kind stage_kind,
@@ -165,6 +165,8 @@ impl Request {
         path: &[&str],
         args: &[(String, String)],
     ) -> Result<Reply> {
+        let normalized = super::nested::lists(args);
+        let args = normalized.as_slice();
         let arg = |k: &str| args.iter().find(|p| p.0 == k).map_or("", |p| p.1.as_str());
         let get = |k: &str, default: i64| {
             if arg(k).is_empty() {
@@ -359,6 +361,14 @@ impl Request {
                     "x.pipeline_id"
                 }
                 "filter[status_id]" if area == "leads" => "x.stage_id",
+                "filter[entity_id]"
+                    if area == "tasks"
+                        && !args.iter().any(|(k, _)| {
+                            matches!(k.as_str(), "filter[entity_type]" | "filter[entity_type][]")
+                        }) =>
+                {
+                    "x.deal_id"
+                }
                 "filter[entity_id]" if matches!(area, "tasks" | "notes" | "history") => {
                     "x.entity_id"
                 }

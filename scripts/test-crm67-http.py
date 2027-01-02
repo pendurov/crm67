@@ -681,7 +681,9 @@ with tempfile.TemporaryDirectory() as work:
         assert next(t["visits"] for t in again["stage_times"] if t["status_id"]==1)>=2
         cookie = owner
         call(f"deals/{deal}/contacts",dict(contact_id=other_contact),status=201)
-        call(f"deals/{deal}",dict(company_id=twin),"PATCH")
+        previous=call(f"deals/{deal}")
+        call(f"deals/{deal}",dict(company_id=twin,tags="North,West"),"PATCH")
+        card_task=call("tasks",dict(title="V4 contact",contact_id=contact))["id"]
         cookie=""
         by_customer=f"filter[id]={deal}&filter[company_id][]={twin}&filter[contact_id][0]=999999&filter[contact_id][1]={other_contact}"
         assert call("v4/leads?with_total=1&"+by_customer,**filter_headers)["_total_items"]==1
@@ -690,9 +692,22 @@ with tempfile.TemporaryDirectory() as work:
         call(f"v4/leads?filter[id]={deal}&filter[company_id]=999999",**filter_headers,status=204)
         call(f"v4/leads?filter[id]={deal}&filter[contact_id][]=999999",**filter_headers,status=204)
         call("v4/leads?filter[contact_id][bad]=1",**filter_headers,status=400)
+        by_tags=call(f"v4/today/aggregate?entity=leads&group_by=tag,custom_field_{field}&filter[id]=999999,{deal}",**filter_headers)
+        assert by_tags["_total"]["count"]==1 and by_tags["_total"]["price_sum"]==450,by_tags
+        assert {(g["keys"]["tag"],g["keys"][f"custom_field_{field}"]) for g in by_tags["_embedded"]["groups"]}=={("North","B"),("West","B")},by_tags
+        assert [g["keys"]["tag"] for g in by_tags["_embedded"]["groups"]]==["North","West"]
+        ungrouped=call("v4/today/aggregate?entity=leads&filter[id]=999999",**filter_headers)
+        assert ungrouped["_total_groups"]==1 and ungrouped["_embedded"]["groups"][0]["count"]==0,ungrouped
+        call("v4/today/aggregate?entity=leads&group_by=custom_field_bad",**filter_headers,status=400)
+        typed=f"filter[id]={card_task}&filter[entity_id]={contact}"
+        call("v4/tasks?"+typed,**filter_headers,status=204)
+        assert call("v4/tasks?filter[entity_type]=contacts&"+typed,**filter_headers)["_embedded"]["tasks"][0]["id"]==card_task
+        groups=call(f"v4/today/aggregate?entity=tasks&group_by[0]=lead_id&group_by[1]=pipeline_id&group_by[2]=status_id&filter[id]={task}",**filter_headers)
+        assert groups["_embedded"]["groups"][0]["keys"]==dict(lead_id=deal,pipeline_id=1,status_id=1),groups
         cookie=owner
         call(f"deals/{deal}/contacts/{other_contact}",method="DELETE")
-        call(f"deals/{deal}",dict(company_id=None),"PATCH")
+        call(f"deals/{deal}",dict(company_id=previous.get("company_id"),tags=previous.get("tags","")),"PATCH")
+        call(f"tasks/{card_task}",method="DELETE")
         call(api_keys+"/"+str(reader["id"]),method="DELETE")
         call("v1/deals",**read_headers,status=401)
         key = call("me/keys", dict(kind="personal", name="Read"), status=201)

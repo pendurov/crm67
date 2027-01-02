@@ -205,9 +205,45 @@ async fn forget(current: &Mutex<Option<Session>>, job: i64) {
         s.cancel.cancel();
     }
 }
+fn read_export(
+    work: &Scratch,
+    origin: &str,
+    loose: bool,
+    size: &mut u64,
+) -> crate::migration::error::Result<Value> {
+    use crm_core::migration_csv::MAX_BYTES;
+    let mut data = json!({});
+    for name in [
+        "pipeline",
+        "custom_fields",
+        "leads",
+        "contacts",
+        "companies",
+        "notes",
+        "tasks",
+        "events",
+    ] {
+        if loose && !matches!(name, "custom_fields" | "contacts" | "companies") {
+            continue;
+        }
+        if name == "events" && origin.contains(".bitrix24.") {
+            continue;
+        }
+        let path = work.0.join(format!("{name}.json"));
+        *size += path.metadata()?.len();
+        if *size > MAX_BYTES {
+            return Err(Error::too_big("Выгрузка"));
+        }
+        data[name] = serde_json::from_slice(&std::fs::read(path)?)
+            .map_err(|_| Error::source("Формат выгрузки"))?;
+    }
+
+    Ok(data)
+}
 async fn download(source: &Source, job: &Value) -> crate::migration::error::Result<Vec<u8>> {
-    use crm_core::migration_csv::{MAX_BYTES, Model};
+    use crm_core::migration_csv::Model;
     let mut model = Model {
+        loose: None,
         pipelines: vec![],
         users: vec![],
         repeated: 0,
@@ -231,29 +267,8 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         source.export_pipeline(id, &work.0, &opts).await?;
         let origin = origin.clone();
         let (pipe, updated, bytes) = tokio::task::spawn_blocking(move || {
-            let mut data = json!({});
-            for name in [
-                "pipeline",
-                "custom_fields",
-                "leads",
-                "contacts",
-                "companies",
-                "notes",
-                "tasks",
-                "events",
-            ] {
-                if name == "events" && origin.contains(".bitrix24.") {
-                    continue;
-                }
-                let path = work.0.join(format!("{name}.json"));
-                size += path.metadata()?.len();
-                if size > MAX_BYTES {
-                    return Err(Error::too_big("Выгрузка"));
-                }
-                data[name] = serde_json::from_slice(&std::fs::read(path)?)
-                    .map_err(|_| Error::source("Формат выгрузки"))?;
-            }
-            Ok((
+            let data = read_export(&work, &origin, false, &mut size)?;
+            Ok::<_, Error>((
                 snapshot::pipeline(&origin, id as usize, &data, &mut seen)?,
                 seen,
                 size,
@@ -264,6 +279,33 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         seen = updated;
         size = bytes;
         model.pipelines.push(pipe);
+    }
+    if job["settings"]["loose"] == true {
+        let deals = || model.pipelines.iter().flat_map(|p| &p.deals);
+        let contacts = deals()
+            .flat_map(|d| d.contacts().map(|c| c.id.clone()))
+            .collect();
+        let companies = deals()
+            .flat_map(|d| d.companies.iter().map(|c| c.id.clone()))
+            .collect();
+        let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
+        source
+            .export_loose(
+                &work.0,
+                &Options {
+                    skip_contacts: Some(&contacts),
+                    skip_companies: Some(&companies),
+                    ..opts
+                },
+            )
+            .await?;
+        model.loose = Some(
+            tokio::task::spawn_blocking(move || {
+                read_export(&work, &origin, true, &mut size).map(|data| snapshot::directory(&data))
+            })
+            .await
+            .map_err(|_| Error::source("Выгрузка"))??,
+        );
     }
     serde_json::to_vec(&model).map_err(|_| Error::source("Формат выгрузки"))
 }

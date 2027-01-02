@@ -587,7 +587,15 @@ pub struct PipelineRows {
     pub deals: Vec<DealRow>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
+pub struct DirectoryRows {
+    pub contacts: Vec<ContactCard>,
+    pub companies: Vec<CompanyCard>,
+    pub fields: Vec<RemoteField>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loose: Option<DirectoryRows>,
     pub pipelines: Vec<PipelineRows>,
     pub users: Vec<User>,
     pub no_id: usize,
@@ -830,6 +838,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
         p.source_id = i + 1;
     }
     Ok(Model {
+        loose: None,
         pipelines: pipelines.into_values().collect(),
         users: users.into_values().collect(),
         no_id,

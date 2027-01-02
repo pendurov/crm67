@@ -220,6 +220,42 @@ fn history(
     out
 }
 
+fn contact_card(id: String, v: &Value) -> ContactCard {
+    ContactCard {
+        id,
+        name: text(&v["name"]),
+        owner: owner(v),
+        phones: contact_fields(v, "PHONE"),
+        emails: mails(v),
+        position: field(v, "POSITION"),
+        company: link(v, "companies"),
+    }
+}
+fn company_card(id: String, v: &Value) -> CompanyCard {
+    CompanyCard {
+        id,
+        name: text(&v["name"]),
+        owner: owner(v),
+        phones: contact_fields(v, "PHONE"),
+        emails: mails(v),
+        website: field(v, "WEB"),
+        address: field(v, "ADDRESS"),
+    }
+}
+pub fn directory(data: &Value) -> DirectoryRows {
+    DirectoryRows {
+        contacts: index(&data["contacts"])
+            .into_iter()
+            .map(|(id, v)| contact_card(id, v))
+            .collect(),
+        companies: index(&data["companies"])
+            .into_iter()
+            .map(|(id, v)| company_card(id, v))
+            .collect(),
+        fields: fields(data),
+    }
+}
+
 pub fn pipeline(
     origin: &str,
     source_id: usize,
@@ -325,15 +361,7 @@ pub fn pipeline(
             )
             .filter(|key| linked.insert(key.clone()))
             .filter_map(|id| Some((id.clone(), *people.get(&id)?)))
-            .map(|(id, v)| ContactCard {
-                id,
-                name: text(&v["name"]),
-                owner: owner(v),
-                phones: contact_fields(v, "PHONE"),
-                emails: mails(v),
-                position: field(v, "POSITION"),
-                company: link(v, "companies"),
-            });
+            .map(|(id, v)| contact_card(id, v));
         let contact = cards.next();
         let contacts: Vec<_> = cards.collect();
         let company = link(d, "companies");
@@ -349,15 +377,7 @@ pub fn pipeline(
             .collect::<BTreeSet<_>>()
         {
             if let Some(v) = firms.get(key) {
-                companies.push(CompanyCard {
-                    id: key.clone(),
-                    name: text(&v["name"]),
-                    owner: owner(v),
-                    phones: contact_fields(v, "PHONE"),
-                    emails: mails(v),
-                    website: field(v, "WEB"),
-                    address: field(v, "ADDRESS"),
-                });
+                companies.push(company_card(key.clone(), v));
             }
         }
         let stage = stages

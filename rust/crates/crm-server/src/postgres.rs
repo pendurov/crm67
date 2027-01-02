@@ -395,6 +395,10 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
     match result {
         Ok(res) => res,
         Err(e) => {
+            if let Some(conflict) = e.downcast_ref::<crm67_pg::identity::sales::DuplicateConflict>()
+            {
+                return reply(409, conflict.0.clone());
+            }
             // Never expose SQL diagnostics or row contents over HTTP.
             let msg = e.to_string();
             match msg.as_str() {

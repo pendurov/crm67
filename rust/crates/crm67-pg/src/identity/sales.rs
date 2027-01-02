@@ -25,6 +25,8 @@ fn can(user: &User, right: Right) -> bool {
 }
 
 mod changes;
+mod collision;
+pub use collision::DuplicateConflict;
 mod matching;
 mod search;
 #[derive(Default, Clone, Copy)]

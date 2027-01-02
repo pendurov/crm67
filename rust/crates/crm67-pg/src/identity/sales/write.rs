@@ -35,7 +35,7 @@ const DEAL: &[&str] = &[
     "loss_reason",
 ];
 
-fn text(v: &Value) -> &str {
+pub(super) fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
 fn positive(v: &Value) -> Result<i64> {
@@ -140,6 +140,11 @@ impl Accounts {
                 };
                 let saved = if kind == Kind::Deal && id.is_none() {
                     req.create_deal(body).await?
+                } else if kind != Kind::Deal && body.get("force_duplicate").is_some() {
+                    let mut data = body.clone();
+                    let force = data["force_duplicate"] == true && req.can_force_duplicate();
+                    data.as_object_mut().unwrap().remove("force_duplicate");
+                    req.persist_card(kind, id, &data, true, force).await?
                 } else {
                     req.save(kind, id, body).await?
                 };
@@ -229,6 +234,16 @@ impl Request {
         body: &Value,
         run_rules: bool,
     ) -> Result<i64> {
+        self.persist_card(kind, id, body, run_rules, false).await
+    }
+    async fn persist_card(
+        &mut self,
+        kind: Kind,
+        id: Option<i64>,
+        body: &Value,
+        run_rules: bool,
+        force: bool,
+    ) -> Result<i64> {
         let actor = self.user().ok_or("Недостаточно прав")?.id;
         let (table, label) = kind.names();
         let columns = match kind {
@@ -306,7 +321,7 @@ impl Request {
                 .await?
         };
         self.fields(kind, saved, body.get("fields")).await?;
-        let events = self.changes(kind, id.map(|_| &old), &row).await?;
+        let mut events = self.changes(kind, id.map(|_| &old), &row).await?;
         if kind == Kind::Deal {
             if run_rules && old["stage_id"] != row["stage_id"] {
                 let stage = positive(&row["stage_id"])?;
@@ -331,7 +346,16 @@ impl Request {
                 .execute(&mut *self.tx)
                 .await?;
         } else {
-            self.index_entity(kind, saved, &row).await?;
+            if let Some(other) = self.index_checked(kind, saved, &row, force).await? {
+                let subject = if kind == Kind::Contact {
+                    "Контакт оставлен"
+                } else {
+                    "Компания оставлена"
+                };
+                events.push(format!(
+                    "{subject} дублем #{other} по решению администратора"
+                ));
+            }
             query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) SELECT $1,$2,$3,unnest($4::text[])")
                 .bind(label).bind(saved).bind(actor).bind(events).execute(&mut *self.tx).await?;
         }
@@ -645,89 +669,6 @@ impl Request {
                   .bind(kind.names().1).bind(id).bind(actor).bind(format!("Поле «{name}»: {raw}")).execute(&mut *self.tx).await?;
             }
         }
-        Ok(())
-    }
-
-    pub(super) async fn index_entity(&mut self, kind: Kind, id: i64, row: &Value) -> Result<()> {
-        let label = kind.names().1;
-        let mail = ["email", "email2", "email3"]
-            .map(|k| text(&row[k]))
-            .join(",");
-        let office = row["company_id"].as_i64();
-        let person = if kind == Kind::Contact {
-            values::person_key(text(&row["name"]))
-        } else {
-            String::new()
-        };
-        let mut keys = values::dup_keys(
-            label,
-            text(&row["phone"]),
-            text(&row["work_phone"]),
-            &mail,
-            text(&row["website"]),
-        );
-        let fields: Vec<(String, String)> = query_as(
-            "SELECT f.name,v.value FROM custom_field_values v
-            JOIN custom_fields f ON f.id=v.field_id WHERE f.entity_type=$1 AND v.entity_id=$2",
-        )
-        .bind(label)
-        .bind(id)
-        .fetch_all(&mut *self.tx)
-        .await?;
-        for (name, value) in fields {
-            if values::inn_field(&name) {
-                let inn = values::inn(&value);
-                if !inn.is_empty() {
-                    keys.push(format!("inn:{inn}"))
-                }
-            }
-        }
-        keys.sort();
-        keys.dedup();
-        // Keep previously acknowledged collisions, but never exempt a new key.
-        // A shared office is only an exception for distinct people, never for a tax id.
-        let duplicate: bool = query_scalar(
-            "SELECT EXISTS(SELECT FROM entity_keys k WHERE k.kind=$1 AND k.key=ANY($2)
-              AND k.entity_id<>$3
-              AND NOT ($4::bigint IS NOT NULL AND k.company_id IS NOT DISTINCT FROM $4
-                       AND k.person<>$5 AND k.key NOT LIKE 'inn:%')
-              AND NOT EXISTS(SELECT FROM entity_keys prev
-                  WHERE prev.kind=$1 AND prev.entity_id=$3 AND prev.key=k.key
-                    AND (k.key LIKE 'inn:%' OR prev.company_id IS DISTINCT FROM k.company_id
-                         OR prev.company_id IS NULL OR prev.person=k.person)))",
-        )
-        .bind(label)
-        .bind(&keys)
-        .bind(id)
-        .bind(office)
-        .bind(&person)
-        .fetch_one(&mut *self.tx)
-        .await?;
-        if duplicate {
-            return Err("Запись с такими реквизитами уже существует".into());
-        }
-        if kind == Kind::Company {
-            let name = values::company(text(&row["name"]));
-            if !name.is_empty() {
-                keys.push(format!("name:{name}"))
-            }
-        }
-        query("DELETE FROM entity_keys WHERE kind=$1 AND entity_id=$2")
-            .bind(label)
-            .bind(id)
-            .execute(&mut *self.tx)
-            .await?;
-        query(
-            "INSERT INTO entity_keys(kind,key,entity_id,company_id,person)
-            SELECT $1,unnest($2::text[]),$3,$4,$5",
-        )
-        .bind(label)
-        .bind(keys)
-        .bind(id)
-        .bind(office)
-        .bind(person)
-        .execute(&mut *self.tx)
-        .await?;
         Ok(())
     }
 }

@@ -12,11 +12,14 @@ pub struct Staff<'a> {
     pub pipelines: &'a [i64],
 }
 
+#[derive(Default)]
 pub struct StaffProfile<'a> {
-    pub name: &'a str,
-    pub email: &'a str,
-    pub group_id: Option<i64>,
+    pub name: Option<&'a str>,
+    pub email: Option<&'a str>,
+    pub group_id: Option<Option<i64>>,
     pub access_until: Option<&'a serde_json::Value>,
+    pub role_id: Option<i64>,
+    pub pipelines: Option<&'a [i64]>,
 }
 
 struct Edit {
@@ -333,31 +336,50 @@ impl Accounts {
     }
 
     pub async fn assign(&self, h: &HeaderMap, id: i64, role_id: i64, pipes: &[i64]) -> Result<()> {
-        self.update_staff(h, id, role_id, pipes, None).await
+        self.update_staff(
+            h,
+            id,
+            StaffProfile {
+                role_id: Some(role_id),
+                pipelines: Some(pipes),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn update_staff(
         &self,
         h: &HeaderMap,
         id: i64,
-        role_id: i64,
-        pipes: &[i64],
-        profile: Option<StaffProfile<'_>>,
+        profile: StaffProfile<'_>,
     ) -> Result<()> {
         let mut edit = self.administrator(h, SETTINGS_USERS).await?;
         edit.manage(id).await?;
+        let row=query("SELECT u.name,u.email,u.group_id,u.role_id,r.kind,
+            ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) AS pipes
+            FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1")
+            .bind(id).fetch_optional(&mut *edit.tx).await?.ok_or("Запись не найдена")?;
+        let name: String = row.try_get("name")?;
+        let kind: String = row.try_get("kind")?;
+        let previous: i64 = row.try_get("role_id")?;
+        let role_id = profile.role_id.unwrap_or(previous);
+        if id == edit.actor && previous != role_id {
+            return Err("Нельзя менять собственную роль".into());
+        }
+        let current: Vec<i64> = row.try_get("pipes")?;
+        let pipes = profile.pipelines.unwrap_or(&current);
+        let group = profile.group_id.unwrap_or(row.try_get("group_id")?);
         let target = edit.role(role_id).await?;
-        edit.assignment(
-            &target,
-            profile.as_ref().map_or(edit.group, |p| p.group_id),
-            pipes,
-        )?;
-        let (name, kind): (String, String) = query_as(
-            "SELECT u.name,r.kind FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1",
-        )
-        .bind(id)
-        .fetch_one(&mut *edit.tx)
-        .await?;
+        edit.assignment(&target, group, pipes)?;
+        if let Some(g) = group
+            && !query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM user_groups WHERE id=$1)")
+                .bind(g)
+                .fetch_one(&mut *edit.tx)
+                .await?
+        {
+            return Err("Проверьте отдел".into());
+        }
         if (kind == "guest") != target.guest()
             || target.scope_conflict()
             || (target.guest() && pipes.is_empty())
@@ -367,24 +389,21 @@ impl Accounts {
         if kind == "owner" && !target.owner() {
             edit.protect_owner(id).await?;
         }
-        if let Some(StaffProfile {
-            name: display,
-            email,
-            group_id: group,
-            access_until,
-        }) = profile
-        {
-            if let Some(term) = access_until {
-                if !target.guest() {
-                    return Err("Проверьте срок доступа".into());
-                }
-                let until = crm_core::access::access_until(term, now() / 1000, false)?;
-                query("UPDATE users SET access_until=$1 WHERE id=$2")
-                    .bind(until)
-                    .bind(id)
-                    .execute(&mut *edit.tx)
-                    .await?;
+        let access_until = profile.access_until;
+        if let Some(term) = access_until {
+            if !target.guest() {
+                return Err("Проверьте срок доступа".into());
             }
+            let until = crm_core::access::access_until(term, now() / 1000, false)?;
+            query("UPDATE users SET access_until=$1 WHERE id=$2")
+                .bind(until)
+                .bind(id)
+                .execute(&mut *edit.tx)
+                .await?;
+        }
+        if profile.name.is_some() || profile.email.is_some() || profile.group_id.is_some() {
+            let display = profile.name.unwrap_or(&name);
+            let email = profile.email.unwrap_or(row.try_get("email")?);
             let display = display.trim_matches(crm_core::space);
             let email = email.trim_matches(crm_core::space).to_lowercase();
             if !(1..=120).contains(&display.encode_utf16().count())
@@ -414,7 +433,9 @@ impl Accounts {
             .bind(id)
             .execute(&mut *edit.tx)
             .await?;
-        edit.pipelines(id, pipes).await?;
+        if profile.pipelines.is_some() {
+            edit.pipelines(id, pipes).await?;
+        }
         edit.finish(
             "user",
             id,
@@ -434,7 +455,7 @@ impl Accounts {
             return Err("Нет прав".into());
         }
         if query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM user_groups WHERE name=$1 AND id IS DISTINCT FROM $2)",
+            "SELECT EXISTS(SELECT FROM user_groups WHERE crm67_lower(name)=crm67_lower($1) AND id IS DISTINCT FROM $2)",
         )
         .bind(name)
         .bind(id)

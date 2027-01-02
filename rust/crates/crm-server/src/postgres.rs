@@ -403,6 +403,7 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Не больше пяти действующих ключей"
                 | "После объединения записи изменились"
                 | "Название уже занято"
+                | "Нельзя менять собственную роль"
                 | "Название отдела занято"
                 | "Название роли занято"
                 | "У роли есть сотрудники"
@@ -1505,21 +1506,47 @@ async fn admin(
                     .map_err(|_| "Проверьте воронки")?,
             };
             let email = field("email");
-            let role = b["role_id"].as_i64().ok_or("Укажите роль")?;
-            let group = b["group_id"].as_i64();
+            let role = b
+                .get("role_id")
+                .map(|v| v.as_i64().ok_or("Проверьте роль"))
+                .transpose()?;
+            let group = b
+                .get("group_id")
+                .map(|v| {
+                    if v.is_null() {
+                        Ok(None)
+                    } else {
+                        v.as_i64().map(Some).ok_or("Проверьте отдел")
+                    }
+                })
+                .transpose()?;
             let id = if let Some(raw) = parts.get(1) {
                 let id = number(raw)?;
+                if b.get("permissions").is_some()
+                    || ![
+                        "name",
+                        "email",
+                        "role_id",
+                        "pipeline_ids",
+                        "group_id",
+                        "access_until",
+                    ]
+                    .iter()
+                    .any(|key| b.get(*key).is_some())
+                {
+                    return Err("Проверьте данные сотрудника".into());
+                }
                 db.update_staff(
                     h,
                     id,
-                    role,
-                    &pipes,
-                    Some(crm67_pg::identity::StaffProfile {
-                        name,
-                        email,
+                    crm67_pg::identity::StaffProfile {
+                        name: b.get("name").map(|_| name),
+                        email: b.get("email").map(|_| email),
                         group_id: group,
                         access_until: b.get("access_until"),
-                    }),
+                        role_id: role,
+                        pipelines: b.get("pipeline_ids").map(|_| pipes.as_slice()),
+                    },
                 )
                 .await?;
                 id
@@ -1530,8 +1557,8 @@ async fn admin(
                         name,
                         email,
                         password: field("password").into(),
-                        group_id: group,
-                        role_id: role,
+                        group_id: group.flatten(),
+                        role_id: role.ok_or("Укажите роль")?,
                         pipelines: &pipes,
                     },
                 )

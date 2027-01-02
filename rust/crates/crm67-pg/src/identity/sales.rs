@@ -27,7 +27,7 @@ fn can(user: &User, right: Right) -> bool {
 mod changes;
 mod matching;
 mod search;
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct Selection<'a> {
     exact: Option<i64>,
     after: i64,
@@ -246,6 +246,13 @@ impl Request {
                 }
                 Kind::Company => "e.name||' '||e.phone||' '||e.email||' '||e.email2||' '||e.email3",
             };
+            if search.bytes().all(|c| c.is_ascii_digit()) {
+                constraints.push_str(match kind {
+                    Kind::Contact => " AND (e.phone<>'' OR e.work_phone<>'')",
+                    Kind::Company => " AND e.phone<>''",
+                    Kind::Deal => " AND false",
+                });
+            }
             constraints.push_str(&format!(" AND crm67_grams({fields}) && crm67_grams($9)"));
         } else if !search.is_empty() && !(kind == Kind::Deal && params.is_some()) {
             // Hidden phones and email addresses must not become searchable through result counts.
@@ -271,10 +278,21 @@ impl Request {
             } else {
                 expression.to_owned()
             };
-            constraints.push_str(&format!(" AND NOT EXISTS(SELECT FROM regexp_split_to_table(crm67_lower($9),'[[:space:]]+') w WHERE strpos(crm67_lower({expression}),w)=0 AND strpos(translate(crm67_lower({expression}),'.-@',''),translate(w,'.-@',''))=0)"));
+            let variants = if global.is_some_and(|g| g.digit_variants) {
+                format!(
+                    " AND NOT EXISTS(SELECT FROM regexp_matches(w,'[0-9]{{4,}}','g') AS num WHERE strpos({expression},num[1])>0)"
+                )
+            } else {
+                String::new()
+            };
+            constraints.push_str(&format!(" AND NOT EXISTS(SELECT FROM regexp_split_to_table(replace(crm67_lower($9),'ё','е'),'[[:space:]]+') w WHERE strpos(replace(crm67_lower({expression}),'ё','е'),w)=0 AND (translate(w,'.-@','')='' OR strpos(translate(replace(crm67_lower({expression}),'ё','е'),'.-@',''),translate(w,'.-@',''))=0){variants})"));
         }
         let order = if let Some(ref sort) = sorted {
             sort.as_str()
+        } else if global.is_some() && kind == Kind::Deal {
+            "st.kind<>'active',e.updated_at DESC,e.id DESC"
+        } else if global.is_some() && details {
+            "crm67_lower(e.name) COLLATE \"C\",e.id"
         } else if kind == Kind::Deal && board {
             "coalesce(e.board_position,-e.id),e.updated_at DESC,e.id DESC"
         } else {

@@ -4,6 +4,7 @@ use filters::Params;
 
 #[derive(Default)]
 pub(super) struct Search {
+    pub(super) digit_variants: bool,
     pipelines: Vec<i64>,
     owners: Vec<i64>,
     company: Option<i64>,
@@ -37,6 +38,7 @@ impl Search {
             .then(|| raw.to_owned())
         };
         Self {
+            digit_variants: false,
             pipelines: ids("pipelines"),
             owners: ids("owners"),
             company: ids("company").first().copied(),
@@ -106,7 +108,7 @@ impl Search {
 impl Request {
     pub async fn search(&mut self, q: &Params) -> Result<Value> {
         let mut result = json!({"deals":[],"contacts":[],"companies":[],"totals":{"deals":0,"contacts":0,"companies":0}});
-        let filter = Search::parse(q);
+        let mut filter = Search::parse(q);
         let text = q.get("q").map_or("", String::as_str).trim();
         if text.encode_utf16().count() > 120
             || (!text.is_empty()
@@ -122,24 +124,64 @@ impl Request {
             return Ok(result);
         }
         let number = |key| q.get(key).and_then(|v| v.parse::<i64>().ok());
+        // An address containing digits must first match as an address (see crm-core Terms::typos).
+        if text.contains('@')
+            && text
+                .as_bytes()
+                .windows(4)
+                .any(|w| w.iter().all(u8::is_ascii_digit))
+        {
+            for kind in [Kind::Deal, Kind::Contact, Kind::Company] {
+                if q.get("kind")
+                    .is_some_and(|s| !s.is_empty() && s != kind.names().0)
+                {
+                    continue;
+                }
+                let (rows, _) = self
+                    .select_sales(
+                        kind,
+                        Selection {
+                            search: text,
+                            global: Some(&filter),
+                            limit: 1,
+                            count: true,
+                            ..Default::default()
+                        },
+                    )
+                    .await?;
+                if !rows.is_empty() {
+                    filter.digit_variants = true;
+                    break;
+                }
+            }
+        }
         for kind in [Kind::Deal, Kind::Contact, Kind::Company] {
             let key = kind.names().0;
             if q.get("kind").is_some_and(|s| !s.is_empty() && s != key) {
                 continue;
             }
-            let (rows, total) = self
-                .select_sales(
-                    kind,
-                    Selection {
-                        search: text,
-                        global: Some(&filter),
-                        limit: number("limit").unwrap_or(8).clamp(1, 50) as u16,
-                        offset: number("offset").unwrap_or(0).max(0),
-                        count: true,
-                        ..Default::default()
-                    },
-                )
-                .await?;
+            let page = Selection {
+                search: text,
+                global: Some(&filter),
+                limit: number("limit").unwrap_or(8).clamp(1, 50) as u16,
+                offset: number("offset").unwrap_or(0).max(0),
+                count: true,
+                ..Default::default()
+            };
+            let (rows, mut total) = self.select_sales(kind, page).await?;
+            if page.offset > 0 && rows.is_empty() {
+                total = self
+                    .select_sales(
+                        kind,
+                        Selection {
+                            offset: 0,
+                            limit: 1,
+                            ..page
+                        },
+                    )
+                    .await?
+                    .1;
+            }
             result[key] = Value::Array(rows);
             result["totals"][key] = json!(total);
         }

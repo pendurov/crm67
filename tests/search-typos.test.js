@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Матрица ошибок и контроль точного ответа. Одна и две ошибки в каждом месте слова, пределы чтения и правила сравнения
 // слов — rust/crates/crm-core/src/sql/search/tests.rs. Замер вместе с окном ⌘K — scripts/load/search-typos.mjs.
 import { test } from 'node:test';
@@ -134,9 +135,30 @@ test('точный поиск: те же записи в том же поряд�
 });
 
 test('отбор для опечаток идёт по триграммам и первичным ключам без чтения всего словаря', async () => {
+  if (db.plans) {
+    db.exec("INSERT INTO contacts(name) SELECT 'Контроль '||n FROM generate_series(1,3000) AS n");
+    db.exec('VACUUM ANALYZE contacts');
+  }
+  const start = db.plans?.().length;
   const queries = await trace.during(async () => {
     for (const q of ['Мриа', '9990174091']) assert.equal((await search(q)).fuzzy, true, q);
   });
+  if (db.plans) {
+    const nodes = p => [p, ...(p.Plans ?? []).flatMap(nodes)];
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const scans = db
+        .plans()
+        .slice(start)
+        .filter(p => p['Query Text'].includes('crm67_grams'))
+        .flatMap(p => nodes(p.Plan));
+      if (scans.filter(n => n['Index Name'] === 'crm67_contact_grams').length >= 2) {
+        assert.ok(!scans.some(n => n['Node Type'] === 'Seq Scan' && n['Relation Name'] === 'contacts'));
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.fail('PostgreSQL не применил индекс триграмм к обоим запросам');
+  }
   for (const sql of queries) assert.doesNotMatch(sql, /FROM search_index\s*$/);
   const plans = queries
     .filter(sql => /FROM search_fts f\s+(CROSS|LEFT) JOIN/.test(sql))

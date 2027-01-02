@@ -36,10 +36,15 @@ log_filename = 'plans.log'
 EOF
 pg_ctl -D "$tmp/db" -o "-h '' -k $tmp -p $PGPORT" -l "$tmp/server.log" -w start >/dev/null
 cases=("$@")
-if (( ! $# )); then
- cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,search-words,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
+if [[ ${1:-} == --all ]]; then
+ cases=()
+ while IFS= read -r file; do cases+=("$file"); done < <(node -p 'require("./tests/http-files.json").join("\n")')
+ (( ${#cases[@]} > 0 )) || exit 2
+elif (( ! $# )); then
+ cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,search-words,search-typos,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
 fi
 run() {
+  echo "=== $2 (${#cases[@]} files) ==="
   CRM67_COMPARE_PG=$1 TODAY_CRM_TEST_SERVER="$2" node --test --test-concurrency=3 --test-reporter=tap "${cases[@]}"
 }
 status=0

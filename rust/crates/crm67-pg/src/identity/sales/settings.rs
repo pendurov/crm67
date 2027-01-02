@@ -59,6 +59,14 @@ impl Accounts {
                 .execute(&mut *db)
                 .await?;
         }
+        if matches!(
+            area,
+            "pipelines" | "drop-pipeline" | "pipeline-groups" | "drop-group" | "pipeline-order"
+        ) {
+            query("LOCK TABLE pipelines,pipeline_groups IN SHARE ROW EXCLUSIVE MODE")
+                .execute(&mut *db)
+                .await?;
+        }
         let result = match (area, id) {
             ("pipeline-groups", None) => {
                 let name = title(b)?;
@@ -145,7 +153,23 @@ impl Accounts {
                 }
                 let raw:String=query_scalar("UPDATE pipelines p SET name=coalesce($1,name),archived_at=CASE WHEN $2::boolean IS NULL THEN archived_at WHEN $2 THEN now() ELSE NULL END WHERE id=$3 RETURNING to_jsonb(p)::text")
                     .bind(name).bind(archived).bind(n).fetch_optional(&mut *db).await?.ok_or("Запись не найдена")?;
-                serde_json::from_str(&raw)?
+                if let Some(archive) = archived {
+                    if !archive {
+                        query("UPDATE pipelines SET sort_order=1000000000 WHERE id=$1")
+                            .bind(n)
+                            .execute(&mut *db)
+                            .await?;
+                    }
+                    renumber(db).await?;
+                    let updated: String =
+                        query_scalar("SELECT to_jsonb(p)::text FROM pipelines p WHERE id=$1")
+                            .bind(n)
+                            .fetch_one(&mut *db)
+                            .await?;
+                    serde_json::from_str(&updated)?
+                } else {
+                    serde_json::from_str(&raw)?
+                }
             }
             ("stages", Some(n)) => {
                 let name = title(b)?;
@@ -332,9 +356,27 @@ impl Request {
     }
 }
 
+async fn renumber(db: &mut sqlx_postgres::PgConnection) -> Result<()> {
+    // A group occupies its first member's position, or one slot when empty.
+    query("WITH slots AS (
+        SELECT g.id gid,p.id pid,g.sort_order top_order,p.sort_order member_order,0 kind
+        FROM pipeline_groups g LEFT JOIN pipelines p ON p.group_id=g.id AND p.archived_at IS NULL
+        UNION ALL
+        SELECT NULL,id,sort_order,sort_order,CASE WHEN archived_at IS NULL THEN 1 ELSE 2 END
+        FROM pipelines WHERE group_id IS NULL OR archived_at IS NOT NULL
+    ), ranked AS (
+        SELECT gid,pid,row_number() OVER (ORDER BY kind=2,top_order,kind,gid,member_order,pid)-1 pos FROM slots
+    ), adjusted AS (
+        UPDATE pipeline_groups g SET sort_order=r.pos FROM
+        (SELECT gid,min(pos) pos FROM ranked GROUP BY gid) r WHERE g.id=r.gid
+    ) UPDATE pipelines p SET sort_order=r.pos FROM ranked r WHERE p.id=r.pid")
+    .execute(db).await?;
+    Ok(())
+}
+
 async fn menu_order(db: &mut sqlx_postgres::PgConnection, items: &Value) -> Result<Value> {
     use std::collections::BTreeSet;
-    let bad = "Проверьте порядок воронок";
+    let bad = "Список воронок изменился";
     let mut pipes: BTreeSet<i64> =
         query_scalar("SELECT id FROM pipelines WHERE archived_at IS NULL ORDER BY id FOR UPDATE")
             .fetch_all(&mut *db)
@@ -348,13 +390,12 @@ async fn menu_order(db: &mut sqlx_postgres::PgConnection, items: &Value) -> Resu
             .into_iter()
             .collect();
     let mut pos = 0i64;
-    for item in items.as_array().ok_or(bad)? {
+    for item in items.as_array().ok_or("Укажите все рабочие воронки")? {
         let group = item["group"].as_i64();
         let ids = if let Some(n) = group {
             if !groups.remove(&n) || item.get("pipeline").is_some() {
                 return Err(bad.into());
             }
-            pos += 1;
             query("UPDATE pipeline_groups SET sort_order=$1 WHERE id=$2")
                 .bind(pos)
                 .bind(n)
@@ -364,24 +405,27 @@ async fn menu_order(db: &mut sqlx_postgres::PgConnection, items: &Value) -> Resu
         } else {
             vec![item["pipeline"].as_i64().ok_or(bad)?]
         };
+        if ids.is_empty() {
+            pos += 1;
+        }
         for n in ids {
             if !pipes.remove(&n) {
                 return Err(bad.into());
             }
-            pos += 1;
             query("UPDATE pipelines SET sort_order=$1,group_id=$2 WHERE id=$3")
                 .bind(pos)
                 .bind(group)
                 .bind(n)
                 .execute(&mut *db)
                 .await?;
+            pos += 1;
         }
     }
     if !pipes.is_empty() || !groups.is_empty() {
         return Err("Список воронок изменился".into());
     }
     query("WITH archived AS (SELECT id,row_number() OVER(ORDER BY sort_order,id) n FROM pipelines WHERE archived_at IS NOT NULL)
-     UPDATE pipelines p SET sort_order=$1::bigint+a.n FROM archived a WHERE p.id=a.id").bind(pos).execute(db).await?;
+     UPDATE pipelines p SET sort_order=$1::bigint+a.n-1 FROM archived a WHERE p.id=a.id").bind(pos).execute(db).await?;
     Ok(json!({"ok":true}))
 }
 

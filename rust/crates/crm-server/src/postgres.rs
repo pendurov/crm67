@@ -1362,6 +1362,11 @@ async fn dispatch(
                 None => error(404, "Воронка не найдена"),
             });
         }
+        let resource = if resource == "stages" && q.get("pipeline_id").is_some_and(|s| s == "all") {
+            "active-stages"
+        } else {
+            resource
+        };
         if let Some(v) = req.directory(resource, pipeline).await? {
             return Ok(ok(v));
         }

@@ -41,8 +41,11 @@ impl Accounts {
             let mut check = next.clone();
             check.sort_unstable();
             ids.sort_unstable();
-            if check != ids {
+            if check.windows(2).any(|w| w[0] == w[1]) {
                 return Err("Проверьте воронки".into());
+            }
+            if check != ids {
+                return Err("Список воронок изменился".into());
             }
             ids = next;
         }

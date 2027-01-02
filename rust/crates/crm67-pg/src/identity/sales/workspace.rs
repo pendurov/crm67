@@ -82,6 +82,9 @@ impl Request {
             "pipelines" => {
                 "SELECT * FROM pipelines WHERE $2 IS NULL OR id=ANY($2) ORDER BY sort_order,id"
             }
+            "active-stages" => {
+                "SELECT s.* FROM stages s JOIN pipelines p ON p.id=s.pipeline_id WHERE p.archived_at IS NULL AND ($2 IS NULL OR p.id=ANY($2)) ORDER BY p.sort_order,p.id,s.sort_order,s.id"
+            }
             "stages" => {
                 "SELECT * FROM stages WHERE ($2 IS NULL OR pipeline_id=ANY($2)) AND ($3 IS NULL OR pipeline_id=$3) ORDER BY sort_order,id"
             }

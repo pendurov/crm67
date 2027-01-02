@@ -17,12 +17,12 @@ trap cleanup EXIT
 if [[ -n ${CRM67_REFERENCE:-} ]]; then
     reference="$CRM67_REFERENCE"
 else
-    # Compile the historical test target as a standalone reference only in this temporary tree.
-    mkdir "$tmp/rust"
-    cp -R rust/{Cargo.toml,Cargo.lock,crates,rust-toolchain.toml} "$tmp/rust/"
-    sed 's/^\[\[test\]\]$/[[example]]/' rust/crates/crm-server/Cargo.toml > "$tmp/rust/crates/crm-server/Cargo.toml"
-    (cd "$tmp/rust" && "${build[@]}" --features parity --example legacy)
-    reference="$target/examples/legacy"
+    # Last upstream commit before the fork. Never build the reference from modified CRM 67 sources.
+    revision=13e2667a00370dbb7056ef4d8f79451cc7b17f10
+    git archive "$revision" rust | tar -x -C "$tmp"
+    ref_target="$CARGO_TARGET_DIR/reference-$revision"
+    (cd "$tmp/rust" && CARGO_TARGET_DIR="$ref_target" "${build[@]}")
+    reference="$ref_target/debug/today-crm-server"
 fi
 unset PGHOSTADDR PGSERVICE PGOPTIONS CRM67_OWNER_EMAIL CRM67_OWNER_PASSWORD_FILE CRM67_IMPORTED_TEST_URL
 unset UPLOAD_DIR COOKIE_SECURE CRM67_IDLE_RULES
@@ -41,11 +41,11 @@ if [[ ${1:-} == --all ]]; then
  while IFS= read -r file; do cases+=("$file"); done < <(node -p 'require("./tests/http-files.json").join("\n")')
  (( ${#cases[@]} > 0 )) || exit 2
 elif (( ! $# )); then
- cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,search-words,search-typos,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
+ cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,access-scope,search-words,search-typos,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
 fi
 run() {
   echo "=== $2 (${#cases[@]} files) ==="
-  CRM67_COMPARE_PG=$1 TODAY_CRM_TEST_SERVER="$2" node --test --test-concurrency=3 --test-reporter=tap "${cases[@]}"
+  TODAY_CRM_SERVER="$reference" CRM67_COMPARE_PG=$1 TODAY_CRM_TEST_SERVER="$2" node --test --test-concurrency=3 --test-reporter=tap "${cases[@]}"
 }
 status=0
 run 0 "$reference" || status=1

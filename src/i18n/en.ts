@@ -18,7 +18,12 @@ const en: Record<string, string> = {
   'Проверьте адрес. Ранее перенос выполнялся из другого аккаунта amoCRM':
     'Check the address. Previous imports used a different amoCRM account',
   'Не удалось получить данные из другой CRM. Повторите попытку': 'Could not fetch data from the other CRM. Try again',
-  'Подключение истекло. Отмените переезд и подключитесь заново': 'Connection expired. Cancel the import and reconnect',
+  'Обновить подключение':
+    'Renew connection',
+  'Для новой выгрузки обновите подключение к {0}. Готовый план можно применить сразу.':
+    'To download new data, reconnect to {0}. You can apply an existing plan immediately.',
+  'Подключение истекло. Обновите подключение и повторите построение плана':
+    'Connection expired. Reconnect and rebuild the plan',
   'Проверьте данные сотрудников': 'Check staff details',
   'Найдено несколько совпадений. Проверьте дубли перед переносом':
     'Multiple matches found. Check duplicates before importing.',

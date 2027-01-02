@@ -63,6 +63,16 @@ try {
   await expect(page.getByText('без файлов', { exact: true })).toBeVisible();
   await page.getByLabel('Файлы', { exact: true }).click();
   await page.getByText('все', { exact: true }).click();
+  await button('Обновить подключение').click();
+  const replacement = page.getByLabel('Новый токен', { exact: true });
+  await expect(replacement).toHaveAttribute('type', 'password');
+  await replacement.fill('replacement-token');
+  await page.route('**/api/migration/token', r => r.fulfill({ json: remote }), { times: 1 });
+  const renewed = page.waitForRequest(r => r.url() === base + '/api/migration/token');
+  await button('Обновить подключение').click();
+  expect((await renewed).postDataJSON()).toEqual({ jobId: remote.id, accountUrl: remote.accountUrl, token: 'replacement-token' });
+  await expect(replacement).toHaveCount(0);
+  await expect(directory).toBeChecked();
   const settings = { pipelines: [], loose: true, files: 'all', users: {} };
   await page.route('**/api/migration/settings', r => r.fulfill({ json: { ...remote, settings } }), { times: 1 });
   const plan = { counts: { deals: 0, contacts: 1, companies: 1, notes: 0, tasks: 0, files: 1, fileBytes: 120 },

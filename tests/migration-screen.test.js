@@ -522,3 +522,14 @@ test('прямой переезд в CRM 67 ограничивает выбор 
     assert.match(html(null, { source }), /Подключение действует один час/);
   }
 });
+
+test('повторное подключение сохраняет настройки задания и не требуется для готового плана', () => {
+  for (const source of ['amo', 'bitrix24']) {
+    const j = job('connected', { source, needsToken: true, overview: { ...OVERVIEW, direct: true } });
+    assert.match(html(j), source === 'amo' ? /Новый токен/ : /Новый вебхук/);
+    assert.match(html(j), /Обновить подключение/);
+    assert.match(html(j), /type="password"/);
+    assert.doesNotMatch(html({ ...j, needsToken: false }), /type="password"/);
+    assert.match(html({ ...j, status: 'planned', plan: PLAN }), /Готовый план можно применить сразу/);
+  }
+});

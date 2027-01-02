@@ -19,8 +19,12 @@ const sr: Record<string, string> = {
     'Proverite adresu. Prethodni prenos je koristio drugi amoCRM nalog',
   'Не удалось получить данные из другой CRM. Повторите попытку':
     'Preuzimanje podataka iz drugog CRM-a nije uspelo. Pokušajte ponovo',
-  'Подключение истекло. Отмените переезд и подключитесь заново':
-    'Veza je istekla. Otkažite prenos i ponovo se povežite',
+  'Обновить подключение':
+    'Obnovi vezu',
+  'Для новой выгрузки обновите подключение к {0}. Готовый план можно применить сразу.':
+    'Za novo preuzimanje obnovite vezu sa {0}. Gotov plan možete odmah primeniti.',
+  'Подключение истекло. Обновите подключение и повторите построение плана':
+    'Veza je istekla. Obnovite vezu i ponovo napravite plan',
   'Проверьте данные сотрудников': 'Proverite podatke zaposlenih',
   'Найдено несколько совпадений. Проверьте дубли перед переносом':
     'Pronađeno je više podudaranja. Proverite duplikate pre prenosa.',

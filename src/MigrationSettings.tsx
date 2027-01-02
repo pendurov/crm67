@@ -337,16 +337,32 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
   if (connected)
     return (
       <Step n={1} title={t('Подключение')}>
-        <p className="migration-ok">
-          {job.overview
-            ? t('Подключено: «{0}», воронок {1}, {2} {3}', {
-                0: job.accountName || job.accountUrl,
-                1: num(job.overview.pipelines.length),
-                2: num(job.overview.users.length),
-                3: tn(job.overview.users.length, 'сотрудник', 'сотрудника', 'сотрудников'),
-              })
-            : t('Подключено: «{0}»', { 0: job.accountName || job.accountUrl })}
-        </p>
+        {job.needsToken ? (
+          <p>
+            {t('Для новой выгрузки обновите подключение к {0}. Готовый план можно применить сразу.', {
+              0: job.accountUrl,
+            })}
+          </p>
+        ) : (
+          <p className="migration-ok">
+            {job.overview
+              ? t('Подключено: «{0}», воронок {1}, {2} {3}', {
+                  0: job.accountName || job.accountUrl,
+                  1: num(job.overview.pipelines.length),
+                  2: num(job.overview.users.length),
+                  3: tn(job.overview.users.length, 'сотрудник', 'сотрудника', 'сотрудников'),
+                })
+              : t('Подключено: «{0}»', { 0: job.accountName || job.accountUrl })}
+          </p>
+        )}
+        {job.overview?.direct &&
+          (job.needsToken || ctl.renew ? (
+            <TokenForm ctl={ctl as Active} />
+          ) : (
+            <button className="btn btn-sm" disabled={busy} onClick={() => ctl.setRenew(true)}>
+              {t('Обновить подключение')}
+            </button>
+          ))}
       </Step>
     );
   return (
@@ -513,7 +529,11 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
                 onChange={e => ctl.setDraft(d => ({ ...d, loose: e.target.checked }))}
               />
               <strong>{t('Контакты и компании без сделок')}</strong>
-              {job.overview.direct && <small>{t('Будут загружены все остальные контакты и компании, в том числе из невыбранных воронок.')}</small>}
+              {job.overview.direct && (
+                <small>
+                  {t('Будут загружены все остальные контакты и компании, в том числе из невыбранных воронок.')}
+                </small>
+              )}
             </label>
           </li>
         )}
@@ -562,7 +582,11 @@ function UsersStep({ ctl }: { ctl: Editing }) {
             : t('Кому в CRM достанутся записи каждого сотрудника ОМА.')
       }
     >
-      <p>{t('Ответственные за новые сделки получат доступ ко всей воронке в пределах своей роли. Проверьте назначения перед переносом.')}</p>
+      <p>
+        {t(
+          'Ответственные за новые сделки получат доступ ко всей воронке в пределах своей роли. Проверьте назначения перед переносом.',
+        )}
+      </p>
       <ul className="migration-list">
         {job.overview.users.map(u => {
           const d = draft.users[u.id];
@@ -821,8 +845,40 @@ function FailedBlock({ ctl }: { ctl: Active }) {
   );
 }
 
-function PausedBlock({ ctl }: { ctl: Active }) {
+function TokenForm({ ctl }: { ctl: Active }) {
   const { busy, errors, tokenNew } = ctl;
+  const bitrix = ctl.job.source === 'bitrix24';
+  return (
+    <form
+      className="migration-form"
+      autoComplete="off"
+      onSubmit={e => {
+        e.preventDefault();
+        ctl.sendToken();
+      }}
+    >
+      <label className="migration-row">
+        <span>{bitrix ? t('Новый вебхук') : t('Новый токен')}</span>
+        <input
+          className="field"
+          type="password"
+          autoComplete="off"
+          spellCheck={false}
+          value={tokenNew}
+          onChange={e => ctl.setTokenNew(e.target.value)}
+        />
+      </label>
+      <Problem text={errors.token} />
+      <div className="migration-actions">
+        <button className="btn btn-primary" disabled={busy || !tokenNew.trim()}>
+          {ctl.job.overview?.direct ? t('Обновить подключение') : t('Продолжить')}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function PausedBlock({ ctl }: { ctl: Active }) {
   const bitrix = ctl.job.source === 'bitrix24';
   return (
     <Step n={4} title={bitrix ? t('Битрикс24 не принимает вебхук') : t('ОМА не принимает токен')}>
@@ -831,32 +887,7 @@ function PausedBlock({ ctl }: { ctl: Active }) {
           ? t('Вставьте новый вебхук того же портала, чтобы продолжить выгрузку.')
           : t('Вставьте новый токен: выгрузка продолжится с того же места.')}
       </p>
-      <form
-        className="migration-form"
-        autoComplete="off"
-        onSubmit={e => {
-          e.preventDefault();
-          ctl.sendToken();
-        }}
-      >
-        <label className="migration-row">
-          <span>{bitrix ? t('Новый вебхук') : t('Новый токен')}</span>
-          <input
-            className="field"
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            value={tokenNew}
-            onChange={e => ctl.setTokenNew(e.target.value)}
-          />
-        </label>
-        <Problem text={errors.token} />
-        <div className="migration-actions">
-          <button className="btn btn-primary" disabled={busy || !tokenNew.trim()}>
-            {t('Продолжить')}
-          </button>
-        </div>
-      </form>
+      <TokenForm ctl={ctl} />
     </Step>
   );
 }
@@ -1103,7 +1134,7 @@ function useCounts(api: Api, job: MigrationJob | null) {
   const counts = cache.id === job?.id ? (cache.values ?? {}) : {};
   const [seen, setSeen] = useState(() => new Set<number>());
   // у файла выгрузки числа сделок уже в обзоре: запросов нет
-  const active = !!job && EDITABLE.includes(job.status) && !!job.overview && !isCsv(job);
+  const active = !!job && EDITABLE.includes(job.status) && !!job.overview && !isCsv(job) && !job.needsToken;
   const jobId = job?.id;
   const nodes = useRef(new Map<number, HTMLLIElement>());
   const observer = useRef<IntersectionObserver>(null);
@@ -1168,6 +1199,7 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
   const [url, setUrl] = useState('');
   const [token, setToken] = useState('');
   const [file, setFile] = useState<File | null>(null);
+  const [renew, setRenew] = useState(false);
   const [tokenNew, setTokenNew] = useState('');
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -1303,6 +1335,8 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
           ),
         );
     },
+    renew,
+    setRenew,
     tokenNew,
     busy,
     errors,
@@ -1344,7 +1378,14 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
       run('plan', async () => {
         clear('users');
         try {
-          await api('/migration/settings', { method: 'PUT', body: payloadOf(ctl.draft!, job!) });
+          const updated = await api<MigrationJob>('/migration/settings', {
+            method: 'PUT',
+            body: payloadOf(ctl.draft!, job!),
+          });
+          if (job?.overview?.direct) {
+            setPlan(null);
+            setJob({ ...updated, needsToken: job.needsToken });
+          }
         } catch (error) {
           fail('users', error);
           throw error;
@@ -1363,6 +1404,8 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
     start: () =>
       run('start', async () => {
         setJob(await api<MigrationJob>('/migration/start', { method: 'POST' }));
+        setTokenNew('');
+        setRenew(false);
       }),
     retry: () =>
       run('retry', async () => {
@@ -1370,7 +1413,14 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
       }),
     sendToken: () =>
       run('token', async () => {
-        const next = await api<MigrationJob>('/migration/token', { method: 'POST', body: { token: tokenNew.trim() } });
+        const identity = job?.overview?.direct ? { jobId: job.id, accountUrl: job.accountUrl } : {};
+        const next = await api<MigrationJob>('/migration/token', {
+          method: 'POST',
+          body: { ...identity, token: tokenNew.trim() },
+        });
+        setRenew(false);
+        clear('plan');
+        clear('start');
         setTokenNew('');
         setJob(next);
       }),
@@ -1382,6 +1432,9 @@ export function useMigration({ api, onError, onRefresh, users, upload = uploadMi
       setConfirmCancel(false);
       await run('cancel', async () => {
         await api('/migration/cancel', { method: 'POST' });
+        setTokenNew('');
+        setRenew(false);
+        clear('token');
         await load();
       });
     },

@@ -50,6 +50,7 @@ export type MigrationPlan = {
 };
 // При опросе сервер присылает только число склеек. Полный список загружается по кнопке.
 export type MigrationJob = {
+  needsToken?: boolean;
   id: number;
   status:
     | 'connected'

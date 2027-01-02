@@ -220,3 +220,36 @@
 .integrations-revealed > div + div {
   margin-top: var(--space-8);
 }
+.helpteo-channel {
+  border-top: 1px solid var(--line);
+  padding: var(--space-16) var(--space-24);
+  overflow-wrap: anywhere;
+}
+.helpteo-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-8);
+}
+.helpteo-row > div {
+  margin-right: auto;
+  min-width: 0;
+}
+.helpteo-channel p {
+  color: var(--muted);
+  margin: var(--space-4) 0;
+  font-size: var(--fs-ui);
+}
+.helpteo-channel textarea.field {
+  width: 100%;
+  display: block;
+  resize: vertical;
+  height: auto;
+  margin: var(--space-8) 0;
+}
+.helpteo-editor {
+  background: var(--accent-soft);
+}
+.helpteo-editor strong {
+  width: 100%;
+}

@@ -4,6 +4,7 @@ import type { Pipeline, StaffMember, Channel } from './types/api.ts';
 import type { Api } from './api.ts';
 import { assignable } from './access.ts';
 import { t } from './i18n.ts';
+import HelpteoChannels from './HelpteoChannels.tsx';
 import Select from './Select.tsx';
 import './integrations.css';
 
@@ -78,22 +79,26 @@ export default function HostedSettings({
           <p role="status">
             {mail
               ? t('В 67hosting выберите ящик и разрешите передачу писем в эту CRM.')
-              : t('Подключите каналы в Helpteo')}
+              : t('Helpteo пока не привязан к этой CRM.')}
           </p>
         ) : null}
-        <div className="integrations-form">
-          <a
-            className="btn btn-ghost"
-            href={mail ? 'https://app.67hosting.ru/app/mail' : 'https://app.67hosting.ru/app/apps/ready/crm67'}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            {mail ? t('Управление ящиками') : t('Управление каналами')}
-          </a>
-          <button type="button" className="btn" disabled={busy} onClick={() => update()}>
-            {t('Обновить')}
-          </button>
-        </div>
+        {(mail || !services?.length) && (
+          <div className="integrations-form">
+            {mail && (
+              <a
+                className="btn btn-ghost"
+                href="https://app.67hosting.ru/app/mail"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t('Управление ящиками')}
+              </a>
+            )}
+            <button type="button" className="btn" disabled={busy} onClick={() => update()}>
+              {t('Обновить')}
+            </button>
+          </div>
+        )}
         {saved && <p role="status">{t('Настройки сохранены')}</p>}
       </section>
       {mail && services && services.length > 1 && (
@@ -116,16 +121,30 @@ export default function HostedSettings({
           </Select>
         </label>
       )}
-      {available.map(service => (
-        <HostedForm
-          key={service.id + JSON.stringify(service.state)}
-          service={service}
-          users={assignable(users)}
-          pipelines={active}
-          busy={busy}
-          save={body => update(service, body)}
-        />
-      ))}
+      {!mail &&
+        available.map(service => (
+          <HelpteoChannels
+            key={service.id}
+            id={service.id}
+            api={api}
+            refresh={async () => {
+              await load();
+              await onRefresh();
+            }}
+          />
+        ))}
+      {available
+        .filter(s => mail || s.channels.length > 0)
+        .map(service => (
+          <HostedForm
+            key={service.id + JSON.stringify(service.state)}
+            service={service}
+            users={assignable(users)}
+            pipelines={active}
+            busy={busy}
+            save={body => update(service, body)}
+          />
+        ))}
     </div>
   );
 }
@@ -164,8 +183,8 @@ function HostedForm({
     <section className="settings-card integrations-card">
       <div className="settings-card-title">
         <div>
-          <h2>{mail ? name : t('Каналы Helpteo')}</h2>
-          {!mail && <p>{channels.map(c => c.title).join(' · ') || t('Подключите каналы в Helpteo')}</p>}
+          <h2>{mail ? name : t('Новые обращения')}</h2>
+          {!mail && <p>{channels.map(c => c.title).join(' · ')}</p>}
           <p>{state?.active ? t('Подключено') : t('Не подключено')}</p>
         </div>
       </div>
@@ -177,7 +196,7 @@ function HostedForm({
             save({
               active: true,
               pipeline_id: Number(pipeline),
-              personal: !!owner,
+              personal: mail && !!owner,
               owner_id: owner ? Number(owner) : null,
               inbox_unknown: inbox && !owner,
             });
@@ -185,7 +204,15 @@ function HostedForm({
         >
           <label>
             {t('Воронка для обращений')}
-            <Select className="field" required value={pipeline} onChange={e => setPipeline(e.target.value)}>
+            <Select
+              className="field"
+              required
+              value={pipeline}
+              onChange={e => {
+                setPipeline(e.target.value);
+                if (!mail) setOwner('');
+              }}
+            >
               <option value="">{t('Выберите воронку')}</option>
               {pipelines.map(p => (
                 <option key={p.id} value={String(p.id)}>
@@ -194,6 +221,21 @@ function HostedForm({
               ))}
             </Select>
           </label>
+          {!mail && (
+            <label>
+              {t('Ответственный')}
+              <Select className="field" value={owner} onChange={e => setOwner(e.target.value)}>
+                <option value="">{t('Без ответственного')}</option>
+                {users
+                  .filter(u => !u.pipeline_ids || u.pipeline_ids.includes(Number(pipeline)))
+                  .map(u => (
+                    <option key={u.id} value={String(u.id)}>
+                      {u.name}
+                    </option>
+                  ))}
+              </Select>
+            </label>
+          )}
           {mail && (
             <>
               <label>
@@ -232,7 +274,7 @@ function HostedForm({
             </button>
             {state?.active && (
               <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => save({ active: false })}>
-                {t('Отключить')}
+                {mail ? t('Отключить') : t('Приостановить приём')}
               </button>
             )}
           </div>

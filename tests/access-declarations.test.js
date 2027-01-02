@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 // Объявление права у каждого маршрута — tests/access-declarations.json. Сервер обязан отвечать именно так.
 // Сторож «403» (access-deny-sweep.test.js) проверяет только пустую роль: у неё любой код права даёт 403, поэтому
 // неверный код, понижение до «вошёл» или слишком широкий набор он не заметит. Здесь у каждого маршрута с правом
@@ -167,6 +168,9 @@ test('объявлений в коде столько же, сколько бы�
       'crm-core/src/routes.rs': 51,
       'crm-core/src/skins.rs': 1,
       'crm-core/src/uploads.rs': 1,
+      'crm-server/src/postgres.rs': 1,
+      'crm-server/src/postgres/direct.rs': 2,
+      'crm-server/src/postgres/live.rs': 1,
     },
     'Объявления права в коде сервера изменились: внесите маршрут в tests/access-declarations.json и ' +
       'rust/crates/crm-core/fixtures/declarations.json, проверьте права и поправьте счёт в этом тесте',

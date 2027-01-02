@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Права действуют в пределах одного снимка вместе с результатом auth::authenticate.
+pub mod audit;
 pub mod catalog;
 
 #[cfg(feature = "legacy")]

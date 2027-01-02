@@ -42,7 +42,9 @@ impl Request {
             && user.pipeline_ids.is_none()
             && user.deal_scope == "all";
         let entities = unrestricted && can(user, SECTION_BASE);
-        let access = unrestricted && (can(user, SETTINGS_USERS) || can(user, SETTINGS_ROLES));
+        let access = get("pipeline_ids").is_empty()
+            && (can(user, SETTINGS_USERS) || can(user, SETTINGS_ROLES));
+        let restricted = user.pipeline_ids.is_some();
         let (from, to) = (get("from"), get("to"));
         if !from.is_empty() || !to.is_empty() {
             self.check_period(
@@ -73,9 +75,31 @@ impl Request {
                 .collect::<Vec<_>>()
         });
         let search = get("q").trim();
-        if !details && !search.is_empty() {
-            return Err("Нет прав".into());
-        }
+        let safe;
+        let search = if details || search.is_empty() {
+            search
+        } else {
+            safe = search
+                .split_whitespace()
+                .filter(|w| {
+                    !w.contains(['@', '_', '%'])
+                        && !w.chars().any(char::is_numeric)
+                        && w.chars().any(char::is_alphabetic)
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            if safe.is_empty() {
+                return Ok((
+                    if summary {
+                        json!({"users":[],"types":crm_core::report_values::TYPES})
+                    } else {
+                        json!([])
+                    },
+                    0,
+                ));
+            }
+            &safe
+        };
         let start = if get("time_from").is_empty() {
             "00:00"
         } else {
@@ -91,6 +115,10 @@ impl Request {
         }
         let options = self.report_options().await?;
         let mut sql = include_str!("journal.sql").to_string();
+        if restricted {
+            sql=sql.replace("x.created_at<hi","x.created_at<hi AND (x.target_type<>'invite' OR EXISTS(SELECT FROM invites i WHERE i.id=x.target_id AND i.pipeline_ids_json <@ to_jsonb($4)))")
+                .replace("concat_ws(' ',event,entity_name,u.name)", "concat_ws(' ',CASE WHEN entity_type='user' THEN split_part(event,': воронки: ',1) ELSE event END,entity_name,u.name)");
+        }
         sql.push_str(if summary{include_str!("summary.sql")}else{
             ", page AS (SELECT * FROM filtered ORDER BY created_at DESC,key DESC LIMIT $13 OFFSET $14) SELECT coalesce(jsonb_agg(to_jsonb(page)-'local_at' ORDER BY created_at DESC,key DESC),'[]')::text,(SELECT count(*) FROM filtered) FROM page"
         });
@@ -123,6 +151,23 @@ impl Request {
                 json!({"users":rows,"types":crm_core::report_values::TYPES,"work":{"start":options["work_start"],"end":options["work_end"]}}),
                 total,
             ));
+        }
+        if restricted {
+            let names = self
+                .pipelines()
+                .await?
+                .into_iter()
+                .map(|(_, n)| n)
+                .collect::<Vec<_>>();
+            for row in &mut rows {
+                if row["entity_type"] == "user" {
+                    row["event"] = crm_core::access::audit::mask_pipelines(
+                        row["event"].as_str().unwrap_or_default(),
+                        Some(&names),
+                    )
+                    .into();
+                }
+            }
         }
         if !details {
             for row in &mut rows {

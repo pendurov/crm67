@@ -27,7 +27,7 @@ WITH bounds AS (
  LEFT JOIN companies o ON e.entity_type='company' AND o.id=e.entity_id CROSS JOIN bounds
  WHERE $5 AND e.created_at>=lo AND e.created_at<hi
  UNION ALL
- SELECT 'x'||x.id,x.target_type,x.target_id,x.target_name,NULL,x.user_id,x.event,x.created_at,x.via,'access'
+ SELECT 'x'||x.id,x.target_type,x.target_id,x.target_name,NULL,x.user_id,CASE WHEN x.target_type='user' THEN x.target_name||': '||x.event ELSE x.event END,x.created_at,x.via,'access'
  FROM access_activity x CROSS JOIN bounds WHERE $6 AND x.created_at>=lo AND x.created_at<hi
 ), filtered AS (
  SELECT e.*,u.name user_name,e.created_at AT TIME ZONE 'Europe/Moscow' local_at

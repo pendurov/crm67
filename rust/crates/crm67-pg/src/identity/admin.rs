@@ -1,6 +1,7 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 //! Check both current and requested assignments under the staff lock.
 use super::*;
+use crm_core::access::audit;
 use crm_core::access::catalog::{Right, SETTINGS_ROLES, SETTINGS_USERS};
 
 pub struct Staff<'a> {
@@ -105,6 +106,20 @@ impl Edit {
             return Err("Нет прав".into());
         }
         Ok(())
+    }
+    async fn staff_view(&mut self, id: i64) -> Result<serde_json::Value> {
+        let row:String=query_scalar("SELECT jsonb_build_object('id',u.id,'name',name,'email',email,'group_id',group_id,'role_id',role_id,'disabled_at',disabled_at,'access_until',access_until,'pipeline_ids',ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id))::text FROM users u WHERE id=$1").bind(id).fetch_one(&mut *self.tx).await?;
+        let mut v: serde_json::Value = serde_json::from_str(&row)?;
+        if let Some(allowed) = &self.pipes
+            && let Some(ids) = v["pipeline_ids"].as_array_mut()
+        {
+            let count = ids.len();
+            ids.retain(|n| n.as_i64().is_some_and(|id| allowed.contains(&id)));
+            if ids.len() != count {
+                v["pipelines_hidden"] = true.into();
+            }
+        }
+        Ok(v)
     }
     async fn finish(mut self, kind: &str, id: i64, name: &str, event: &str) -> Result<()> {
         query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) VALUES($1,$2,$3,$4,$5)")
@@ -216,6 +231,8 @@ impl Accounts {
         body: &serde_json::Value,
     ) -> Result<serde_json::Value> {
         let mut edit = self.administrator(h, SETTINGS_ROLES).await?;
+        let mut before = None;
+        let mut action = "создана".to_string();
         let mut data = if let Some(id) = id {
             edit.change_role(id).await?;
             let old = edit.role(id).await?;
@@ -238,6 +255,7 @@ impl Accounts {
                     return Err("Гостя нельзя перевести в сотрудники и обратно".into());
                 }
             }
+            before = Some((current["name"].as_str().unwrap_or_default().to_owned(), old));
             current
         } else if let Some(copy) = body.get("copy_of") {
             let from = copy.as_i64().ok_or("Роль для копии не найдена")?;
@@ -252,6 +270,7 @@ impl Accounts {
                 .bind(from)
                 .fetch_one(&mut *edit.tx)
                 .await?;
+            action = format!("скопирована из «{source}»");
             serde_json::json!({"name":format!("{source} (копия)"),"kind":if role.guest(){"guest"}else{"staff"},"deal_scope":role.deals,"pipeline_scope":if role.all_pipelines{"all"}else{"assigned"},"rights":role.rights()})
         } else {
             serde_json::json!({"kind":"staff","deal_scope":"own","pipeline_scope":"all","rights":[]})
@@ -315,18 +334,45 @@ impl Accounts {
         let (id, event) = if let Some(id) = id {
             query("UPDATE roles SET name=$1,kind=$7,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6")
                 .bind(name).bind(&codes).bind(scope).bind(pipes).bind(now()).bind(id).bind(kind).execute(&mut *edit.tx).await?;
+            let (old_name, old) = before.ok_or("Запись не найдена")?;
+            let change = audit::diff(&old_name, &old, name, &role);
             (
                 id,
-                format!("изменена роль, видимость {scope}, воронки {pipes}, права {codes}"),
+                if change.is_empty() {
+                    String::new()
+                } else {
+                    format!("Роль «{old_name}»: {change}")
+                },
             )
         } else {
             let id=query_scalar("INSERT INTO roles(name,kind,rights_json,deal_scope,pipeline_scope) VALUES($1,$5,$2::jsonb,$3,$4) RETURNING id")
                 .bind(name).bind(&codes).bind(scope).bind(pipes).bind(kind).fetch_one(&mut *edit.tx).await?;
-            (id, "создана роль".to_string())
+            let titles = if role.rights().is_empty() {
+                "нет".to_string()
+            } else {
+                role.rights()
+                    .iter()
+                    .copied()
+                    .map(audit::title)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            (
+                id,
+                format!(
+                    "Роль «{name}» {action}; права: {titles}; видимость: {}; воронки: {}",
+                    audit::deals(&role),
+                    audit::pipes(&role)
+                ),
+            )
         };
         let row:String=query_scalar("SELECT jsonb_build_object('id',id,'kind',kind,'builtin',builtin,'name',name,'rights',rights_json,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope,'users',(SELECT count(*) FROM users WHERE role_id=r.id AND disabled_at IS NULL))::text FROM roles r WHERE id=$1")
             .bind(id).fetch_one(&mut *edit.tx).await?;
-        edit.finish("role", id, name, &event).await?;
+        if event.is_empty() {
+            edit.tx.commit().await?;
+        } else {
+            edit.finish("role", id, name, &event).await?;
+        }
         Ok(serde_json::from_str(&row)?)
     }
 
@@ -353,6 +399,7 @@ impl Accounts {
             .bind(id)
             .fetch_one(&mut *edit.tx)
             .await?;
+        let mut event = format!("Роль «{name}» удалена");
         if let Some(to) = target {
             let dest = edit.assignment_role(to).await?;
             edit.assignment(&dest, edit.group, &[])?;
@@ -362,8 +409,17 @@ impl Accounts {
             if to == id || !dest.may_replace(&edit.role(id).await?) {
                 return Err("Проверьте роль для перевода".into());
             }
+            let destination: String = query_scalar("SELECT name FROM roles WHERE id=$1")
+                .bind(to)
+                .fetch_one(&mut *edit.tx)
+                .await?;
+            if count > 0 {
+                event.push_str(&format!(
+                    ", сотрудники переведены на «{destination}»: {count}"
+                ));
+            }
             query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) SELECT 'user',id,name,$1,$2 FROM users WHERE role_id=$3")
-                .bind(edit.actor).bind(format!("удалена роль «{name}», назначена роль {to}")).bind(id).execute(&mut *edit.tx).await?;
+                .bind(edit.actor).bind(format!("роль «{name}» → «{destination}» (роль «{name}» удалена)")).bind(id).execute(&mut *edit.tx).await?;
             query("UPDATE users SET role_id=$1 WHERE role_id=$2")
                 .bind(to)
                 .bind(id)
@@ -380,17 +436,20 @@ impl Accounts {
             .bind(id)
             .execute(&mut *edit.tx)
             .await?;
-        edit.finish(
-            "role",
-            id,
-            &name,
-            &format!("удалена роль, переведено сотрудников {count}"),
-        )
-        .await?;
+        edit.finish("role", id, &name, &event).await?;
         Ok(count)
     }
 
     pub async fn create_staff(&self, h: &HeaderMap, staff: Staff<'_>) -> Result<i64> {
+        self.create_staff_view(h, staff).await?["id"]
+            .as_i64()
+            .ok_or_else(|| "Нет номера сотрудника".into())
+    }
+    pub async fn create_staff_view(
+        &self,
+        h: &HeaderMap,
+        staff: Staff<'_>,
+    ) -> Result<serde_json::Value> {
         let name = staff.name.trim_matches(crm_core::space);
         let email = staff.email.trim_matches(crm_core::space).to_lowercase();
         if !(1..=120).contains(&name.encode_utf16().count())
@@ -421,8 +480,21 @@ impl Accounts {
         let id=query_scalar("INSERT INTO users(name,email,password_hash,group_id,role_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id")
             .bind(name).bind(email).bind(digest).bind(staff.group_id).bind(staff.role_id).fetch_optional(&mut *edit.tx).await?.ok_or("Email уже используется")?;
         edit.pipelines(id, staff.pipelines).await?;
-        edit.finish("user", id, name, "создан сотрудник").await?;
-        Ok(id)
+        let role_name: String = query_scalar("SELECT name FROM roles WHERE id=$1")
+            .bind(staff.role_id)
+            .fetch_one(&mut *edit.tx)
+            .await?;
+        let mut event = format!("добавлен в CRM с ролью «{role_name}»");
+        if let Some(group) = staff.group_id {
+            let dept: String = query_scalar("SELECT name FROM user_groups WHERE id=$1")
+                .bind(group)
+                .fetch_one(&mut *edit.tx)
+                .await?;
+            event.push_str(&format!(", отдел «{dept}»"));
+        }
+        let result = edit.staff_view(id).await?;
+        edit.finish("user", id, name, &event).await?;
+        Ok(result)
     }
 
     pub async fn assign(&self, h: &HeaderMap, id: i64, role_id: i64, pipes: &[i64]) -> Result<()> {
@@ -436,6 +508,7 @@ impl Accounts {
             },
         )
         .await
+        .map(|_| ())
     }
 
     pub async fn update_staff(
@@ -443,7 +516,7 @@ impl Accounts {
         h: &HeaderMap,
         id: i64,
         profile: StaffProfile<'_>,
-    ) -> Result<()> {
+    ) -> Result<serde_json::Value> {
         let mut edit = self.administrator(h, SETTINGS_USERS).await?;
         edit.manage(id).await?;
         let row=query("SELECT u.name,u.email,u.group_id,u.role_id,r.kind,
@@ -529,13 +602,44 @@ impl Accounts {
         if profile.pipelines.is_some() {
             edit.pipelines(id, pipes).await?;
         }
-        edit.finish(
-            "user",
-            id,
-            &name,
-            &format!("назначена роль {role_id}, воронки {pipes:?}"),
-        )
-        .await
+        let mut events = vec![];
+        if previous != role_id {
+            let (a, b): (String, String) =
+                query_as("SELECT a.name,b.name FROM roles a,roles b WHERE a.id=$1 AND b.id=$2")
+                    .bind(previous)
+                    .bind(role_id)
+                    .fetch_one(&mut *edit.tx)
+                    .await?;
+            events.push(format!("роль «{a}» → «{b}»"));
+        }
+        if group != row.try_get::<Option<i64>, _>("group_id")? {
+            let dept: Option<String> = query_scalar("SELECT name FROM user_groups WHERE id=$1")
+                .bind(group)
+                .fetch_optional(&mut *edit.tx)
+                .await?;
+            events.push(format!(
+                "отдел → {}",
+                dept.unwrap_or_else(|| "без отдела".into())
+            ));
+        }
+        if access_until.is_some() {
+            events.push("изменён срок доступа".into());
+        }
+        if profile.pipelines.is_some() {
+            let changes:Vec<String>=query_scalar("SELECT CASE WHEN id=ANY($1) THEN '+ ' ELSE '− ' END || name FROM pipelines WHERE (id=ANY($1))<>(id=ANY($2)) ORDER BY id=ANY($1) DESC,sort_order,id").bind(pipes).bind(&current).fetch_all(&mut *edit.tx).await?;
+            if !changes.is_empty() {
+                events.push(format!("воронки: {}", changes.join(", ")));
+            }
+        }
+        if events.is_empty() {
+            events.push("изменены данные сотрудника".into());
+        }
+        for event in events {
+            query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) VALUES('user',$1,$2,$3,$4)").bind(id).bind(&name).bind(edit.actor).bind(event).execute(&mut *edit.tx).await?;
+        }
+        let result = edit.staff_view(id).await?;
+        edit.tx.commit().await?;
+        Ok(result)
     }
 
     pub async fn save_group(&self, h: &HeaderMap, id: Option<i64>, name: &str) -> Result<i64> {
@@ -600,7 +704,7 @@ impl Accounts {
             "user",
             id,
             &name,
-            "пароль задан администратором, другие входы завершены",
+            "пароль задан администратором, входы завершены",
         )
         .await
     }
@@ -692,10 +796,38 @@ impl Accounts {
         } else if kind != "role" && !edit.authority.owner() {
             return Err("Нет прав".into());
         }
-        let rows: Vec<String>=query_scalar("SELECT jsonb_build_object('id',a.id,'text',a.event,'author_name',u.name,'created_at',a.created_at)::text FROM access_activity a LEFT JOIN users u ON u.id=a.user_id WHERE a.target_type=$1 AND a.target_id=$2 ORDER BY a.id DESC LIMIT 100")
+        let table = if kind == "user" { "users" } else { "roles" };
+        if !query_scalar::<_, bool>(&format!("SELECT EXISTS(SELECT FROM {table} WHERE id=$1)"))
+            .bind(id)
+            .fetch_one(&mut *edit.tx)
+            .await?
+        {
+            return Err("Не найдено".into());
+        }
+        let names = if let Some(ids) = edit.pipes {
+            Some(
+                query_scalar::<_, String>("SELECT name FROM pipelines WHERE id=ANY($1)")
+                    .bind(ids)
+                    .fetch_all(&mut *edit.tx)
+                    .await?,
+            )
+        } else {
+            None
+        };
+        let rows: Vec<String>=query_scalar("SELECT jsonb_build_object('id',a.id,'text',a.event,'author_id',a.user_id,'author_name',u.name,'created_at',a.created_at)::text FROM access_activity a LEFT JOIN users u ON u.id=a.user_id WHERE a.target_type=$1 AND a.target_id=$2 ORDER BY a.id DESC LIMIT 20")
             .bind(kind).bind(id).fetch_all(&mut *edit.tx).await?;
         rows.into_iter()
-            .map(|s| Ok(serde_json::from_str(&s)?))
+            .map(|s| {
+                let mut item: serde_json::Value = serde_json::from_str(&s)?;
+                if kind == "user" {
+                    item["text"] = audit::mask_pipelines(
+                        item["text"].as_str().unwrap_or_default(),
+                        names.as_deref(),
+                    )
+                    .into();
+                }
+                Ok(item)
+            })
             .collect()
     }
 }

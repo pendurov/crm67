@@ -1587,7 +1587,7 @@ async fn admin(
                     }
                 })
                 .transpose()?;
-            let id = if let Some(raw) = parts.get(1) {
+            let saved = if let Some(raw) = parts.get(1) {
                 let id = number(raw)?;
                 if ![
                     "name",
@@ -1614,10 +1614,9 @@ async fn admin(
                         pipelines: b.get("pipeline_ids").map(|_| pipes.as_slice()),
                     },
                 )
-                .await?;
-                id
+                .await?
             } else {
-                db.create_staff(
+                db.create_staff_view(
                     h,
                     Staff {
                         name,
@@ -1630,10 +1629,7 @@ async fn admin(
                 )
                 .await?
             };
-            Ok(reply(
-                if *m == Method::POST { 201 } else { 200 },
-                json!({"id":id}),
-            ))
+            Ok(reply(if *m == Method::POST { 201 } else { 200 }, saved))
         }
         (&Method::DELETE, ["roles", id]) => {
             let to = q.get("move_to").map(|v| number(v)).transpose()?;

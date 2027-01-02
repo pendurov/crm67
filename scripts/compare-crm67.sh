@@ -41,7 +41,7 @@ if [[ ${1:-} == --all ]]; then
  while IFS= read -r file; do cases+=("$file"); done < <(node -p 'require("./tests/http-files.json").join("\n")')
  (( ${#cases[@]} > 0 )) || exit 2
 elif (( ! $# )); then
- cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,access-scope,search-words,search-typos,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
+ cases=(tests/{api-accounts,api-contacts,api-deal-setup,api-deals,api-files,api-scope,api-search,api-tasks,api-v4,api-v4-sort,api-v4-write,contact-phones,pipeline-archive,pipeline-favorites,record-files,required-rules,access-scope,access-roles,access-stage3-journal,access-expiry,access-own,access-catalog,search-words,search-typos,tag-colors,task-checklist,task-reschedule,theme-route,pipeline-groups,deal-fields-shown,report-prefs,result-hints}.test.js)
 fi
 run() {
   echo "=== $2 (${#cases[@]} files) ==="

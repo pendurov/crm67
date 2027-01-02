@@ -536,48 +536,7 @@ pub enum Search {
 pub fn search_nothing(asked: &str, terms: &str) -> bool {
     !asked.trim_matches(space).is_empty() && terms.trim_matches(space).is_empty()
 }
-/// Имена в журнале доступа разделены только перед следующим знаком изменения.
-/// В самом названии воронки может быть запятая.
-pub fn mask_pipelines(event: &str, names: Option<&[String]>) -> String {
-    let Some(names) = names else {
-        return event.to_owned();
-    };
-    let label = "воронки: ";
-    let at = if event.starts_with(label) {
-        0
-    } else if let Some(i) = event.find(": воронки: ") {
-        i + 2
-    } else {
-        return event.to_owned();
-    };
-    let (head, mut tail) = event.split_at(at + label.len());
-    let mut result = head.to_owned();
-    loop {
-        let end = [", + ", ", − "]
-            .iter()
-            .filter_map(|s| tail.find(s))
-            .min()
-            .unwrap_or(tail.len());
-        let part = &tail[..end];
-        if let Some(name) = part.strip_prefix("+ ").or_else(|| part.strip_prefix("− ")) {
-            result.push_str(&part[..part.len() - name.len()]);
-            result.push_str(if names.iter().any(|n| n == name) {
-                name
-            } else {
-                "скрытая воронка"
-            });
-        } else {
-            result.push_str("скрытая воронка")
-        }
-        if end == tail.len() {
-            break;
-        }
-        tail = &tail[end + 2..];
-        result.push_str(", ");
-    }
-    result
-}
-
+pub use super::audit::mask_pipelines;
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::access::Scope;
+use crate::access::audit::{deals, diff, pipes, title};
 
 #[derive(Clone, Copy)]
 pub(crate) enum Edit {
@@ -21,54 +21,6 @@ impl Saved {
             "rights":r.rights(), "deal_scope":r.deals, "pipeline_scope":pipeline
         })
     }
-}
-fn deals(r: &Role) -> &'static str {
-    match r.deals {
-        Scope::All => "все",
-        Scope::Own => "свои",
-        Scope::Group => "отдела",
-    }
-}
-fn pipes(r: &Role) -> &'static str {
-    if r.all_pipelines {
-        "все"
-    } else {
-        "назначенные"
-    }
-}
-fn kind(r: &Role) -> &'static str {
-    if r.guest() {
-        "гостевая"
-    } else {
-        "обычная"
-    }
-}
-fn title(r: Right) -> &'static str {
-    RIGHTS.iter().find(|e| e.code == r).unwrap().title
-}
-fn diff(old: &Saved, name: &str, r: &Role) -> String {
-    let mut out = vec![];
-    let before = &old.role;
-    if name != old.name {
-        out.push(format!("название → «{name}»"))
-    }
-    if before.kind != r.kind {
-        out.push(format!("вид: {} → {}", kind(before), kind(r)))
-    }
-    for (a, b, sign) in [(r, before, "+"), (before, r, "−")] {
-        for &right in a.rights() {
-            if !b.rights().contains(&right) {
-                out.push(format!("{sign} {}", title(right)))
-            }
-        }
-    }
-    if before.deals != r.deals {
-        out.push(format!("видимость: {} → {}", deals(before), deals(r)))
-    }
-    if before.all_pipelines != r.all_pipelines {
-        out.push(format!("воронки: {} → {}", pipes(before), pipes(r)))
-    }
-    out.join(", ")
 }
 impl Request<'_> {
     pub(super) fn saved(&self, id: i64) -> Result<Option<Saved>> {
@@ -217,7 +169,7 @@ impl Request<'_> {
                      WHERE id=?";
             self.db
                 .execute(sql, params![name, k, codes, d, q, ms(), id])?;
-            let change = diff(&old, name, &r);
+            let change = diff(&old.name, &old.role, name, &r);
             if !change.is_empty() {
                 self.event(
                     "role",

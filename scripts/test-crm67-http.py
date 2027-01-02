@@ -571,7 +571,8 @@ with tempfile.TemporaryDirectory() as work:
         call(f"roles/{builtin}", method="DELETE", status=403)
         replacement = call("roles", changes | {"kind":"staff", "name":"New"})["id"]
         assert call(f"roles/{role}?move_to={replacement}", method="DELETE")["moved"] == 1
-        assert len(call(f"access-history?type=role&id={role}")) >= 3
+        call(f"access-history?type=role&id={role}", status=404)
+        assert any("Updated" in event["event"] for event in call("reports/journal?types=access"))
         cookie = staff
         assert call("me")["role_id"] == replacement
         cookie = owner

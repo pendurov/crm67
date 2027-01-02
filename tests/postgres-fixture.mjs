@@ -61,15 +61,12 @@ export function postgresFixture(env) {
       if (/^INSERT OR REPLACE INTO tag_colors/i.test(statement))
         statement = statement.replace('OR REPLACE ', '') + ' ON CONFLICT(tag_key) DO UPDATE SET color=excluded.color';
       statement = statement.replace(
-        /^(INSERT INTO api_keys \(name,prefix,token_hash,scopes_json)\) VALUES \((.*)\)$/i,
+        /^(INSERT INTO api_keys\s*\((?![^)]*\bkind\b)[^)]*)\)\s*VALUES\s*\((.*)\)$/is,
         "$1,kind) VALUES ($2,'integration')",
       );
-      const insert =
-        /^insert into /i.test(statement) &&
-        !/^insert into (tag_colors|sessions|user_pipelines|deal_contacts|app_settings|custom_field_values)\b/i.test(
-          statement,
-        );
-      if (insert && !/ returning /i.test(statement)) statement += ' RETURNING id';
+      const explicitRole = /^insert into roles\s*\(id,/i.test(statement);
+      const insert = /^insert into (\w+)/i.exec(statement);
+      if (insert && !/ returning /i.test(statement)) statement += ' RETURNING to_jsonb(' + insert[1] + ")->'id' AS id";
       if (!write || insert)
         statement = 'WITH result AS (' + statement + ") SELECT coalesce(json_agg(result),'[]') FROM result";
       const output = execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-d', name, ...params], {
@@ -77,6 +74,7 @@ export function postgresFixture(env) {
         input: statement + ';',
         encoding: 'utf8',
       });
+      if (explicitRole) prepare("SELECT setval(pg_get_serial_sequence('roles','id'),max(id)) FROM roles").get();
       if (write) return { lastInsertRowid: insert ? JSON.parse(output)[0]?.id : undefined };
       const rows = JSON.parse(output);
       return scalar ? rows.map(r => Object.values(r)[0]) : rows;

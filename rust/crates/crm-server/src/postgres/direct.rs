@@ -11,6 +11,7 @@ use crate::migration::{
 use std::{collections::BTreeSet, os::unix::fs::DirBuilderExt, path::PathBuf};
 use tokio::sync::Mutex;
 
+const EXPIRED: &str = "Подключение истекло. Обновите подключение и повторите построение плана";
 struct Session {
     job: i64,
     source: Arc<Source>,
@@ -166,13 +167,10 @@ impl Direct {
             .as_ref()
             .filter(|s| job["id"] == s.job)
             .map(|s| s.source.clone());
-        let Some(src) = src else {
-            return Ok(Some(error(
-                409,
-                "Подключение истекло. Отмените переезд и подключитесь заново",
-            )));
-        };
         if m == Method::GET {
+            let Some(src) = src else {
+                return Ok(Some(error(409, EXPIRED)));
+            };
             let id = path
                 .trim_start_matches("/api/migration/pipelines/")
                 .trim_end_matches("/count")
@@ -192,9 +190,13 @@ impl Direct {
         let Ok(_slot) = self.export.try_lock() else {
             return Ok(Some(error(409, "Уже идёт загрузка")));
         };
-        let bytes = match download(&src, &job).await {
+        let bytes = match download(src.as_deref(), &job, db, h).await {
             Ok(v) => v,
-            Err(e) => return Ok(Some(refused(e))),
+            Err(e) if e.to_string() == EXPIRED => return Ok(Some(error(409, EXPIRED))),
+            Err(e) => match e.downcast::<Error>() {
+                Ok(e) => return Ok(Some(refused(*e))),
+                Err(e) => return Err(e),
+            },
         };
         Ok(Some(ok(db
             .relocation(h, m, path, b, Some((job, bytes)))
@@ -332,9 +334,18 @@ fn read_export(
 
     Ok(data)
 }
-async fn download(source: &Source, job: &Value) -> crate::migration::error::Result<Vec<u8>> {
+async fn download(
+    source: Option<&Source>,
+    job: &Value,
+    db: &Accounts,
+    h: &HeaderMap,
+) -> Result<Vec<u8>> {
     use crm_core::migration_csv::Model;
-    let mut model = Model {
+    let (bytes, mut size) = db.remote_checkpoint(h, job, None).await?;
+    let resume =
+        tokio::task::spawn_blocking(move || serde_json::from_slice::<Option<Model>>(&bytes))
+            .await??;
+    let mut model = resume.unwrap_or_else(|| Model {
         files: Default::default(),
         activity: Default::default(),
         loose: None,
@@ -342,8 +353,12 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         users: vec![],
         repeated: 0,
         no_id: 0,
-    };
-    let mut seen = BTreeSet::new();
+    });
+    let mut seen: BTreeSet<_> = model
+        .pipelines
+        .iter()
+        .flat_map(|p| p.deals.iter().map(|d| d.id.clone()))
+        .collect();
     let opts = Options {
         files: match job["settings"]["files"].as_str() {
             Some("all") => Files::All,
@@ -356,12 +371,20 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         ..Options::default()
     };
     let origin = job["accountUrl"].as_str().unwrap_or_default().to_owned();
-    let mut size = 0;
-    for p in job["settings"]["pipelines"]
+    let selected = job["settings"]["pipelines"]
         .as_array()
-        .into_iter()
-        .flatten()
+        .ok_or("Проверьте параметры переноса")?;
+    if model.pipelines.len() > selected.len()
+        || model
+            .pipelines
+            .iter()
+            .zip(selected)
+            .any(|(pipe, p)| p["id"] != pipe.source_id)
     {
+        return Err("Состояние переезда изменилось".into());
+    }
+    for p in &selected[model.pipelines.len()..] {
+        let source = source.ok_or(EXPIRED)?;
         let id = p["id"].as_i64().ok_or_else(|| Error::source("Воронка"))?;
         let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
         let summary = source.export_pipeline(id, &work.0, &opts).await?;
@@ -382,8 +405,14 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         size = bytes;
         model.activity.extend(activity);
         model.pipelines.push(pipe);
+        if model.pipelines.len() < selected.len() || job["settings"]["loose"] == true {
+            let (m, bytes) = encode(model).await?;
+            db.remote_checkpoint(h, job, Some((&bytes, size))).await?;
+            model = m;
+        }
     }
-    if job["settings"]["loose"] == true {
+    if job["settings"]["loose"] == true && model.loose.is_none() {
+        let source = source.ok_or(EXPIRED)?;
         let deals = || model.pipelines.iter().flat_map(|p| &p.deals);
         let contacts = deals()
             .flat_map(|d| d.contacts().map(|c| c.id.clone()))
@@ -412,7 +441,16 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         model.activity.extend(activity);
         model.loose = Some(rows);
     }
-    serde_json::to_vec(&model).map_err(|_| Error::source("Формат выгрузки"))
+    Ok(encode(model).await?.1)
+}
+async fn encode(
+    model: crm_core::migration_csv::Model,
+) -> Result<(crm_core::migration_csv::Model, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || {
+        let bytes = serde_json::to_vec(&model)?;
+        Ok((model, bytes))
+    })
+    .await?
 }
 
 #[tokio::test]
@@ -481,7 +519,7 @@ async fn direct_postgres() -> Result<()> {
             Cancel::default(),
         )?;
         client.set_net(fake.net(&[]));
-        let raw = download(&Source::Amo(client), &before).await?;
+        let raw = download(Some(&Source::Amo(client)), &before, &db, &h).await?;
         assert!(!String::from_utf8_lossy(&raw).contains("fake-token"));
         let mut renamed = settings.clone();
         renamed["pipelines"][0]["targetName"] = json!("Changed");
@@ -567,7 +605,7 @@ async fn direct_postgres() -> Result<()> {
             Cancel::default(),
         )?;
         client.set_net(fake.net(&[]));
-        let raw = download(&Source::Amo(client), &before).await?;
+        let raw = download(Some(&Source::Amo(client)), &before, &db, &h).await?;
         let view = db
             .relocation(&h, &Method::POST, plan, &Value::Null, Some((before, raw)))
             .await?;
@@ -629,7 +667,14 @@ async fn direct_postgres() -> Result<()> {
         json!({"result":{"result":{"q0":[{"ID":"34","COMMENT":"B24 contact note"}]}}}),
         json!({"result":{"result":{"q0":[{"ID":"35","COMMENT":"B24 company note"}]}}}),
     ];
-    let fake = Fake::new(data.iter().map(Answer::json)).await;
+    // Expire the webhook after the pipeline and before the independent directory.
+    let fake = Fake::new(
+        data[..12]
+            .iter()
+            .map(Answer::json)
+            .chain([Answer::new(401, "expired")]),
+    )
+    .await;
     let mut client =
         bitrix_client::BitrixClient::new(bitrix, hook, Duration::from_secs(8), Cancel::default())?;
     client.set_test_net(fake.net(&[]));
@@ -648,7 +693,40 @@ async fn direct_postgres() -> Result<()> {
     .await?;
     let plan = "/api/migration/plan";
     let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
-    let raw = download(&source, &before).await?;
+    let failure = download(Some(&source), &before, &db, &h).await.unwrap_err();
+    assert!(
+        matches!(failure.downcast_ref::<Error>(), Some(Error::Auth { .. })),
+        "{failure}"
+    );
+    let (checkpoint, size) = db.remote_checkpoint(&h, &before, None).await?;
+    assert!(size > 0 && !String::from_utf8_lossy(&checkpoint).contains("test_token_67"));
+    let partial: crm_core::migration_csv::Model = serde_json::from_slice(&checkpoint)?;
+    assert_eq!(partial.pipelines.len(), 1);
+    assert!(partial.loose.is_none());
+    drop(source);
+    let db = Accounts::connect(&std::env::var("CRM67_DIRECT_TEST_URL")?).await?;
+    assert_eq!(
+        download(None, &before, &db, &h)
+            .await
+            .unwrap_err()
+            .to_string(),
+        EXPIRED
+    );
+    let before = db
+        .relocation(
+            &h,
+            &Method::PUT,
+            "/api/migration/settings",
+            &json!({"pipelines":[{"id":1,"targetName":"Leads"}],"loose":true}),
+            None,
+        )
+        .await?;
+    let rest = Fake::new(data[12..].iter().map(Answer::json)).await;
+    let mut client =
+        bitrix_client::BitrixClient::new(bitrix, hook, Duration::from_secs(8), Cancel::default())?;
+    client.set_test_net(rest.net(&[]));
+    let raw = download(Some(&Source::Bitrix(client)), &before, &db, &h).await?;
+    assert_eq!(rest.seen().len(), data.len() - 12);
     let snapshot: crm_core::migration_csv::Model = serde_json::from_slice(&raw)?;
     let notes = &snapshot.pipelines[0].deals[0].notes;
     assert_eq!(notes.len(), 1, "{notes:?}");
@@ -661,6 +739,10 @@ async fn direct_postgres() -> Result<()> {
     for k in ["deals", "companies", "tasks"] {
         assert_eq!(view["plan"]["counts"][k], 1, "{view}")
     }
+    assert_eq!(
+        download(None, &view, &db, &h).await?,
+        serde_json::to_vec(&snapshot)?
+    );
     let view = db
         .relocation(
             &h,

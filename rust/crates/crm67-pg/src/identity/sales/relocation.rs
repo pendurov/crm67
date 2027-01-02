@@ -102,6 +102,58 @@ impl Accounts {
         }
         Ok(Some(job))
     }
+    // A snapshot belongs to one owner and one ordered selection. No database lock
+    // survives a request to the provider. A stale exporter cannot revive a cancelled job.
+    pub async fn remote_checkpoint(
+        &self,
+        h: &HeaderMap,
+        job: &Value,
+        write: Option<(&[u8], u64)>,
+    ) -> Result<(Vec<u8>, u64)> {
+        let mut r = self
+            .relocation_request(h, &Method::POST, "/api/migration/plan")
+            .await?;
+        let owner = r.user().ok_or("Нет прав")?.id;
+        let id = job["id"].as_i64().ok_or(CONFLICT)?;
+        let size: Option<i64> = query_scalar(
+            "SELECT coalesce((progress_json->>'exportSize')::bigint,0)
+           FROM migration_jobs WHERE id=$1 AND owner_id=$2 AND status IN ('connected','planned')
+           AND account_url LIKE 'https://%' FOR UPDATE",
+        )
+        .bind(id)
+        .bind(owner)
+        .fetch_optional(&mut *r.tx)
+        .await?;
+        let size = size.ok_or(CONFLICT)?;
+        if *job != r.migration_view(&[]).await? {
+            return Err(CONFLICT.into());
+        }
+        if let Some((bytes, used)) = write {
+            if bytes.len() > amo::MAX_BYTES as usize || used > amo::MAX_BYTES {
+                return Err("Проверьте объём выгрузки. Выберите меньше воронок".into());
+            }
+            if query("UPDATE crm67_csv_source SET payload=$2 WHERE job_id=$1")
+                .bind(id)
+                .bind(bytes)
+                .execute(&mut *r.tx)
+                .await?
+                .rows_affected()
+                != 1
+            {
+                return Err(CONFLICT.into());
+            }
+            query("UPDATE migration_jobs SET progress_json=progress_json || jsonb_build_object('exportSize',$2::bigint) WHERE id=$1")
+                .bind(id).bind(used as i64).execute(&mut *r.tx).await?;
+            r.tx.commit().await?;
+            return Ok((vec![], used));
+        }
+        let bytes: Vec<u8> = query_scalar("SELECT payload FROM crm67_csv_source WHERE job_id=$1")
+            .bind(id)
+            .fetch_one(&mut *r.tx)
+            .await?;
+        r.tx.commit().await?;
+        Ok((bytes, size as u64))
+    }
     async fn new_source(
         &self,
         h: &HeaderMap,
@@ -174,8 +226,33 @@ impl Accounts {
         let next = match path {
             "/api/migration/cancel" => "cancelled",
             "/api/migration/settings" => {
-                cfg = r.csv_settings(b, &progress["overview"], actor).await?;
-                progress = json!({"overview":progress["overview"]});
+                let next = r.csv_settings(b, &progress["overview"], actor).await?;
+                let selection = |v: &Value| {
+                    v["pipelines"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|p| p["id"].as_i64())
+                        .collect::<Vec<_>>()
+                };
+                let reuse = remote
+                    && cfg["files"] == next["files"]
+                    && cfg["loose"] == next["loose"]
+                    && selection(&cfg) == selection(&next);
+                if remote && !reuse {
+                    query("UPDATE crm67_csv_source SET payload=$2 WHERE job_id=$1")
+                        .bind(id)
+                        .bind(b"null".to_vec())
+                        .execute(&mut *r.tx)
+                        .await?;
+                }
+                let size = if reuse {
+                    progress["exportSize"].as_u64().unwrap_or_default()
+                } else {
+                    0
+                };
+                cfg = next;
+                progress = json!({"overview":progress["overview"],"exportSize":size});
                 "connected"
             }
             "/api/migration/plan" | "/api/migration/start" => {

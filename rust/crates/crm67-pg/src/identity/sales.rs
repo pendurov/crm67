@@ -138,7 +138,11 @@ impl Request {
             ""
         };
         let restricted = people.is_some() || pipes.is_some();
-        let live = if deleted { "IS NOT NULL" } else { "IS NULL" };
+        let live = match (deleted, kind) {
+            (false, _) => "IS NULL",
+            (true, Kind::Deal) => "IS NOT NULL",
+            _ => "IS NOT NULL AND merged_into IS NULL",
+        };
         let deals_live = if kind == Kind::Deal { live } else { "IS NULL" };
         let short_list =
             exact.is_none() && restricted && kind != Kind::Deal && !can(user, SECTION_BASE);

@@ -50,13 +50,17 @@ impl Accounts {
                 .ok_or("Проверьте главную запись")?;
             let sources: Vec<i64> = serde_json::from_value(body["source_ids"].clone())
                 .map_err(|_| "Проверьте записи")?;
-            if !(1..=199).contains(&sources.len())
-                || sources.contains(&target)
+            if !(1..=10).contains(&sources.len())
+                || target <= 0
+                || sources.iter().any(|&id| id <= 0 || id == target)
                 || sources.iter().collect::<BTreeSet<_>>().len() != sources.len()
             {
                 return Err("Проверьте записи".into());
             }
             let (table, label) = kind.names();
+            for id in std::iter::once(&target).chain(&sources) {
+                r.require_visible(kind, *id).await?;
+            }
             let before = r.merge_state(kind, target, &sources).await?;
             let cards = before["cards"].as_array().ok_or(MISSING)?;
             if cards.len() != sources.len() + 1
@@ -95,8 +99,16 @@ impl Accounts {
                 .join(", ");
             let snapshot = json!({"version":"pg1","before":before,"after":after});
             let id:i64=query_scalar("INSERT INTO entity_merges(kind,target_id,source_ids_json,label,snapshot_json,user_id) VALUES($1,$2,$3::jsonb,$4,$5::jsonb,$6) RETURNING id").bind(label).bind(target).bind(json!(sources).to_string()).bind(title).bind(snapshot.to_string()).bind(me).fetch_one(&mut *r.tx).await?;
+            let title = if kind == Kind::Contact {
+                "Контакты объединены"
+            } else {
+                "Компании объединены"
+            };
             let undo = r
-                .undo_token("Записи объединены", vec![json!({"merge":id})])
+                .undo_token(
+                    &format!("{title}: {}", sources.len() + 1),
+                    vec![json!({"merge":id})],
+                )
                 .await?;
             json!({"ok":true,"id":id,"merge_id":id,"target_id":target,"undo":undo})
         };
@@ -218,15 +230,7 @@ impl Request {
 impl Request {
     pub(in crate::identity::sales) async fn merge_access(&mut self) -> Result<i64> {
         let u = self.user().ok_or("Нет прав")?;
-        if u.pipeline_ids.is_some()
-            || u.deal_scope != "all"
-            || ![
-                SECTION_BASE,
-                SEE_CONTACT_DETAILS,
-                SEE_NOTES,
-                CONTACTS_EDIT,
-                CONTACTS_DELETE,
-            ]
+        if ![SEE_CONTACT_DETAILS, CONTACTS_EDIT, CONTACTS_DELETE]
             .iter()
             .all(|&right| can(u, right))
         {
@@ -244,8 +248,12 @@ impl Request {
         id: i64,
         me: i64,
     ) -> Result<Value> {
-        let (label,target,ids,snap):(String,i64,String,String)=query_as("SELECT kind,target_id,source_ids_json::text,snapshot_json::text FROM entity_merges WHERE id=$1 AND undone_at IS NULL AND created_at>=now()-interval '30 days' FOR UPDATE").bind(id).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
+        let (label,target,ids,snap,undone):(String,i64,String,String,bool)=query_as("SELECT kind,target_id,source_ids_json::text,snapshot_json::text,undone_at IS NOT NULL FROM entity_merges WHERE id=$1 AND created_at>=now()-interval '30 days' FOR UPDATE").bind(id).fetch_optional(&mut *self.tx).await?.ok_or(MISSING)?;
         let kind = kind_for(&label)?;
+        self.require_visible(kind, target).await?;
+        if undone {
+            return Err("Объединение уже отменено".into());
+        }
         let sources: Vec<i64> = serde_json::from_str(&ids)?;
         let snap: Value = serde_json::from_str(&snap)?;
         if snap["version"] != "pg1"

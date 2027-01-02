@@ -510,6 +510,8 @@ cargo run --locked -p crm67-pg --features import -- import-all /path/to/snapshot
 
 ## Проверка
 
+[Сверка с исходной CRM по каждому файлу и условия приёмки](postgresql-parity.md). Полный прогон запускается командой `bash scripts/compare-crm67.sh --all`.
+
 Для проверки сервера без конвертера запустите `bash scripts/test-crm67-pg.sh --runtime-only`.
 Нужны Python 3, Rust и утилиты PostgreSQL в PATH. Команда проверит дерево зависимостей,
 запуск и остановку сервера, HTTP API и создание владельца в изолированном кластере PostgreSQL.

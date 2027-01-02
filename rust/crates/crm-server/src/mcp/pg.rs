@@ -149,6 +149,8 @@ pub(crate) async fn handle(db: &Accounts, method: Method, h: HeaderMap, body: Bo
                 u.role_kind != "guest"
             } else if matches!(t.name(), "copy_pipeline" | "copy_leads") {
                 u.role_kind == "owner" && u.pipeline_ids.is_none()
+            } else if t.name() == "list_leads" {
+                true
             } else if t.write {
                 matches!(
                     t.name(),

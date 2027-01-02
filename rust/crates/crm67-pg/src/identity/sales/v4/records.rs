@@ -18,7 +18,7 @@ fn epoch(column: &str) -> String {
 fn nonempty(v: &Value) -> Value {
     if v == "" { Value::Null } else { v.clone() }
 }
-fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
+pub(super) fn basic(row: &Value, area: &str, with: &[&str]) -> Value {
     let id = &row["id"];
     let tags = row["tags"]
         .as_str()

@@ -8,6 +8,7 @@ mod fields;
 mod nested;
 mod records;
 mod report;
+mod scoped;
 const BAD: &str = "Проверьте параметры API v4";
 const MISSING: &str = "Запись не найдена";
 type Reply = (u16, Value);
@@ -57,6 +58,11 @@ impl Accounts {
         }
         let key = match &r.authentication.outcome {
             Ok(Principal::Integration { key_id }) => *key_id,
+            Ok(Principal::Employee {
+                via: Some(Via::Api),
+                key_id: Some(_),
+                ..
+            }) if !write && path == "/api/v4/leads" => return r.employee_leads(q).await,
             Err(e) => return Ok((e.status, serde_json::from_str(&e.body)?)),
             _ => return Err("Нет прав".into()),
         };
@@ -72,7 +78,7 @@ impl Accounts {
         q: &[(String, String)],
     ) -> Result<Reply> {
         let route = Declaration::api_key("crm:read", &[API_MCP]).with_handler(());
-        let r = self
+        let mut r = self
             .request(h, &Method::GET, "/api/mcp", "local", &route)
             .await?;
         let key = match &r.authentication.outcome {
@@ -81,6 +87,11 @@ impl Accounts {
                 via: Some(Via::Mcp),
                 key_id: Some(id),
             }) if user.role_kind == "owner" && user.pipeline_ids.is_none() => *id,
+            Ok(Principal::Employee {
+                via: Some(Via::Mcp),
+                key_id: Some(_),
+                ..
+            }) if path == "/api/v4/leads" => return r.employee_leads(q).await,
             _ => return Err("Нет прав".into()),
         };
         self.v4_dispatch(r, key, path, q, None).await

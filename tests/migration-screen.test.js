@@ -512,7 +512,12 @@ test('прямой переезд в CRM 67 ограничивает выбор 
     assert.equal(data.files, 'none');
     assert.match(html(j), /Контакты и компании без сделок/);
     assert.match(html(j), /из невыбранных воронок/);
-    assert.doesNotMatch(html(j), /Завести учётку/);
+    const create = S.draftOf(j, CRM_USERS);
+    create.users[2] = { pick: 'create', roleId: '' };
+    assert.match(html(j, { draft: create }), /Роль по умолчанию/);
+    assert.deepEqual(S.payloadOf(create, j).users[2], { mode: 'create' });
+    const planned = job('planned', { source, overview: j.overview, settings: S.payloadOf(create, j), plan: { ...PLAN, counts: { ...PLAN.counts, users: 1 } } });
+    assert.match(html(planned), /Новых сотрудников в плане: 1/);
     assert.match(html(j), /без файлов/);
     const saved = { ...j, settings: { ...data, pipelines: [], loose: true, files: 'all' } };
     const draft = S.draftOf(saved, CRM_USERS);

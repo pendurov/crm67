@@ -34,6 +34,7 @@ export type Merge = {
 export type NameConflict = { id: number; name: string; suggest: string };
 export type MigrationPlan = {
   counts: {
+    users?: number;
     deals: number;
     contacts: number;
     companies: number;
@@ -87,6 +88,6 @@ export type MigrationReport = Pick<
   report: {
     pipelines?: ReportEntry[];
     loose?: ReportEntry | null;
-    totals?: { contacts: number; merged: number; deals: number; companies: number; failed: number };
+    totals?: { users?: number; contacts: number; merged: number; deals: number; companies: number; failed: number };
   };
 };

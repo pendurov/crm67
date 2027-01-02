@@ -603,7 +603,9 @@ function UsersStep({ ctl }: { ctl: Editing }) {
                     {s.name}
                   </option>
                 ))}
-                {!isCsv(job) && !job.overview.direct && <option value="create">{t('Завести учётку')}</option>}
+                {!isCsv(job) && (!job.overview.direct || u.email?.includes('@')) && (
+                  <option value="create">{t('Завести учётку')}</option>
+                )}
               </Select>
               {d.pick === 'create' && (
                 <div className="migration-create">
@@ -727,6 +729,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
               4: sizeText(p.counts.fileBytes),
             })}
       </p>
+      {!!p.counts.users && <p>{t('Новых сотрудников в плане: {0}', { 0: num(p.counts.users) })}</p>}
       {leads && (
         <p className="migration-hint">
           {draft.pipelines[leads.id].on
@@ -978,6 +981,11 @@ export function ReportView({
               {totals.failed! > 0 && ` ${t('Воронок с ошибкой: {0}.', { 0: num(totals.failed) })}`}
             </p>
 
+            {!!totals.users && (
+              <p>
+                {t('Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».', { 0: num(totals.users) })}
+              </p>
+            )}
             <h3>{t('Сверка по воронкам')}</h3>
             <table className="migration-table">
               <thead>

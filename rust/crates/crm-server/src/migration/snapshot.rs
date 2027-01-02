@@ -242,6 +242,83 @@ fn company_card(id: String, v: &Value) -> CompanyCard {
         address: field(v, "ADDRESS"),
     }
 }
+fn task_types(data: &Value) -> BTreeMap<String, String> {
+    list(&data["account"]["task_types"])
+        .iter()
+        .map(|t| (text(&t["id"]), cut(&text(&t["name"]), 120)))
+        .collect()
+}
+fn task(t: &Value, types: &BTreeMap<String, String>) -> Result<RemoteTask> {
+    let created = time(&t["created_at"]);
+    Ok(RemoteTask {
+        by: id(&t["created_by"]),
+        task_type: types
+            .get(&text(&t["task_type_id"]))
+            .cloned()
+            .unwrap_or_default(),
+        minutes: (js::number(&t["duration"]) / 60.0)
+            .floor()
+            .clamp(0.0, i32::MAX as f64) as i64,
+        id: required(&t["id"])?,
+        text: cut(&text(&t["text"]), 500),
+        owner: owner(t),
+        created,
+        due: time(&t["complete_till"]),
+        completed: if t["is_completed"] == true {
+            time(&t["updated_at"]).or(created).or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .ok()
+                    .map(|d| d.as_secs() as i64)
+            })
+        } else {
+            None
+        },
+        result: cut(&text(&t["result"]["text"]), 2000),
+    })
+}
+pub fn activity(data: &Value) -> Result<BTreeMap<String, CardActivity>> {
+    let mut out = BTreeMap::new();
+    let types = task_types(data);
+    for (kind, company) in [("contacts", false), ("companies", true)] {
+        for n in list(&data["notes"][kind]) {
+            let body = cut(&text(&n["params"]["text"]), 10000);
+            if body.is_empty() || n["note_type"] == "attachment" {
+                continue;
+            }
+            let key = format!("{kind}:note:{}", required(&n["id"])?);
+            out.insert(
+                key,
+                CardActivity {
+                    company,
+                    target: required(&n["entity_id"])?,
+                    event: CardEvent::Note {
+                        body,
+                        by: id(&n["created_by"]),
+                        created: time(&n["created_at"]),
+                    },
+                },
+            );
+        }
+        for t in list(&data["tasks"])
+            .iter()
+            .filter(|v| v["entity_type"] == kind)
+        {
+            let tsk = task(t, &types)?;
+            let key = format!("{kind}:task:{}", tsk.id);
+            out.insert(
+                key,
+                CardActivity {
+                    company,
+                    target: required(&t["entity_id"])?,
+                    event: CardEvent::Task(tsk),
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
 pub fn directory(data: &Value) -> DirectoryRows {
     DirectoryRows {
         contacts: index(&data["contacts"])
@@ -318,33 +395,16 @@ pub fn pipeline(
                 .push((required(&n["id"])?, cut(&body, 50000)));
         }
     }
+    let types = task_types(data);
     let mut tasks: BTreeMap<String, Vec<RemoteTask>> = BTreeMap::new();
     for t in list(&data["tasks"])
         .iter()
         .filter(|v| v["entity_type"] == "leads")
     {
-        let created = time(&t["created_at"]);
         tasks
             .entry(required(&t["entity_id"])?)
             .or_default()
-            .push(RemoteTask {
-                id: required(&t["id"])?,
-                text: cut(&text(&t["text"]), 4096),
-                owner: owner(t),
-                created,
-                due: time(&t["complete_till"]),
-                completed: if t["is_completed"] == true {
-                    time(&t["updated_at"]).or(created).or_else(|| {
-                        std::time::SystemTime::now()
-                            .duration_since(std::time::UNIX_EPOCH)
-                            .ok()
-                            .map(|d| d.as_secs() as i64)
-                    })
-                } else {
-                    None
-                },
-                result: text(&t["result"]["text"]),
-            });
+            .push(task(t, &types)?);
     }
     for d in list(&data["leads"]) {
         let key = required(&d["id"])?;

@@ -215,6 +215,7 @@ fn read_export(
     let mut data = json!({});
     for name in [
         "pipeline",
+        "account",
         "custom_fields",
         "leads",
         "contacts",
@@ -223,7 +224,7 @@ fn read_export(
         "tasks",
         "events",
     ] {
-        if loose && !matches!(name, "custom_fields" | "contacts" | "companies") {
+        if loose && matches!(name, "pipeline" | "leads" | "events") {
             continue;
         }
         if name == "events" && origin.contains(".bitrix24.") {
@@ -243,6 +244,7 @@ fn read_export(
 async fn download(source: &Source, job: &Value) -> crate::migration::error::Result<Vec<u8>> {
     use crm_core::migration_csv::Model;
     let mut model = Model {
+        activity: Default::default(),
         loose: None,
         pipelines: vec![],
         users: vec![],
@@ -266,18 +268,20 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
         let work = Scratch::create().map_err(|_| Error::source("Нет каталога"))?;
         source.export_pipeline(id, &work.0, &opts).await?;
         let origin = origin.clone();
-        let (pipe, updated, bytes) = tokio::task::spawn_blocking(move || {
+        let (pipe, updated, bytes, activity) = tokio::task::spawn_blocking(move || {
             let data = read_export(&work, &origin, false, &mut size)?;
             Ok::<_, Error>((
                 snapshot::pipeline(&origin, id as usize, &data, &mut seen)?,
                 seen,
                 size,
+                snapshot::activity(&data)?,
             ))
         })
         .await
         .map_err(|_| Error::source("Выгрузка"))??;
         seen = updated;
         size = bytes;
+        model.activity.extend(activity);
         model.pipelines.push(pipe);
     }
     if job["settings"]["loose"] == true {
@@ -299,13 +303,14 @@ async fn download(source: &Source, job: &Value) -> crate::migration::error::Resu
                 },
             )
             .await?;
-        model.loose = Some(
-            tokio::task::spawn_blocking(move || {
-                read_export(&work, &origin, true, &mut size).map(|data| snapshot::directory(&data))
-            })
-            .await
-            .map_err(|_| Error::source("Выгрузка"))??,
-        );
+        let (rows, activity) = tokio::task::spawn_blocking(move || {
+            let data = read_export(&work, &origin, true, &mut size)?;
+            Ok::<_, Error>((snapshot::directory(&data), snapshot::activity(&data)?))
+        })
+        .await
+        .map_err(|_| Error::source("Выгрузка"))??;
+        model.activity.extend(activity);
+        model.loose = Some(rows);
     }
     serde_json::to_vec(&model).map_err(|_| Error::source("Формат выгрузки"))
 }
@@ -439,17 +444,17 @@ async fn direct_postgres() -> Result<()> {
         let plan = "/api/migration/plan";
         let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
         let data = [
-            json!({}),
+            json!({"_embedded":{"task_types":[{"id":7,"name":"Встреча"}]}}),
             json!({"_embedded":{"users":[]}}),
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"custom_fields":[]}}),
             json!({"_embedded":{"contacts":[{"id":81,"name":"Keep original"},{"id":83,"name":"Directory customer","_embedded":{"companies":[{"id":85}]}}]}}),
             json!({"_embedded":{"companies":[{"id":85,"name":"Directory company"}]}}),
-            json!({"_embedded":{"notes":[]}}),
-            json!({"_embedded":{"notes":[]}}),
-            json!({"_embedded":{"tasks":[]}}),
-            json!({"_embedded":{"tasks":[]}}),
+            json!({"_embedded":{"notes":[{"id":71,"entity_id":83,"created_at":1700000000,"params":{"text":"Customer note"}}]}}),
+            json!({"_embedded":{"notes":[{"id":72,"entity_id":85,"params":{"text":"Company note"}}]}}),
+            json!({"_embedded":{"tasks":[{"id":74,"entity_type":"contacts","entity_id":83,"text":"Meet","duration":1800,"task_type_id":7}]}}),
+            json!({"_embedded":{"tasks":[{"id":75,"entity_type":"companies","entity_id":85,"text":"Review","duration":600,"complete_till":1767301199}]}}),
         ];
         let fake = Fake::new(data.iter().map(Answer::json)).await;
         let mut client = amo_client::AmoClient::new(
@@ -467,6 +472,9 @@ async fn direct_postgres() -> Result<()> {
             assert_eq!(view["plan"]["counts"][key], n, "{view}");
         }
         assert_eq!(view["plan"]["counts"]["deals"], 0);
+        for key in ["notes", "tasks"] {
+            assert_eq!(view["plan"]["counts"][key], 2 * n, "{view}");
+        }
         let done = db
             .relocation(
                 &h,

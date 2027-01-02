@@ -260,6 +260,28 @@ impl Request {
             contacts.extend(rows.contacts.iter().map(|c| c.id.as_str()));
             companies.extend(rows.companies.iter().map(|c| c.id.as_str()));
         }
+        let mut pending = Vec::new();
+        if !model.activity.is_empty() {
+            let existing: BTreeSet<String> = query_scalar::<_, String>(
+                "SELECT src_id FROM migration_map WHERE kind IN ('note','task') AND src_id=ANY($1)",
+            )
+            .bind(model.activity.keys().collect::<Vec<_>>())
+            .fetch_all(&mut *self.tx)
+            .await?
+            .into_iter()
+            .collect();
+            for (key, row) in &model.activity {
+                let targets = if row.company { &companies } else { &contacts };
+                if existing.contains(key) || !targets.contains(row.target.as_str()) {
+                    continue;
+                }
+                pending.push(key);
+                match row.event {
+                    amo::CardEvent::Task(_) => tasks += 1,
+                    amo::CardEvent::Note { .. } => notes += 1,
+                }
+            }
+        }
         let n = contacts.len();
         let m = companies.len();
         let mut people = self.mapped(Kind::Contact, contacts).await?;
@@ -323,9 +345,11 @@ impl Request {
             .await?;
         let counts = json!({"deals":deals.len()-found.len(),"contacts":n-people.len(),"companies":m-firms.len(),"notes":notes,"files":0,"fileBytes":0,"tasks":tasks});
         let digest = auth::hash(&serde_json::to_string(&(&found, &people, &firms))?);
-        Ok(
-            json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0}),
-        )
+        let mut plan = json!({"counts":counts,"digest":digest,"targets":targets,"skipped":found.len(),"merges":merges,"nameConflicts":conflicts,"unmappedUsers":[],"diskNeeded":0,"diskFree":0});
+        if !pending.is_empty() {
+            plan["activity"] = json!(pending);
+        }
+        Ok(plan)
     }
     async fn link_source(&mut self, job: i64, kind: &str, key: &str, id: i64) -> Result<()> {
         query("INSERT INTO migration_map(kind,src_id,crm_id,job_id) VALUES($1,$2,$3,$4)
@@ -358,6 +382,27 @@ impl Request {
             result.insert(key.to_owned(), sid);
         }
         Ok(result)
+    }
+    async fn import_task(
+        &mut self,
+        cards: &Cards<'_>,
+        kind: Kind,
+        target: i64,
+        key: &str,
+        t: &amo::RemoteTask,
+    ) -> Result<()> {
+        let all_day = t.due.is_some_and(|ts| (ts + 10800) % 86400 == 86399);
+        let tid:i64=query_scalar("INSERT INTO tasks(title,deal_id,owner_id,created_by,due_at,created_at,completed_at,completion_result,contact_id,company_id,task_type,duration_minutes,all_day)
+            VALUES($1,$2,$3,$4,to_char(to_timestamp($5::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
+            to_char(coalesce(to_timestamp($6::bigint),now()) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
+            to_char(to_timestamp($7::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),$8,$9,$10,$11,$12,$13) RETURNING id")
+            .bind(if t.text.is_empty(){"Задача"}else{&t.text}).bind((kind==Kind::Deal).then_some(target))
+            .bind(owner(cards.cfg,&t.owner,cards.me)).bind(owner(cards.cfg,&t.by,cards.me))
+            .bind(t.due).bind(t.created).bind(t.completed).bind(&t.result)
+            .bind((kind==Kind::Contact).then_some(target)).bind((kind==Kind::Company).then_some(target))
+            .bind(if t.task_type.is_empty(){"Связаться"}else{&t.task_type})
+            .bind(if all_day{0}else{t.minutes}).bind(i64::from(all_day)).fetch_one(&mut *self.tx).await?;
+        self.link_source(cards.job, "task", key, tid).await
     }
     async fn import_cards<'a>(
         &mut self,
@@ -556,12 +601,7 @@ impl Request {
                           .bind(id).bind(serde_json::to_string(&changes)?).execute(&mut *self.tx).await?;
                     }
                     for t in &extra.tasks {
-                        let tid:i64=query_scalar("INSERT INTO tasks(title,deal_id,owner_id,created_by,due_at,created_at,completed_at,completion_result)
-                        VALUES($1,$2,$3,$4,to_char(to_timestamp($5::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
-                        to_char(coalesce(to_timestamp($6::bigint),now()) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),
-                        to_char(to_timestamp($7::bigint) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS'),$8) RETURNING id")
-                        .bind(if t.text.is_empty(){"Задача"}else{&t.text}).bind(id).bind(owner(cfg,&t.owner,me)).bind(me).bind(t.due).bind(t.created).bind(t.completed).bind(&t.result).fetch_one(&mut *self.tx).await?;
-                        self.link_source(job, "task", &t.id, tid).await?;
+                        self.import_task(&cards, Kind::Deal, id, &t.id, t).await?;
                     }
                 }
                 for (key, note) in &d.notes {
@@ -654,6 +694,33 @@ impl Request {
                 {"what":"Контакты","amo":rows.contacts.len(),"crm":people,"skipped":0,"ok":true},
                 {"what":"Компании","amo":rows.companies.len(),"crm":firms,"skipped":0,"ok":true}
             ]}});
+        }
+        for key in plan["activity"].as_array().into_iter().flatten() {
+            let key = key.as_str().ok_or(BAD)?;
+            let row = model.activity.get(key).ok_or(STALE)?;
+            let (kind, map) = if row.company {
+                (Kind::Company, &cards.companies)
+            } else {
+                (Kind::Contact, &cards.contacts)
+            };
+            let target = *map.get(&row.target).ok_or(STALE)?;
+            match &row.event {
+                amo::CardEvent::Task(t) => self.import_task(&cards, kind, target, key, t).await?,
+                amo::CardEvent::Note { body, by, created } => {
+                    let nid: i64 = query_scalar(
+                        "INSERT INTO entity_notes(entity_type,entity_id,user_id,body,created_at)
+                        VALUES($1,$2,$3,$4,coalesce(to_timestamp($5::bigint),now())) RETURNING id",
+                    )
+                    .bind(kind.names().1)
+                    .bind(target)
+                    .bind(owner(cfg, by, me))
+                    .bind(body)
+                    .bind(created)
+                    .fetch_one(&mut *self.tx)
+                    .await?;
+                    self.link_source(job, "note", key, nid).await?;
+                }
+            }
         }
         let mut totals = plan["counts"].clone();
         totals["merged"] = json!(merges.len());

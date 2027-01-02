@@ -593,7 +593,24 @@ pub struct DirectoryRows {
     pub fields: Vec<RemoteField>,
 }
 #[derive(serde::Serialize, serde::Deserialize)]
+pub enum CardEvent {
+    Note {
+        body: String,
+        by: Option<String>,
+        created: Option<i64>,
+    },
+    Task(RemoteTask),
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct CardActivity {
+    pub company: bool,
+    pub target: String,
+    pub event: CardEvent,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Model {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub activity: std::collections::BTreeMap<String, CardActivity>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loose: Option<DirectoryRows>,
     pub pipelines: Vec<PipelineRows>,
@@ -838,6 +855,7 @@ pub fn read(text: &str) -> Result<Model, Fail> {
         p.source_id = i + 1;
     }
     Ok(Model {
+        activity: Default::default(),
         loose: None,
         pipelines: pipelines.into_values().collect(),
         users: users.into_values().collect(),
@@ -866,6 +884,12 @@ pub struct RemoteDeal {
 }
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct RemoteTask {
+    #[serde(default)]
+    pub by: Option<String>,
+    #[serde(default)]
+    pub task_type: String,
+    #[serde(default)]
+    pub minutes: i64,
     pub id: String,
     pub text: String,
     pub owner: Option<String>,

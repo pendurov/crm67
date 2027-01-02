@@ -393,7 +393,9 @@ impl Request {
         for &key in columns {
             let raw = body.get(key).unwrap_or(&old[key]);
             if key.ends_with("_id") {
-                row[key] = if raw.is_null() {
+                row[key] = if raw.is_null()
+                    || (kind == Kind::Contact && key == "company_id" && raw == "")
+                {
                     Value::Null
                 } else {
                     json!(positive(raw)?)
@@ -499,6 +501,21 @@ impl Request {
             }
         }
         for (key, target) in [("company_id", Kind::Company), ("contact_id", Kind::Contact)] {
+            if kind == Kind::Contact
+                && key == "company_id"
+                && body.get(key).is_some()
+                && let Some(previous) = old[key].as_i64()
+                && (row[key].is_null() || row[key] == old[key])
+                && self
+                    .sales_rows(target, 0, 1, Some(previous))
+                    .await?
+                    .is_empty()
+            {
+                if !row[key].is_null() {
+                    return Err("Проверьте связь".into());
+                }
+                row[key] = old[key].clone();
+            }
             if row[key] != old[key]
                 && let Some(n) = row[key].as_i64()
                 && self.sales_rows(target, 0, 1, Some(n)).await?.is_empty()

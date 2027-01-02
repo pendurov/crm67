@@ -448,3 +448,21 @@ pub mod route;
 #[cfg(feature = "legacy")]
 #[cfg(test)]
 mod boundaries;
+
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+pub fn mask_event(s: &str) -> String {
+    static FIELD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^Поле «([^»]+)»([^:]*):").unwrap());
+    static API: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^ через API \(«[^»]*»\)$").unwrap());
+    if let Some(m) = FIELD.captures(s)
+        && messenger(&m[1])
+    {
+        return format!(
+            "Поле «{}» изменено{}",
+            &m[1],
+            if API.is_match(&m[2]) { &m[2] } else { "" }
+        );
+    }
+    crate::sql::mask(s)
+}

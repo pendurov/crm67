@@ -36,7 +36,9 @@ impl Request {
         let mut rows: Vec<Value> = serde_json::from_str(&raw)?;
         if !details {
             for v in &mut rows {
-                v["event"] = json!(crm_core::sql::mask(v["event"].as_str().unwrap_or_default()));
+                v["event"] = json!(crm_core::access::mask_event(
+                    v["event"].as_str().unwrap_or_default()
+                ));
             }
         }
         Ok((rows, n))

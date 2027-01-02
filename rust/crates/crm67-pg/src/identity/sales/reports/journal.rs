@@ -173,7 +173,11 @@ impl Request {
             for row in &mut rows {
                 for key in ["entity_name", "event"] {
                     if let Some(v) = row[key].as_str() {
-                        row[key] = json!(crm_core::sql::mask(v));
+                        row[key] = json!(if key == "event" {
+                            crm_core::access::mask_event(v)
+                        } else {
+                            crm_core::sql::mask(v)
+                        });
                     }
                 }
             }

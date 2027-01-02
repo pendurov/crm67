@@ -53,22 +53,7 @@ fn text(v: &Value) -> &str {
 fn list(v: &Value) -> &[Value] {
     v.as_array().map_or(&[], Vec::as_slice)
 }
-fn event(s: &str) -> String {
-    static FIELD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^Поле «([^»]+)»([^:]*):").unwrap());
-    static API: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ через API \(«[^»]*»\)$").unwrap());
-    if let Some(m) = FIELD.captures(s)
-        && messenger(&m[1])
-    {
-        return format!(
-            "Поле «{}» изменено{}",
-            &m[1],
-            if API.is_match(&m[2]) { &m[2] } else { "" }
-        );
-    }
-    mask(s)
-}
+use super::mask_event as event;
 fn addresses(row: &Value) -> bool {
     ["recording_url", "external_files_json", "meta_json"]
         .iter()

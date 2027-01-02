@@ -309,13 +309,21 @@ impl Request {
         } else {
             "0::bigint"
         };
+        // A contact can belong to another employee's company even when the contact is visible.
+        let company_visible = if kind != Kind::Contact || can(user, SECTION_BASE) || deleted {
+            "true"
+        } else if user.role_kind == "guest" {
+            "EXISTS(SELECT FROM visible v WHERE v.company_id=e.company_id)"
+        } else {
+            "(EXISTS(SELECT FROM companies co WHERE co.id=e.company_id AND co.deleted_at IS NULL AND co.owner_id=$3) OR EXISTS(SELECT FROM visible v WHERE v.company_id=e.company_id))"
+        };
         let sql = format!(
             "WITH visible AS {materialize} (SELECT {projection} FROM deals d {join} WHERE d.deleted_at {deals_live} {owners}),
             types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text,$10::text,$11::boolean,$12::boolean)
-            SELECT {fields},{total} FROM {source} e {extra} WHERE {range} AND e.deleted_at {live} AND {predicate} {constraints}
+            SELECT {fields},{total},{company_visible} FROM {source} e {extra} WHERE {range} AND e.deleted_at {live} AND {predicate} {constraints}
             ORDER BY {order} LIMIT $5 OFFSET $6"
         );
-        let raw: Vec<(String, i64)> = query_as(&sql)
+        let raw: Vec<(String, i64, bool)> = query_as(&sql)
             .bind(people)
             .bind(pipes)
             .bind(user.id)
@@ -333,8 +341,12 @@ impl Request {
         let n = raw.first().map_or(0, |r| r.1);
         let rows = raw
             .into_iter()
-            .map(|(text, _)| -> Result<Value> {
+            .map(|(text, _, company_visible)| -> Result<Value> {
                 let mut row: Value = serde_json::from_str(&text)?;
+                if !company_visible && row.get("company_id").is_some() {
+                    row["company_id"] = Value::Null;
+                    row["company_name"] = Value::Null;
+                }
                 if !details {
                     for key in ["phone", "work_phone", "email", "email2", "email3"] {
                         if row.get(key).is_some() {

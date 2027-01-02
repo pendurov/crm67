@@ -589,6 +589,8 @@ with tempfile.TemporaryDirectory() as work:
         sync = call(api_keys,dict(name="V4",scopes=["crm:read","fields:write"]),status=201)
         # Exercise additional filter cases in a separate integration's quota.
         filter_key = call(api_keys,dict(name="Filters",scopes=["crm:read"]),status=201)
+        analytics=call(api_keys,dict(name="Analytics",scopes=["crm:read"]),status=201)
+        analytics_headers={"Authorization":"Bearer "+analytics["token"]}
         filter_headers = {"Authorization":"Bearer "+filter_key["token"]}
         sync_headers = {"Authorization":"Bearer "+sync["token"]}
         writer = call(api_keys, dict(name="Site",scopes=["leads:write"]),status=201)
@@ -665,6 +667,33 @@ with tempfile.TemporaryDirectory() as work:
         assert late["count"]>=1 and late["oldest_due_at"]==late["tasks"][0]["complete_till"]
         assert any(t["id"]==task and t["entity_id"]==deal and t["entity_type"]=="leads" and t["overdue_seconds"]>0 for t in late["tasks"])
         assert call("v4/today/stage_times?pipeline_id=1&"+period,**sync_headers)["_embedded"]["stages"]
+        def analytics_get(path,status=200):
+            return call("v4/opencrm/"+path,**analytics_headers,status=status)
+        empty=analytics_get("reaction?filter[pipeline_id][0]=1&filter[responsible_user_id][]=999999&"+period)
+        assert not empty["overdue_tasks"] and empty["total"]["leads"]==0 and empty["inbox"]==reaction["inbox"]
+        assert empty["work_hours"]["work_start"]=="09:30"
+        old=analytics_get("report?to=2025-03-01&pipeline_id=1&responsible_user_id=1,2")
+        assert old["period"]["from"]=="2025-01-31" and "deals" not in old
+        assert old["responsible_user_id"]==[1,2]
+        analytics_get("report?to=2025-02-30",400)
+        analytics_get("report?filter[pipeline_id][]=999999",404)
+        analytics_get("stage_times",404)
+        all_times=analytics_get("stage_times?pipeline_id=1")
+        assert all_times["from"] is None and all_times["to"] is None
+        assert all_times["work_hours"]==empty["work_hours"]
+        no_times=analytics_get("stage_times?pipeline_id=1&filter[responsible_user_id][]=999999&from=0&to=100")
+        assert no_times["from"]==0 and no_times["to"]==100
+        assert all(s["leads_now"]==0 and s["median_seconds"] is None for s in no_times["_embedded"]["stages"])
+        # A visit can begin before the selected second and end within it.
+        sample=int(sql(f"INSERT INTO deals(name,stage_id,owner_id,created_at) VALUES ('Boundary',{won},1,to_timestamp(1700000000)) RETURNING id","http_test"))
+        sql(f"""INSERT INTO deal_stage_history(deal_id,to_pipeline_id,to_stage_id,to_stage_name,user_id,created_at)
+          VALUES ({sample},1,1,'Start',1,to_timestamp(1700000000)),({sample},1,{won},'Won',1,to_timestamp(1700000061))""","http_test")
+        boundary=analytics_get("stage_times?pipeline_id=1&from=1700000061&to=1700000061")
+        by_stage={s["status_id"]:s for s in boundary["_embedded"]["stages"]}
+        assert by_stage[1]["entered_in_period"]==0 and by_stage[1]["passed_through"]==1
+        assert by_stage[1]["exits"]["won"]==1 and by_stage[1]["median_seconds"]==61
+        assert by_stage[won]["entered_in_period"]==1 and by_stage[won]["passed_through"]==0
+        sql(f"DELETE FROM deals WHERE id={sample}","http_test")
         feed_path=f"v4/today/communications?filter[lead_id]={deal}&limit=1"
         feed=call(feed_path,**sync_headers)
         assert feed["_embedded"]["communications"][0]["text"]=="More"

@@ -29,7 +29,7 @@
  UNION ALL SELECT owner_id,finished,CASE WHEN due IS NULL THEN 'done' WHEN finished<=due+interval '1 minute' THEN 'timely' ELSE 'late' END
  FROM task_dates WHERE NOT pending
  UNION ALL SELECT owner_id,now(),'overdue' FROM task_dates WHERE pending AND due<now()
- UNION ALL SELECT user_id,created_at,'ping' FROM moves WHERE human AND role='ping'
+ UNION ALL SELECT user_id,at_time,'ping' FROM followups
 ), totals AS (
  SELECT id,current_period,count(*) FILTER(WHERE action='ping') pings,count(*) FILTER(WHERE action='move') moves,
  count(*) FILTER(WHERE action='overdue') overdue,count(*) FILTER(WHERE action='message') messages,count(*) FILTER(WHERE action IN ('timely','late','done')) tasks_done,

@@ -19,10 +19,13 @@
  SELECT id,owner_id,grouping(id) by_user,grouping(owner_id) grand,count(*) n,
  percentile_cont(.5) WITHIN GROUP(ORDER BY seconds) median
  FROM delays GROUP BY GROUPING SETS ((id),(owner_id),())
+), followed AS (
+ SELECT deal_id,count(*) pings,count(*) FILTER(WHERE at_time>=lo AND at_time<hi) in_period
+ FROM followups CROSS JOIN bounds GROUP BY deal_id
 ), counted AS (
  SELECT owner_id id,max(owner) name,grouping(owner_id) grand,
  count(*) FILTER(WHERE fresh) leads,
- count(*) FILTER(WHERE kind='active' AND fresh) active_new,
+ count(*) FILTER(WHERE kind='active' AND NOT (outbound AND coalesce(sort_order<first_order,false))) not_base,
  count(*) FILTER(WHERE kind='active' AND outbound AND first_touch IS NULL) base_waiting,
  count(*) FILTER(WHERE kind='lost' AND closed) lost_period,
  count(*) FILTER(WHERE kind='won' AND prev_closed) won_period_prev,
@@ -30,17 +33,19 @@
  count(*) FILTER(WHERE kind='won' AND closed) won_period,
  count(*) FILTER(WHERE fresh AND kind='won') won,count(*) FILTER(WHERE fresh AND kind='lost') lost,
  count(*) FILTER(WHERE kind='active') open,count(*) FILTER(WHERE abandoned) abandoned,
- count(*) FILTER(WHERE fresh AND replied_at IS NOT NULL) replied,count(*) FILTER(WHERE fresh AND first_touch IS NOT NULL) touched,
+ count(*) FILTER(WHERE first_touch IS NOT NULL AND CASE WHEN (f->>'new')::bool THEN
+ replied_at IS NOT NULL OR kind='won' OR stage_role IN ('meeting','proposal','replied') ELSE replied_at>=lo AND replied_at<hi END) replied,count(*) FILTER(WHERE fresh AND first_touch IS NOT NULL) touched,
  count(*) FILTER(WHERE first_touch>=lo AND first_touch<hi) first_touches,
  count(*) FILTER(WHERE CASE WHEN (f->>'new')::bool THEN first_touch IS NOT NULL ELSE moves+sent+done>0 OR closed END) worked,
- count(*) FILTER(WHERE pings>0) followup_deals,coalesce(sum(pings),0) followups,
- count(*) FILTER(WHERE kind='active' AND overdue_count>0) late,coalesce(sum(price) FILTER(WHERE kind='active' AND overdue_count>0),0) late_sum,
- count(*) FILTER(WHERE kind='active' AND overdue_count>0 AND price>0) late_priced,
+ count(*) FILTER(WHERE CASE WHEN (f->>'new')::bool THEN pings ELSE in_period END>0) followup_deals,
+ coalesce(sum(CASE WHEN (f->>'new')::bool THEN pings ELSE in_period END),0) followups,
+ count(*) FILTER(WHERE kind='active' AND sort_order>=late_order) late,coalesce(sum(price) FILTER(WHERE kind='active' AND sort_order>=late_order),0) late_sum,
+ count(*) FILTER(WHERE kind='active' AND sort_order>=late_order AND price>0) late_priced,
  count(*) FILTER(WHERE kind='won' AND closed) cycle_count,
  percentile_cont(.5) WITHIN GROUP(ORDER BY extract(epoch FROM entered-created_at)/86400) FILTER(WHERE kind='won' AND closed) cycle_days_median,
  round(avg(price) FILTER(WHERE kind='won' AND closed AND price>0)) avg_check,count(*) FILTER(WHERE kind='won' AND closed AND price>0) avg_check_count,
  coalesce(sum(price) FILTER(WHERE kind='won' AND closed),0) revenue
- FROM facts CROSS JOIN bounds GROUP BY GROUPING SETS ((owner_id),())
+ FROM facts LEFT JOIN followed ON followed.deal_id=facts.id CROSS JOIN bounds GROUP BY GROUPING SETS ((owner_id),())
 ), reactions AS (
  SELECT owner_id,pipeline_id,grouping(owner_id) go,grouping(pipeline_id) gp,part,
  jsonb_build_object('leads',count(*),'touched',count(reaction),'not_touched',count(*)-count(reaction),
@@ -67,8 +72,8 @@
  round(leads::numeric/greatest(wd,1),1) leads_per_day,round(leads*5.0/greatest(wd,1),1) leads_per_week,
  round(leads*21.0/greatest(wd,1),1) leads_per_month,round(won*100.0/nullif(leads,0),1) won_pct,
  round(lost*100.0/nullif(leads,0),1) lost_pct,round((won+lost)*100.0/nullif(leads,0),1) closed_pct,
- round(abandoned*100.0/nullif(open,0),1) abandoned_pct,round(replied*100.0/nullif(worked,0),1) replied_pct,
- round(followup_deals*100.0/nullif(worked,0),1) followup_pct,false late_stages,
+ round(abandoned*100.0/nullif(not_base,0),1) abandoned_pct,round(replied*100.0/nullif(worked,0),1) replied_pct,
+ round(followup_deals*100.0/nullif(worked,0),1) followup_pct,EXISTS(SELECT FROM pipeline_rules WHERE late_order IS NOT NULL) late_stages,
  coalesce(parts->'all',blank) reaction_all,coalesce(parts->'working',blank) reaction_working,coalesce(parts->'off',blank) reaction_off
  FROM counted c CROSS JOIN bounds CROSS JOIN empty_reaction LEFT JOIN reaction_groups r ON gp=1 AND go=c.grand AND r.owner_id IS NOT DISTINCT FROM c.id
  LEFT JOIN replies a ON a.by_user=1 AND a.grand=c.grand AND a.owner_id IS NOT DISTINCT FROM c.id
@@ -122,8 +127,8 @@ SELECT jsonb_build_object(
  'deals',CASE WHEN (f->>'details')::boolean THEN ARRAY(SELECT jsonb_build_object('id',d.id,'name',d.name,'price',d.price,'pipeline_id',d.pipeline_id,'status_id',d.stage_id,
  'responsible_user_id',d.owner_id,'created_at',floor(extract(epoch FROM d.created_at)),'created_in_working_hours',d.working,
  'first_touch_at',floor(extract(epoch FROM d.first_touch)),'won',d.kind='won','lost',d.kind='lost','loss_reason',CASE WHEN d.kind='lost' THEN nullif(d.loss_reason,'') END,
- 'closed_at',CASE WHEN d.kind<>'active' THEN floor(extract(epoch FROM d.entered)) END,'followups',d.pings,
- 'reply_median_seconds',floor(.5+a.median),'replied',d.replied_at IS NOT NULL OR d.kind='won' OR coalesce(d.stage_role IN ('meeting','proposal','replied'),false),'has_open_task',d.has_task,'abandoned',d.abandoned,'idle_days',d.idle_days,'overdue_tasks',d.overdue_count) FROM facts d LEFT JOIN replies a ON a.by_user=0 AND a.id=d.id WHERE d.fresh ORDER BY d.id) END,
+ 'closed_at',CASE WHEN d.kind<>'active' THEN floor(extract(epoch FROM d.entered)) END,'followups',coalesce(fl.pings,0),
+ 'reply_median_seconds',floor(.5+a.median),'replied',d.replied_at IS NOT NULL OR d.kind='won' OR coalesce(d.stage_role IN ('meeting','proposal','replied'),false),'has_open_task',d.has_task,'abandoned',d.abandoned,'idle_days',d.idle_days,'overdue_tasks',d.overdue_count) FROM facts d LEFT JOIN followed fl ON fl.deal_id=d.id LEFT JOIN replies a ON a.by_user=0 AND a.id=d.id WHERE d.fresh ORDER BY d.id) END,
  'period',jsonb_build_object('working_days',wd),'scope',CASE WHEN (f->>'new')::bool THEN 'new' ELSE 'all' END,
  'pipeline_names',coalesce((SELECT jsonb_object_agg(id,name) FROM pipelines_data),'{}'),
  'outbound',coalesce((SELECT bool_and(outbound) FROM pipelines_data),false),

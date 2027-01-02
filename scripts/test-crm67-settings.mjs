@@ -31,7 +31,7 @@ try {
   await show('Данные', 'Переезд из другой CRM');
   const source = async label => {
     await page.getByLabel('Источник данных').click();
-    await page.getByText(label, { exact: true }).click();
+    await page.getByRole('option', { name: label, exact: true }).click();
   };
   await source('ОМА');
   await page.getByLabel('Адрес аккаунта ОМА').fill('https://invalid.example');
@@ -46,6 +46,35 @@ try {
   await hook.fill('https://invalid.example/rest/7/test/');
   await source('ОМА');
   await expect(page.getByLabel('Токен', { exact: true })).toHaveValue('');
+  // Only the remote wizard responses are simulated. The subsequent CSV transfer uses PostgreSQL.
+  const remote = {
+    id: 7, status: 'connected', accountName: 'Demo', accountUrl: 'https://invalid.example',
+    overview: { direct: true, pipelines: [], users: [] },
+    settings: { pipelines: [], loose: false, files: 'open', users: {} }, pipelines: [],
+  };
+  await page.route('**/api/migration/connect', r => r.fulfill({ json: remote }), { times: 1 });
+  await page.getByLabel('Адрес аккаунта ОМА').fill(remote.accountUrl);
+  await page.getByLabel('Токен', { exact: true }).fill('test-access-token');
+  await button('Подключиться').click();
+  const directory = page.getByRole('checkbox', { name: /Контакты и компании без сделок/ });
+  await expect(directory).not.toBeChecked();
+  await expect(button('Построить план')).toBeDisabled();
+  await directory.check();
+  await expect(page.getByText('без файлов', { exact: true })).toBeVisible();
+  await page.getByLabel('Файлы', { exact: true }).click();
+  await page.getByText('все', { exact: true }).click();
+  const settings = { pipelines: [], loose: true, files: 'all', users: {} };
+  await page.route('**/api/migration/settings', r => r.fulfill({ json: { ...remote, settings } }), { times: 1 });
+  const plan = { counts: { deals: 0, contacts: 1, companies: 1, notes: 0, tasks: 0, files: 1, fileBytes: 120 },
+    nameConflicts: [], unmappedUsers: [], mergeCount: 0, diskNeeded: 0, diskFree: 0 };
+  await page.route('**/api/migration/plan', r => r.fulfill({ json: { ...remote, settings, status: 'planned', plan } }), { times: 1 });
+  const saved = page.waitForRequest(r => r.url() === base + '/api/migration/settings');
+  await button('Построить план').click();
+  expect((await saved).postDataJSON()).toEqual(settings);
+  await expect(page.getByText(/Сделок 0, контактов 1, компаний 1, файлов 1/)).toBeVisible();
+  await expect(button('Перенести')).toBeEnabled();
+  await page.reload();
+  await show('Данные', 'Переезд из другой CRM');
   await source('Выгрузка ОМА (CSV)');
   await page.getByLabel('Файл выгрузки').setInputFiles('tests/fixtures/amo-csv/deals.csv');
   await button('Загрузить').click();
@@ -55,7 +84,7 @@ try {
   const report = await page.request.get(base + '/api/migration/report');
   expect((await report.json()).report.totals.deals).toBe(6);
   expect(errors).toEqual([]);
-  console.log('CRM 67 settings and CSV import OK');
+  console.log('CRM 67 settings, direct directory plan and CSV import OK');
 } catch (e) {
   if (page) console.error((await page.locator('body').innerText()).slice(-1200));
   throw e;

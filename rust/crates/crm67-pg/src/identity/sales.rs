@@ -24,6 +24,7 @@ fn can(user: &User, right: Right) -> bool {
     user.rights.iter().any(|r| r == right.code())
 }
 
+mod changes;
 mod search;
 #[derive(Default)]
 struct Selection<'a> {
@@ -195,7 +196,7 @@ impl Request {
         } else if count {
             "(to_jsonb(e)-'notes'-'duplicate_ok'-'merged_into')::text"
         } else if exact.is_some() {
-            "to_jsonb(e)::text"
+            "(to_jsonb(e)||jsonb_build_object('owner_name',(SELECT name FROM users WHERE id=e.owner_id)))::text"
         } else if kind == Kind::Deal {
             "jsonb_build_object('id',e.id,'name',e.name,'stage_id',e.stage_id,'price',e.price,'owner_id',e.owner_id)::text"
         } else {

@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 //! All identifiers are fixed here. Input values are bound, including partial updates.
 use super::*;
 use crm_core::sales_values as values;
@@ -275,11 +276,7 @@ impl Request {
                 .await?
         };
         self.fields(kind, saved, body.get("fields")).await?;
-        let event = if id.is_some() {
-            "Карточка изменена"
-        } else {
-            "Карточка создана"
-        };
+        let events = self.changes(kind, id.map(|_| &old), &row).await?;
         if kind == Kind::Deal {
             if run_rules && old["stage_id"] != row["stage_id"] {
                 let stage = positive(&row["stage_id"])?;
@@ -288,16 +285,16 @@ impl Request {
             if let Some(ids) = contacts {
                 self.replace_contacts(saved, ids).await?;
             }
-            query("INSERT INTO activity(deal_id,user_id,event) VALUES($1,$2,$3)")
+            query("INSERT INTO activity(deal_id,user_id,event) SELECT $1,$2,unnest($3::text[])")
                 .bind(saved)
                 .bind(actor)
-                .bind(event)
+                .bind(events)
                 .execute(&mut *self.tx)
                 .await?;
         } else {
             self.index_entity(kind, saved, &row).await?;
-            query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) VALUES($1,$2,$3,$4)")
-                .bind(label).bind(saved).bind(actor).bind(event).execute(&mut *self.tx).await?;
+            query("INSERT INTO entity_activity(entity_type,entity_id,user_id,event) SELECT $1,$2,$3,unnest($4::text[])")
+                .bind(label).bind(saved).bind(actor).bind(events).execute(&mut *self.tx).await?;
         }
         Ok(saved)
     }

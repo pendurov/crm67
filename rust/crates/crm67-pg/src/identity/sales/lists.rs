@@ -96,7 +96,8 @@ impl Request {
             SELECT r._kind,r.id,r.created_at FROM records r
             WHERE ($6 OR (NOT $4 AND owner_id=$5) OR EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id))
                 AND ($7='all' OR r._kind=$7) AND ($8='' OR coalesce(r.owner_id::text,'unassigned')=$8)
-                AND ($9='' OR strpos(crm67_lower(concat_ws(' ',r.name,r.phone,r.email,r.website,r.position)),crm67_lower($9))>0)
+                AND ($9='' OR strpos(crm67_lower(concat_ws(' ',r.name,r.phone,r.email,r.website,r.position,r.tags)),crm67_lower($9))>0
+                OR EXISTS(SELECT FROM custom_field_values cv JOIN custom_fields cf ON cf.id=cv.field_id WHERE cv.entity_id=r.id AND cf.entity_type=r._kind AND cf.api_only=0 AND strpos(crm67_lower(cv.value),crm67_lower($9))>0))
                 AND ($10='' OR EXISTS(SELECT FROM unnest(string_to_array(r.tags,',')) tag WHERE crm67_lower(trim(tag))=crm67_lower($10)))
                 AND ($11='' OR r.created_at>=crm67_due($11)) AND ($12='' OR r.created_at<crm67_due($12)+interval '1 day')
                 AND CASE $13 WHEN '' THEN true WHEN 'no_deals' THEN NOT EXISTS(SELECT FROM links l WHERE l.kind=r._kind AND l.entity=r.id)

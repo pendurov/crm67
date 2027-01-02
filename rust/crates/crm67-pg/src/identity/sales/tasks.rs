@@ -83,7 +83,7 @@ impl Request {
              page AS (SELECT id FROM selected ORDER BY id LIMIT $9 OFFSET $10)
              SELECT (SELECT count(*) FROM selected),coalesce(jsonb_agg(
                 (to_jsonb(t) || jsonb_build_object('checklist',coalesce(
-                (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.sort_order,c.id) FROM task_checklist_items c WHERE c.task_id=t.id),'[]'))) ORDER BY t.id),'[]')::text
+                (SELECT jsonb_agg(to_jsonb(c) || jsonb_build_object('done_by_name',u.name) ORDER BY c.sort_order,c.id) FROM task_checklist_items c LEFT JOIN users u ON u.id=c.done_by WHERE c.task_id=t.id),'[]'))) ORDER BY t.id),'[]')::text
              FROM tasks t JOIN page USING(id)")
             .bind(after).bind(exact).bind(pending).bind(all).bind(owners).bind(notes).bind(people).bind(pipes)
             .bind(i64::from(limit.clamp(1,200))).bind(offset).bind(filter_owners).bind(authors)
@@ -293,14 +293,22 @@ impl Request {
         for (k, v) in input {
             row[k] = v.clone()
         }
+        row["due_at"] = json!(plan.due);
+        row["duration_minutes"] = json!(plan.duration);
+        row["all_day"] = json!(i64::from(plan.all_day));
+        let rescheduled = id.is_some()
+            && ["due_at", "duration_minutes", "all_day"]
+                .iter()
+                .any(|k| row[*k] != old[*k]);
+        let reassigned = id.is_some() && row["owner_id"] != old["owner_id"];
         if id.is_some()
             && !admin
             && old["owner_id"] != me
-            && ["owner_id", "due_at", "duration_minutes", "all_day"]
-                .iter()
-                .any(|k| row[*k] != old[*k])
+            && (rescheduled
+                || reassigned
+                || (b["completed"] == false && !old["completed_at"].is_null()))
         {
-            return Err("Изменить срок может исполнитель или владелец".into());
+            return Err("Нет прав".into());
         }
         if id.is_none() || row["owner_id"] != old["owner_id"] {
             let owner = row["owner_id"].as_i64().ok_or("Укажите исполнителя")?;
@@ -373,9 +381,7 @@ impl Request {
         if let Some(v) = b.get("important") {
             row["important"] = json!(i64::from(v.as_bool().ok_or("Проверьте важность")?))
         }
-        row["due_at"] = json!(plan.due);
-        row["duration_minutes"] = json!(plan.duration);
-        row["all_day"] = json!(i64::from(plan.all_day));
+
         if b.get("attachment_ids").is_some()
             || id.is_none()
             || file_parent(&row) != file_parent(&old)
@@ -400,6 +406,38 @@ impl Request {
                 .fetch_one(&mut *req.tx)
                 .await?
         };
+        if let Some(deal) = row["deal_id"].as_i64() {
+            let mut events = Vec::new();
+            if rescheduled {
+                events.push("Срок задачи изменён".to_owned());
+            }
+            if reassigned {
+                let owner: String = query_scalar("SELECT name FROM users WHERE id=$1")
+                    .bind(row["owner_id"].as_i64())
+                    .fetch_one(&mut *req.tx)
+                    .await?;
+                events.push(format!("Исполнитель задачи: {owner}"));
+            }
+            if b["completed"] == true
+                && (old["completed_at"].is_null()
+                    || row["completion_result"] != old["completion_result"])
+            {
+                events.push(format!(
+                    "Задача выполнена: {}",
+                    row["completion_result"].as_str().unwrap_or_default()
+                ));
+            }
+            if !events.is_empty() {
+                query(
+                    "INSERT INTO activity(deal_id,user_id,event) SELECT $1,$2,unnest($3::text[])",
+                )
+                .bind(deal)
+                .bind(me)
+                .bind(events)
+                .execute(&mut *req.tx)
+                .await?;
+            }
+        }
         if !items.is_empty() {
             query("INSERT INTO task_checklist_items(task_id,text,sort_order,created_by) SELECT $1,label,n,$2 FROM unnest($3::text[]) WITH ORDINALITY AS entry(label,n)")
                 .bind(saved).bind(me).bind(items).execute(&mut *req.tx).await?;

@@ -182,6 +182,13 @@ impl Request {
         item["custom_fields"] = Value::Array(fields);
         item["attachments"] = self.files(kind, id).await?;
         let (events, n) = self.history_entries(kind, id, i64::MAX, 100).await?;
+        if kind == Kind::Deal {
+            let since:Option<String>=query_scalar("SELECT to_jsonb(created_at)::text FROM activity WHERE deal_id=$1 AND event LIKE 'Этап изменён:%' ORDER BY id DESC LIMIT 1").bind(id).fetch_optional(&mut *self.tx).await?;
+            item["stage_since"] = match since {
+                Some(s) => serde_json::from_str(&s)?,
+                None => item["created_at"].clone(),
+            };
+        }
         item["activity"] = json!(events);
         item["activity_total"] = json!(n);
         item["tasks"] = json!([]);

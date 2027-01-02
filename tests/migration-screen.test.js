@@ -510,7 +510,13 @@ test('прямой переезд в CRM 67 ограничивает выбор 
     const data = S.payloadOf(S.draftOf(j, CRM_USERS), j);
     assert.equal(data.loose, false);
     assert.equal(data.files, 'none');
-    assert.doesNotMatch(html(j), /Контакты и компании без сделок|Завести учётку|только открытых сделок/);
+    assert.match(html(j), /Контакты и компании без сделок/);
+    assert.match(html(j), /из невыбранных воронок/);
+    assert.doesNotMatch(html(j), /Завести учётку|только открытых сделок/);
+    const saved = { ...j, settings: { ...data, pipelines: [], loose: true } };
+    const draft = S.draftOf(saved, CRM_USERS);
+    assert.equal(draft.loose, true);
+    assert.deepEqual(S.payloadOf(draft, saved).pipelines, []);
     assert.match(html(null, { source }), /Подключение действует один час/);
   }
 });

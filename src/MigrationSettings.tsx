@@ -148,7 +148,7 @@ export function draftOf(job: MigrationJob, crmUsers: StaffMember[] = []): Draft 
       }),
     ),
     // у файла выгрузки контактов без сделок и файлов нет: сервер хранит loose: false, files: 'none'
-    loose: csv || overview?.direct ? false : fresh ? true : saved.loose,
+    loose: csv ? false : fresh ? !overview?.direct : saved.loose,
     files: csv || overview?.direct ? 'none' : (saved.files ?? 'open'),
     users: Object.fromEntries(
       (overview?.users ?? []).map(u => [u.id, userPick(saved.users?.[u.id], u, crmUsers, csv)]),
@@ -368,7 +368,7 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
       {!csv && (
         <p className="migration-hint">
           {t(
-            'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения и записи без сделок не входят. Подключение действует один час.',
+            'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения не переносятся. Подключение действует один час.',
           )}
         </p>
       )}
@@ -503,7 +503,7 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
           );
         })}
         {/* в выгрузке файлом каждая строка — сделка: контактов без сделок и файлов в ней нет */}
-        {!csv && !job.overview.direct && (
+        {!csv && (
           <li className="migration-pipeline">
             <label>
               <input
@@ -513,6 +513,7 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
                 onChange={e => ctl.setDraft(d => ({ ...d, loose: e.target.checked }))}
               />
               <strong>{t('Контакты и компании без сделок')}</strong>
+              {job.overview.direct && <small>{t('Будут загружены все остальные контакты и компании, в том числе из невыбранных воронок.')}</small>}
             </label>
           </li>
         )}

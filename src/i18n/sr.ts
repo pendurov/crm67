@@ -19,8 +19,7 @@ const sr: Record<string, string> = {
     'Proverite adresu. Prethodni prenos je koristio drugi amoCRM nalog',
   'Не удалось получить данные из другой CRM. Повторите попытку':
     'Preuzimanje podataka iz drugog CRM-a nije uspelo. Pokušajte ponovo',
-  'Обновить подключение':
-    'Obnovi vezu',
+  'Обновить подключение': 'Obnovi vezu',
   'Для новой выгрузки обновите подключение к {0}. Готовый план можно применить сразу.':
     'Za novo preuzimanje obnovite vezu sa {0}. Gotov plan možete odmah primeniti.',
   'Подключение истекло. Обновите подключение и повторите построение плана':
@@ -41,6 +40,18 @@ const sr: Record<string, string> = {
   'Не подключено': 'Nije povezano',
   Подключено: 'Povezano',
   'Подключите каналы в Helpteo': 'Povežite kanale u Helpteo',
+  Обращения: 'Upiti',
+  'Здесь появятся обращения клиентов из каналов Helpteo.': 'Ovde će se prikazati upiti klijenata sa Helpteo kanala.',
+  'Ведите переписку в сделках. Письма новых клиентов могут создавать заявки во «Входящих».':
+    'Čitajte i šaljite pisma u poslovima. Pisma novih klijenata mogu kreirati upite u prijemnom sandučetu.',
+  'Принимайте сообщения с сайта, из мессенджеров и социальных сетей в разделе «Обращения».':
+    'Primajte poruke sa sajta, iz aplikacija i sa društvenih mreža u odeljku Upiti.',
+  'Не удалось обновить подключение.': 'Veza nije ažurirana.',
+  'В 67hosting выберите ящик и разрешите передачу писем в эту CRM.':
+    'Izaberite sanduče na 67hosting i dozvolite prosleđivanje pisama u ovaj CRM.',
+  'Управление ящиками': 'Upravljanje sandučićima',
+  'Управление каналами': 'Upravljanje kanalima',
+  'Каналы Helpteo': 'Helpteo kanali',
   'Почта 67': 'Pošta 67',
   'Почта 67 · выберите ящик': 'Pošta 67 · izaberite sanduče',
   'Создавать заявки из писем новых клиентов': 'Kreirajte upite iz e-poruka novih klijenata',
@@ -2777,7 +2788,8 @@ const sr: Record<string, string> = {
   'Проверьте почту и роль новых сотрудников': 'Proverite imejl adrese i uloge novih zaposlenih',
   'Звонков в истории сделок: {0}': 'Pozivi u istoriji poslova: {0}',
   'Новых сотрудников в плане: {0}': 'Novi zaposleni u planu: {0}',
-  'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».': 'Kreirano naloga: {0}. Postavite lozinke u odeljku „Korisnici“.',
+  'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».':
+    'Kreirano naloga: {0}. Postavite lozinke u odeljku „Korisnici“.',
   'Email уже используется': 'Imejl se već koristi',
   'Enter — выбрать, запятая — добавить как есть': 'Enter — izaberi, zarez — dodaj kako je uneto',
   'Enter искать в разделе': 'Enter pretraga u odeljku',

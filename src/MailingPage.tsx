@@ -152,7 +152,7 @@ export default function MailingPage({ api, users, onBack, onError }: Props) {
       <div className="mailing-line">
         <div className="mailing-actions">
           <button type="button" className="btn btn-sm" disabled={busy} onClick={form || preview ? close : onBack}>
-            ← {form || preview ? t('Рассылки') : t('Диалоги')}
+            ← {form || preview ? t('Рассылки') : t('Обращения')}
           </button>
           <h2>{t('Рассылки')}</h2>
         </div>

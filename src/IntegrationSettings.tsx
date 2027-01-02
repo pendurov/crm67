@@ -30,7 +30,15 @@ const eventLabels: Record<string, string> = {
 // в форме общего вебхука — только общие события (src/webhook-events.ts); события мостика видны в списке у вебхука
 // подключения
 
-export default function IntegrationSettings({ onError, api }: { api: Api; onError: (error: unknown) => void }) {
+export default function IntegrationSettings({
+  onError,
+  api,
+  onOpen,
+}: {
+  onOpen: (section: 'helpteo' | 'mail67') => void;
+  api: Api;
+  onError: (error: unknown) => void;
+}) {
   const [keys, setKeys] = useState<IntegrationKey[]>([]),
     [hooks, setHooks] = useState<Webhook[]>([]),
     [deliveries, setDeliveries] = useState<WebhookDelivery[]>([]);
@@ -140,6 +148,14 @@ export default function IntegrationSettings({ onError, api }: { api: Api; onErro
         <div>
           <h2>{t('Интеграции')}</h2>
           <p>{t('Выберите, откуда принимать обращения и письма клиентов.')}</p>
+          <div className="integrations-form">
+            <button type="button" className="btn btn-sm" onClick={() => onOpen('helpteo')}>
+              Helpteo
+            </button>
+            <button type="button" className="btn btn-sm" onClick={() => onOpen('mail67')}>
+              {t('Почта 67')}
+            </button>
+          </div>
         </div>
       </div>
       {revealed && (

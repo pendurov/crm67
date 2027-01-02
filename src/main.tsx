@@ -1359,7 +1359,7 @@ function App() {
           ['important', Important, tr('Важные')],
           // «today» — отчёт «Мой день» одним щелчком, между «Важными» и «Поиском»
           ...(can(auth, 'reports.day') ? [['today', Sun, 'today']] : []),
-          ...(seesChats(auth) ? [['chats', Chat, tr('Диалоги')]] : []),
+          ...(seesChats(auth) ? [['chats', Chat, tr('Обращения')]] : []),
           ['lists', People, tr('База')],
         ]),
     // «Отчёты» — есть хоть одна вкладка по правам
@@ -3186,6 +3186,10 @@ function App() {
               {view === 'settings' && (
                 <SettingsPage
                   sectionRequest={settingsRequest}
+                  onHostedChange={async () => {
+                    const me = await api<CurrentUser>('/me');
+                    setAuth(old => (old?.id === me.id ? me : old));
+                  }}
                   notificationCount={notifications.length}
                   donateDue={donateDue}
                   onNotificationsChanged={loadNotifications}

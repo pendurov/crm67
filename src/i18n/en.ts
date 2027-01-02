@@ -18,8 +18,7 @@ const en: Record<string, string> = {
   'Проверьте адрес. Ранее перенос выполнялся из другого аккаунта amoCRM':
     'Check the address. Previous imports used a different amoCRM account',
   'Не удалось получить данные из другой CRM. Повторите попытку': 'Could not fetch data from the other CRM. Try again',
-  'Обновить подключение':
-    'Renew connection',
+  'Обновить подключение': 'Renew connection',
   'Для новой выгрузки обновите подключение к {0}. Готовый план можно применить сразу.':
     'To download new data, reconnect to {0}. You can apply an existing plan immediately.',
   'Подключение истекло. Обновите подключение и повторите построение плана':
@@ -40,6 +39,18 @@ const en: Record<string, string> = {
   'Не подключено': 'Not connected',
   Подключено: 'Connected',
   'Подключите каналы в Helpteo': 'Connect channels in Helpteo',
+  Обращения: 'Inquiries',
+  'Здесь появятся обращения клиентов из каналов Helpteo.': 'Inquiries from your Helpteo channels will appear here.',
+  'Ведите переписку в сделках. Письма новых клиентов могут создавать заявки во «Входящих».':
+    'Read and send emails in deals. Messages from new customers can create requests in the inbox.',
+  'Принимайте сообщения с сайта, из мессенджеров и социальных сетей в разделе «Обращения».':
+    'Receive website, messaging app and social media messages in Inquiries.',
+  'Не удалось обновить подключение.': 'Could not refresh the connection.',
+  'В 67hosting выберите ящик и разрешите передачу писем в эту CRM.':
+    'Select a mailbox in 67hosting and allow email sharing with this CRM.',
+  'Управление ящиками': 'Manage mailboxes',
+  'Управление каналами': 'Manage channels',
+  'Каналы Helpteo': 'Helpteo channels',
   'Почта 67': 'Mail 67',
   'Почта 67 · выберите ящик': 'Mail 67 · select a mailbox',
   'Создавать заявки из писем новых клиентов': 'Create requests from emails by new customers',
@@ -2786,7 +2797,8 @@ const en: Record<string, string> = {
   'Проверьте почту и роль новых сотрудников': 'Check email addresses and roles for new employees',
   'Звонков в истории сделок: {0}': 'Calls in deal history: {0}',
   'Новых сотрудников в плане: {0}': 'New employees in the plan: {0}',
-  'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».': 'Accounts created: {0}. Set passwords in Users.',
+  'Создано учётных записей: {0}. Задайте пароли в разделе «Пользователи».':
+    'Accounts created: {0}. Set passwords in Users.',
   'Email уже используется': 'The email is already in use',
   'Enter — выбрать, запятая — добавить как есть': 'Enter — select, comma — add as typed',
   'Enter искать в разделе': 'Enter search in section',

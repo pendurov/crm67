@@ -40,6 +40,8 @@ export function settingsSections(auth: Auth): SettingsSection[] {
     ['pipelines', t('Воронки и этапы'), 'deals'],
     ['fields', t('Поля'), 'deals'],
     ...allowed(pipelines, 'loss-reasons', t('Причины отказа'), 'deals'),
+    ...allowed(integrations, 'helpteo', 'Helpteo', null),
+    ...allowed(integrations, 'mail67', t('Почта 67'), null),
     ...allowed(integrations, 'message-templates', t('Шаблоны сообщений'), 'data'),
     ...allowed(integrations, 'auto-replies', t('Автоответы'), 'data'),
     ...allowed(integrations, 'integrations', t('Интеграции'), 'data'),

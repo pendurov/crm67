@@ -141,8 +141,6 @@ export default function CommsLinks({
   onReveal: (values: Secret[]) => void;
   onChanged?: () => void;
 }) {
-  const [selectedBox, setSelectedBox] = useState('');
-  const [hosted, setHosted] = useState<Hosted[]>([]);
   const [links, setLinks] = useState<BridgeLink[]>([]),
     [pipelines, setPipelines] = useState<Pipeline[]>([]),
     [users, setUsers] = useState<StaffMember[]>([]),
@@ -152,14 +150,12 @@ export default function CommsLinks({
     [ownChannels, setOwnChannels] = useState<Channel[]>([]),
     [busy, setBusy] = useState(false);
   const load = async () => {
-    const [newLinks, newPipelines, newUsers, services] = await Promise.all([
+    const [newLinks, newPipelines, newUsers] = await Promise.all([
       api<BridgeLink[]>('/integrations/links'),
       api<Pipeline[]>('/pipelines'),
       api<StaffMember[]>('/users'),
-      api<Hosted[]>('/integrations/hosted'),
     ]);
     setLinks(newLinks);
-    setHosted(services);
     // владелец личного ящика — сотрудник, гостю ящик не дают
     setUsers(assignable(newUsers));
     // все видимые воронки: архивная нужна, чтобы показать её у подключения; выбрать можно только рабочую
@@ -298,35 +294,8 @@ export default function CommsLinks({
         setForm(null);
       });
   };
-  const boxes = hosted.filter(s => s.provider === 'mail67');
-  const box = boxes.find(s => s.id === selectedBox) ?? boxes[0];
   return (
     <>
-      {boxes.length > 1 && (
-        <label>
-          {t('Почта 67 · выберите ящик')}
-          <Select className="field" value={box?.id ?? ''} onChange={event => setSelectedBox(event.target.value)}>
-            {boxes.map(b => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-                {b.state?.active ? ' · ' + t('Подключено') : ''}
-              </option>
-            ))}
-          </Select>
-        </label>
-      )}
-      {hosted
-        .filter(s => s.provider === 'helpteo' || s === box)
-        .map(service => (
-          <HostedForm
-            key={service.id + JSON.stringify(service.state)}
-            service={service}
-            users={users}
-            pipelines={pipelines.filter(p => !p.archived_at)}
-            busy={busy}
-            save={body => action(() => api('/integrations/hosted/' + service.id, { method: 'POST', body }))}
-          />
-        ))}
       <details className="integration-options">
         <summary>{t('Телефония и другие сервисы')}</summary>
         <section className="settings-card integrations-card">
@@ -627,109 +596,5 @@ export default function CommsLinks({
         </section>
       </details>
     </>
-  );
-}
-
-type Hosted = {
-  id: string;
-  provider: 'mail67' | 'helpteo';
-  name: string;
-  channels: Channel[];
-  state: null | {
-    active: boolean;
-    pipeline_id: number;
-    personal: boolean;
-    owner_id: number | null;
-    inbox_unknown: boolean;
-  };
-};
-function HostedForm({
-  service,
-  users,
-  pipelines,
-  busy,
-  save,
-}: {
-  service: Hosted;
-  users: StaffMember[];
-  pipelines: Pipeline[];
-  busy: boolean;
-  save: (body: Record<string, unknown>) => void;
-}) {
-  const { state, name, channels } = service;
-  const mail = service.provider === 'mail67';
-  const [pipeline, setPipeline] = useState(String(state?.pipeline_id ?? pipelines[0]?.id ?? ''));
-  const [owner, setOwner] = useState(String(state?.owner_id ?? ''));
-  const [inbox, setInbox] = useState(state?.inbox_unknown ?? true);
-  return (
-    <section className="settings-card integrations-card">
-      <div className="settings-card-title">
-        <div>
-          <h2>{mail ? t('Почта 67') : 'Helpteo'}</h2>
-          <p>{mail ? name : channels.map(c => c.title).join(' · ') || t('Подключите каналы в Helpteo')}</p>
-          <p>{state?.active ? t('Подключено') : t('Не подключено')}</p>
-        </div>
-      </div>
-      <form
-        className="integrations-form"
-        onSubmit={e => {
-          e.preventDefault();
-          save({
-            active: true,
-            pipeline_id: Number(pipeline),
-            personal: !!owner,
-            owner_id: owner ? Number(owner) : null,
-            inbox_unknown: inbox && !owner,
-          });
-        }}
-      >
-        <label>
-          {t('Воронка для обращений')}
-          <Select className="field" required value={pipeline} onChange={e => setPipeline(e.target.value)}>
-            <option value="">{t('Выберите воронку')}</option>
-            {pipelines.map(p => (
-              <option key={p.id} value={String(p.id)}>
-                {p.name}
-              </option>
-            ))}
-          </Select>
-        </label>
-        {mail && (
-          <>
-            <label>
-              {t('Кто может отправлять письма')}
-              <Select className="field" value={owner} onChange={e => setOwner(e.target.value)}>
-                <option value="">{t('Все, кто может писать клиентам')}</option>
-                {users.map(u => (
-                  <option key={u.id} value={String(u.id)}>
-                    {u.name}
-                  </option>
-                ))}
-              </Select>
-            </label>
-            {owner ? (
-              <p>{t('В CRM попадут только письма по сделкам. Их увидят сотрудники с доступом к переписке сделки.')}</p>
-            ) : (
-              <fieldset>
-                <label>
-                  <input className="check" type="checkbox" checked={inbox} onChange={e => setInbox(e.target.checked)} />
-                  {t('Создавать заявки из писем новых клиентов')}
-                </label>
-              </fieldset>
-            )}
-          </>
-        )}
-        <div>
-          <button className="btn btn-primary" type="submit" disabled={busy || (!mail && !channels.length)}>
-            {state?.active ? t('Сохранить') : t('Подключить')}
-          </button>
-          {state?.active && (
-            <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => save({ active: false })}>
-              {t('Отключить')}
-            </button>
-          )}
-        </div>
-      </form>
-    </section>
   );
 }

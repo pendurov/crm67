@@ -393,7 +393,7 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
     return <MailingPage api={api} users={users} onError={onError} onBack={() => setMailings(false)} />;
   return (
     <div className={'dialogs-page' + (current ? ' has-dialog' : '') + (current?.deal_id == null ? ' is-wide' : '')}>
-      <aside className="dialogs-list" aria-label={t('Диалоги')}>
+      <aside className="dialogs-list" aria-label={t('Обращения')}>
         <div className="dialogs-filters">
           <input
             type="search"
@@ -431,9 +431,14 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
           {(canConfigureChannels(auth) || canManageMailings(auth)) && (
             <div className="dialogs-actions">
               {canConfigureChannels(auth) && (
-                <a className="btn btn-sm" href="/settings#integrations" onClick={followIntegrationsLink}>
-                  {t('Настроить каналы')}
-                </a>
+                <>
+                  <a className="btn btn-sm" href="/settings#helpteo" onClick={followIntegrationsLink}>
+                    Helpteo
+                  </a>
+                  <a className="btn btn-sm" href="/settings#mail67" onClick={followIntegrationsLink}>
+                    {t('Почта 67')}
+                  </a>
+                </>
               )}
               {canManageMailings(auth) && (
                 <button type="button" className="btn btn-sm" onClick={() => setMailings(true)}>
@@ -486,7 +491,7 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
         {ready && !items.length && q.length !== 1 && (
           <p className="dialogs-note">
             {tab === 'all' && !q && canConfigureChannels(auth)
-              ? t('Здесь появятся новые сообщения и загруженная история.')
+              ? t('Здесь появятся обращения клиентов из каналов Helpteo.')
               : tab === 'all' && !channel && !q
                 ? t('Переписки пока нет')
                 : t('Таких диалогов нет')}
@@ -506,7 +511,7 @@ export default function DialogsPage({ api, auth, users, onOpenDeal, onOpenLead, 
       >
         {current && (
           <button className="btn dialogs-back" type="button" onClick={() => setSelected(null)}>
-            ← {t('Диалоги')}
+            ← {t('Обращения')}
           </button>
         )}
         {!current && <p className="dialogs-note">{t('Выберите диалог слева')}</p>}

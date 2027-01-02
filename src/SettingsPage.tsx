@@ -34,6 +34,7 @@ type Props = SettingsProps & {
   notificationCount?: number;
   donateDue?: boolean;
   onNotificationsChanged: () => void;
+  onHostedChange: () => Promise<void>;
   sectionRequest?: { section: string } | null;
 };
 import { LANGS, setLang, t } from './i18n.ts';
@@ -46,6 +47,7 @@ import { Menu, Add, Logout, ChevronRight, Telegram } from './icons.tsx';
 import TrashDeals from './TrashDeals.tsx';
 import UserSettings from './UserSettings.tsx';
 import RolesSettings from './RolesSettings.tsx';
+import HostedSettings from './HostedSettings.tsx';
 import IntegrationSettings from './IntegrationSettings.tsx';
 import KeysSettings from './KeysSettings.tsx';
 import { ReminderSettings } from './Reminders.tsx';
@@ -97,6 +99,7 @@ export default function SettingsPage({
   notificationCount = 0,
   donateDue = false,
   onNotificationsChanged,
+  onHostedChange,
   sectionRequest,
 }: Props) {
   // есть уведомления — настройки открываются на них
@@ -115,6 +118,18 @@ export default function SettingsPage({
   const [section, setSection] = useState(sectionRequest?.section || hashSection() || alertSection() || 'general');
   // уведомления пришли позже, чем открылись настройки, а раздел ещё никто не выбирал — показать их
   const [picked, setPicked] = useState(!!sectionRequest?.section || !!hashSection());
+  const followSection = useEffectEvent(() => {
+    const next = hashSection();
+    if (next) {
+      setPicked(true);
+      setSection(next);
+    }
+  });
+  useEffect(() => {
+    const follow = () => followSection();
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
   // открыли по адресу с якорем блока (/settings#custom-skin) — прокрутить к нему один раз при открытии экрана
   const scrollToHash = useEffectEvent(() => {
     if (location.hash === `#${CUSTOM_SKIN_ANCHOR}` && !isGuestAuth(auth)) scrollToSettingsAnchor(CUSTOM_SKIN_ANCHOR);
@@ -475,8 +490,26 @@ export default function SettingsPage({
             <AutoReplySettings api={api} onError={onError} />
           </Suspense>
         )}
+        {(shown === 'helpteo' || shown === 'mail67') && can(auth, 'settings.integrations') && (
+          <HostedSettings
+            key={shown}
+            provider={shown}
+            api={api}
+            onError={onError}
+            users={users}
+            pipelines={pipelines}
+            onRefresh={onHostedChange}
+          />
+        )}
         {shown === 'integrations' && can(auth, 'settings.integrations') && (
-          <IntegrationSettings api={api} onError={onError} />
+          <IntegrationSettings
+            api={api}
+            onError={onError}
+            onOpen={key => {
+              setPicked(true);
+              setSection(key);
+            }}
+          />
         )}
         {shown === 'migration' && isOwnerAuth(auth) && (
           <MigrationSettings api={api} users={users} onError={onError} onRefresh={onRefresh} />

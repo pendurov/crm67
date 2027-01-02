@@ -1,5 +1,6 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-02.
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 
 // Only for the disposable, socket-only cluster created by the comparison script.
@@ -10,6 +11,23 @@ export function postgresFixture(env) {
   const name = 'case_' + randomUUID().replaceAll('-', '');
   execFileSync('createdb', [name], { env });
   env.CRM67_DATABASE_URL = `postgres://crm67_test@localhost/${name}?host=${env.PGHOST}`;
+  if (env.TODAY_CRM_SQL_TRACE) {
+    execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-d', name], {
+      env,
+      input: `ALTER DATABASE ${name} SET session_preload_libraries='auto_explain';
+       ALTER DATABASE ${name} SET auto_explain.log_min_duration=0;
+       ALTER DATABASE ${name} SET auto_explain.log_format='json';`,
+    });
+  }
+  function plans() {
+    const log = readFileSync(env.PGHOST + '/plans.json', 'utf8');
+    return log
+      .split('\n')
+      .slice(0, -1)
+      .map(line => JSON.parse(line))
+      .filter(row => row.dbname === name && row.message?.includes('plan:\n'))
+      .map(row => JSON.parse(row.message.split('plan:\n')[1]));
+  }
   function prepare(sql) {
     let scalar = false;
     function query(values, write = false) {
@@ -58,5 +76,5 @@ export function postgresFixture(env) {
       },
     };
   }
-  return { prepare };
+  return { prepare, plans };
 }

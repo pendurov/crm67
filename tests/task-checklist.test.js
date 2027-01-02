@@ -1,3 +1,5 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+import { setTimeout } from 'node:timers';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cookieClient, openServer } from './api-harness.mjs';
@@ -174,10 +176,31 @@ test('today CRM: чек-лист задачи', async t => {
 
     await t.test('счётчик пунктов для списков', async () => {
       let row;
+      const start = db.plans?.().length;
       const queries = await trace.during(async () => {
         row = (await request('/tasks?state=all')).find(item => item.id === task.id);
       });
       assert.deepEqual([row.checklist_total, row.checklist_done], [2, 2]);
+      if (db.plans) {
+        // PostgreSQL logs the executed plan. Wait for the collector, which runs in a separate process.
+        const nodes = p => [p, ...(p.Plans ?? []).flatMap(nodes)];
+        for (let attempt = 0; attempt < 50; attempt++) {
+          const scans = db
+            .plans()
+            .slice(start)
+            .flatMap(p => nodes(p.Plan))
+            .filter(n => n['Relation Name'] === 'task_checklist_items');
+          if (scans.length) {
+            assert.ok(
+              scans.every(n => /Index|Bitmap/.test(n['Node Type'])),
+              JSON.stringify(scans),
+            );
+            return;
+          }
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        assert.fail('Нет плана чтения task_checklist_items');
+      }
       const plans = queries.filter(sql => /\btask_checklist_items\b/.test(sql)).map(sql => planOf(db, sql));
       assert.ok(plans.length, 'счётчик не запрашивали');
       for (const plan of plans)

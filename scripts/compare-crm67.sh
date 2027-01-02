@@ -28,6 +28,12 @@ unset PGHOSTADDR PGSERVICE PGOPTIONS CRM67_OWNER_EMAIL CRM67_OWNER_PASSWORD_FILE
 unset UPLOAD_DIR COOKIE_SECURE CRM67_IDLE_RULES
 export PGHOST="$tmp" PGUSER=crm67_test PGPORT=5432 PGDATABASE=postgres
 initdb -U "$PGUSER" -A trust -E UTF8 --no-locale -D "$tmp/db" >/dev/null
+cat >>"$tmp/db/postgresql.conf" <<EOF
+logging_collector = on
+log_destination = 'jsonlog'
+log_directory = '$tmp'
+log_filename = 'plans.log'
+EOF
 pg_ctl -D "$tmp/db" -o "-h '' -k $tmp -p $PGPORT" -l "$tmp/server.log" -w start >/dev/null
 cases=("$@")
 if (( ! $# )); then

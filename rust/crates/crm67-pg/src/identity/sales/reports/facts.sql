@@ -24,7 +24,7 @@ WITH params AS (
  AND to_char(d.created_at AT TIME ZONE 'Europe/Moscow','HH24:MI')>=f->'settings'->>'work_start'
  AND to_char(d.created_at AT TIME ZONE 'Europe/Moscow','HH24:MI')<f->'settings'->>'work_end') working
  FROM deals d JOIN stage_rules s ON s.id=d.stage_id JOIN pipeline_rules r ON r.pipeline_id=s.pipeline_id LEFT JOIN users u ON u.id=d.owner_id CROSS JOIN bounds
- WHERE d.deleted_at IS NULL AND s.pipeline_id=ANY($3::bigint[]) AND ($4::bigint[] IS NULL OR d.owner_id=ANY($4))
+ WHERE d.deleted_at IS NULL AND s.pipeline_id=ANY($3::bigint[]) AND ((f->>'compare')::bool OR $4::bigint[] IS NULL OR d.owner_id=ANY($4))
  AND (NOT (f->>'new')::bool OR d.created_at>=lo AND d.created_at<hi)
 ), moves AS (
  SELECT h.deal_id,h.created_at,h.to_stage_id,h.user_id,h.from_stage_id,r.role,r.kind target_kind,r.sort_order target_order,

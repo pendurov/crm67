@@ -72,7 +72,7 @@ impl Request {
         if !arg("abandon_days").is_empty() {
             settings["abandon_days"] = json!(number(arg("abandon_days"))?.min(365))
         }
-        let input = json!({"settings":settings,"new":tab=="reaction"||tab=="report"&&arg("scope")!="all","offset":0,"limit":50,"mode":"both","details":arg("with").split(',').any(|v| v.trim()=="deals")});
+        let input = json!({"settings":settings,"compare":tab=="compare","new":tab=="reaction"||tab=="report"&&arg("scope")!="all","offset":0,"limit":50,"mode":"both","details":arg("with").split(',').any(|v| v.trim()=="deals")});
         let part = match tab {
             "compare" => include_str!("../reports/compare.sql"),
             "report" => include_str!("../reports/rop.sql"),

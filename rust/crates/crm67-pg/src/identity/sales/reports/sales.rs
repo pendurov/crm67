@@ -51,7 +51,7 @@ impl Request {
             people = Some(ids)
         }
         let options = self.report_rules(&pipes).await?;
-        let mut filters = json!({"settings":options,"new":get("scope")=="new","mode":"both","offset":0,"limit":50});
+        let mut filters = json!({"settings":options,"compare":tab=="compare","new":get("scope")=="new","mode":"both","offset":0,"limit":50});
         if let Some(page) = page {
             for k in ["mode", "list", "reason"] {
                 if let Some(v) = page.get(k) {

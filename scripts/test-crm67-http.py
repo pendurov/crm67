@@ -705,6 +705,14 @@ with tempfile.TemporaryDirectory() as work:
         assert not row["has_open_task"] and not row["abandoned"] and row["replied"]
         assert report_sample["total"]["reply_count"]==1 and report_sample["total"]["reply_median_min"]==2
         assert len(report_sample["total"]["reaction_all"]["buckets"])==6
+        # Credit the actual employee even when the owner filter excludes the deal owner.
+        sql(f"""INSERT INTO deal_communications(deal_id,user_id,kind,direction,body,created_at)
+          VALUES ({sample},{uid},'email','outgoing','Follow-up','2023-11-14 22:16:00')""","http_test")
+        attributed=analytics_get(f"report/compare?pipeline_id=1&filter[responsible_user_id][]={uid}&from=2023-11-15&to=2023-11-15")
+        assert [m["id"] for m in attributed["managers"]]==[uid],attributed
+        activity=attributed["managers"][0]["values"]
+        assert activity["messages"]=={"v":1,"prev":0} and activity["won"]["v"]==0,activity
+        assert activity["overdue"]["prev"] is None
         sql(f"DELETE FROM deals WHERE id={sample}","http_test")
         feed_path=f"v4/today/communications?filter[lead_id]={deal}&limit=1"
         feed=call(feed_path,**sync_headers)

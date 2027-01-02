@@ -68,6 +68,35 @@ fn limit(key: &str) -> usize {
 
 impl Accounts {
     /// Browser-only create or patch. Omitted properties are never cleared.
+    pub async fn reuse_company(&self, h: &HeaderMap, b: &Value) -> Result<(bool, Value)> {
+        if h.contains_key(http::header::AUTHORIZATION) {
+            return Err("Нет прав".into());
+        }
+        let route = Declaration::need(&[CONTACTS_CREATE]).with_handler(());
+        let mut r = self
+            .request(h, &Method::POST, "/api/companies", "local", &route)
+            .await?;
+        let u = r.user().ok_or("Нет прав")?;
+        let me = u.id;
+        let base = can(u, SECTION_BASE);
+        let name = clean(&b["name"], 255)?;
+        query("SELECT pg_advisory_xact_lock(hashtextextended(crm67_lower($1),67))")
+            .bind(name)
+            .execute(&mut *r.tx)
+            .await?;
+        let existing:Option<(i64,String)>=query_as("SELECT id,name FROM companies WHERE deleted_at IS NULL AND crm67_lower(name)=crm67_lower($1) AND ($2 OR owner_id=$3) ORDER BY id LIMIT 1").bind(name).bind(base).bind(me).fetch_optional(&mut *r.tx).await?;
+        if let Some((id, name)) = existing {
+            return Ok((false, json!({"id":id,"name":name,"existing":true})));
+        }
+        let mut input = b.clone();
+        input
+            .as_object_mut()
+            .ok_or("Проверьте компанию")?
+            .remove("reuse");
+        let id = r.save(Kind::Company, None, &input).await?;
+        r.tx.commit().await?;
+        Ok((true, json!({"id":id,"name":name})))
+    }
     pub async fn save_sales(
         &self,
         h: &HeaderMap,

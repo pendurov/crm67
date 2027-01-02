@@ -65,6 +65,33 @@ impl Request {
             }
         }
         let mut sql = include_str!("facts.sql").to_string();
+        if let Some(drill) = q.get("drill") {
+            let parts = drill.split('.').collect::<Vec<_>>();
+            let ["funnel", metric @ ("now" | "reached"), stage] = parts.as_slice() else {
+                return Err(BAD.into());
+            };
+            if tab != "rop" {
+                return Err(BAD.into());
+            }
+            filters["drill"] = json!(drill);
+            filters["metric"] = json!(metric);
+            filters["stage"] = json!(stage.parse::<i64>().map_err(|_| BAD)?);
+            sql.push_str(include_str!("drill.sql"));
+            let raw: String = query_scalar(&sql)
+                .bind(from)
+                .bind(to)
+                .bind(pipes)
+                .bind(people)
+                .bind(filters.to_string())
+                .fetch_optional(&mut *self.tx)
+                .await?
+                .ok_or(BAD)?;
+            let mut result = serde_json::from_str(&raw)?;
+            if !details {
+                mask(&mut result);
+            }
+            return Ok(result);
+        }
         sql.push_str(match tab {
             "control" => include_str!("control.sql"),
             "compare" => include_str!("compare.sql"),

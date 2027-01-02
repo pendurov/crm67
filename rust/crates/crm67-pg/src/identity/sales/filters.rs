@@ -61,7 +61,7 @@ pub(super) fn compile(q: &Params, u: &User) -> Result<(String, String)> {
         ("source", "e.source"),
         (
             "search",
-            "concat_ws(' ',e.name,e.source,e.tags,e.id,c.name,co.name,c.phone,c.email,co.phone,co.email)",
+            "concat_ws(' ',e.name,e.source,e.tags,e.id,c.name,co.name,c.phone,c.email,co.phone,co.email,(SELECT string_agg(cc.name,' ') FROM deal_contacts dc JOIN contacts cc ON cc.id=dc.contact_id AND cc.deleted_at IS NULL WHERE dc.deal_id=e.id))",
         ),
     ] {
         if f[k].as_str().is_some_and(|s| !s.trim().is_empty()) {

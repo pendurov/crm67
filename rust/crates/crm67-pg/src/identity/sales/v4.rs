@@ -257,7 +257,7 @@ impl Request {
             }
             [area, "tags"] => {
                 let (table, _) = kind(area)?.names();
-                let raw:Vec<String>=query_scalar(&format!("SELECT min(trim(tag)) FROM {table} CROSS JOIN LATERAL unnest(string_to_array(tags,',')) tag WHERE deleted_at IS NULL AND trim(tag)<>'' AND strpos(crm67_lower(tag),crm67_lower($1))>0 GROUP BY crm67_lower(trim(tag)) ORDER BY 1")).bind(arg("query")).fetch_all(&mut *self.tx).await?;
+                let raw:Vec<String>=query_scalar(&format!("SELECT min(trim(tag)) FROM {table} CROSS JOIN LATERAL unnest(string_to_array(tags,',')) tag WHERE deleted_at IS NULL AND trim(tag)<>'' AND strpos(crm67_lower(tag),crm67_lower($1))>0 GROUP BY crm67_lower(trim(tag)) ORDER BY min(trim(tag)) COLLATE \"ru-x-icu\"")).bind(arg("query")).fetch_all(&mut *self.tx).await?;
                 return Ok(dictionary(
                     "tags",
                     raw.iter()

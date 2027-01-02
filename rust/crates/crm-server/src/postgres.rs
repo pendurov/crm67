@@ -1245,7 +1245,7 @@ async fn dispatch(
                         "companies" => Kind::Company,
                         _ => Kind::Contact,
                     };
-                    return Ok(ok(db.trash_action(h, kind, id, true).await?));
+                    return Ok(ok(db.trash_action(h, kind, id, true, None).await?));
                 }
                 return Ok(ok(json!({"ok":true})));
             }
@@ -1307,6 +1307,9 @@ async fn dispatch(
                 return Ok(ok(req.reminder(resource == "me/donate-reminder").await?));
             }
             "report-rows" => return Ok(ok(req.report_rows(q).await?)),
+            "reports" if !q.contains_key("tab") => {
+                return Ok(ok(req.sales_report(q, "rop", None).await?));
+            }
             "reports/compare" => return Ok(ok(req.sales_report(q, "compare", None).await?)),
             "reports"
                 if q.get("tab")
@@ -1430,6 +1433,10 @@ async fn dispatch(
     }
     drop(req);
     if (m == Method::POST && id.is_none()) || (m == Method::PATCH && id.is_some()) {
+        if kind == Some(Kind::Company) && id.is_none() && b["reuse"] == true {
+            let (created, company) = db.reuse_company(h, b).await?;
+            return Ok(reply(if created { 201 } else { 200 }, company));
+        }
         let (saved, undo) = if let Some(kind) = kind {
             db.save_sales_action(h, kind, id, b).await?
         } else {
@@ -1479,7 +1486,9 @@ async fn dispatch(
     if m == Method::DELETE
         && let (Some(k), Some(n)) = (kind, id)
     {
-        return Ok(ok(db.trash_action(h, k, n, false).await?));
+        return Ok(ok(db
+            .trash_action(h, k, n, false, Some(field("reason")))
+            .await?));
     }
     if m == Method::DELETE && kind.is_none() && id.is_some() {
         let (_, undo) = db.save_task_action(h, id, &json!({"deleted":true})).await?;

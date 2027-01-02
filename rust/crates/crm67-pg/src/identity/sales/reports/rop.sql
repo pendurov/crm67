@@ -83,7 +83,7 @@
 ), stages_data AS (
  SELECT id,name,pipeline_id,kind,sort_order,role FROM stage_rules
 ), reached AS (
- SELECT m.to_stage_id id,count(DISTINCT m.deal_id) reached FROM moves m JOIN selected d ON d.id=m.deal_id WHERE d.fresh GROUP BY m.to_stage_id
+ SELECT m.to_stage_id id,count(DISTINCT m.deal_id) reached FROM moves m CROSS JOIN bounds WHERE (f->>'new')::bool OR (m.created_at>=lo AND m.created_at<hi) GROUP BY m.to_stage_id
 ), visits AS (
  SELECT to_stage_id id,extract(epoch FROM lead(created_at) OVER(PARTITION BY deal_id ORDER BY created_at,to_stage_id)-created_at)/86400 days FROM moves
 ), times AS (

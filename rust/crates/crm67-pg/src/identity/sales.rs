@@ -192,7 +192,13 @@ impl Request {
         } else if deleted {
             "jsonb_build_object('id',e.id,'name',e.name,'deleted_at',e.deleted_at)::text"
         } else if count && kind == Kind::Deal {
-            "(to_jsonb(e)||jsonb_build_object('pipeline_id',st.pipeline_id,'stage_name',st.name,'stage_kind',st.kind,'stage_color',st.color,'pipeline_name',p.name,'owner_name',u.name))::text"
+            "(to_jsonb(e)||jsonb_build_object('pipeline_id',st.pipeline_id,'stage_name',st.name,'stage_kind',st.kind,'stage_color',st.color,'pipeline_name',p.name,'owner_name',u.name,
+              'contact_name',c.name,'company_name',co.name,
+              'contact_names',(SELECT string_agg(cc.name,' ' ORDER BY dc.created_at,dc.contact_id) FROM deal_contacts dc JOIN contacts cc ON cc.id=dc.contact_id AND cc.deleted_at IS NULL WHERE dc.deal_id=e.id),
+              'contact_count',(SELECT count(*) FROM deal_contacts dc JOIN contacts cc ON cc.id=dc.contact_id AND cc.deleted_at IS NULL WHERE dc.deal_id=e.id),
+              'custom_values',CASE WHEN $11 THEN coalesce((SELECT jsonb_object_agg(cv.field_id,cv.value)::text FROM custom_field_values cv JOIN custom_fields cf ON cf.id=cv.field_id AND cf.entity_type='deal' AND cf.api_only=0 WHERE cv.entity_id=e.id),'{}') ELSE '{}' END,
+              'last_communication_kind',CASE WHEN $12 THEN (SELECT m.kind FROM deal_communications m WHERE m.deal_id=e.id ORDER BY m.id DESC LIMIT 1) END,
+              'last_communication_text',CASE WHEN $12 THEN (SELECT left(coalesce(nullif(m.subject,''),m.body),160) FROM deal_communications m WHERE m.deal_id=e.id ORDER BY m.id DESC LIMIT 1) END))::text"
         } else if count {
             "(to_jsonb(e)-'notes'-'duplicate_ok'-'merged_into')::text"
         } else if exact.is_some() {
@@ -246,9 +252,9 @@ impl Request {
                     "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3,e.tags)"
                 }
             };
-            let expression = if can(user, SECTION_BASE) && kind != Kind::Deal {
+            let expression = if can(user, SECTION_BASE) || kind == Kind::Deal {
                 format!(
-                    "concat_ws(' ',{expression},(SELECT string_agg(cv.value,' ') FROM custom_field_values cv JOIN custom_fields cf ON cf.id=cv.field_id WHERE cv.entity_id=e.id AND cf.entity_type='{name}'))"
+                    "concat_ws(' ',{expression},(SELECT string_agg(cv.value,' ') FROM custom_field_values cv JOIN custom_fields cf ON cf.id=cv.field_id WHERE cv.entity_id=e.id AND cf.entity_type='{name}' AND cf.api_only=0))"
                 )
             } else {
                 expression.to_owned()
@@ -269,7 +275,7 @@ impl Request {
         };
         let sql = format!(
             "WITH visible AS {materialize} (SELECT {projection} FROM deals d {join} WHERE d.deleted_at {deals_live} {owners}),
-            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text,$10::text)
+            types AS (SELECT $1::bigint[], $2::bigint[], $3::bigint,$7::bigint,$8::bigint,$9::text,$10::text,$11::boolean,$12::boolean)
             SELECT {fields},{total} FROM {source} e {extra} WHERE {range} AND e.deleted_at {live} AND {predicate} {constraints}
             ORDER BY {order} LIMIT $5 OFFSET $6"
         );
@@ -284,6 +290,8 @@ impl Request {
             .bind(stage)
             .bind(search)
             .bind(doc)
+            .bind(details)
+            .bind(notes)
             .fetch_all(&mut *self.tx)
             .await?;
         let n = raw.first().map_or(0, |r| r.1);
@@ -301,6 +309,8 @@ impl Request {
                         "name",
                         "company_name",
                         "contact_name",
+                        "contact_names",
+                        "last_communication_text",
                         "first_name",
                         "last_name",
                         "notes",
@@ -355,6 +365,11 @@ impl Request {
                 .collect(),
         );
         if kind == Kind::Deal {
+            let mut custom_values = json!({});
+            for field in row["fields"].as_array().into_iter().flatten() {
+                custom_values[field["id"].to_string()] = field["value"].clone();
+            }
+            row["custom_values"] = json!(custom_values.to_string());
             let contacts: Vec<i64> = query_scalar(
                 "SELECT c.id FROM deal_contacts l JOIN contacts c ON c.id=l.contact_id
                 WHERE l.deal_id=$1 AND c.deleted_at IS NULL ORDER BY (c.id=(SELECT contact_id FROM deals WHERE id=$1)) DESC,l.created_at,c.id",
@@ -490,7 +505,9 @@ impl Accounts {
         id: i64,
         restore: bool,
     ) -> Result<()> {
-        self.trash_action(h, kind, id, restore).await.map(|_| ())
+        self.trash_action(h, kind, id, restore, None)
+            .await
+            .map(|_| ())
     }
     pub async fn trash_action(
         &self,
@@ -498,6 +515,7 @@ impl Accounts {
         kind: Kind,
         id: i64,
         restore: bool,
+        reason: Option<&str>,
     ) -> Result<Value> {
         if h.contains_key(http::header::AUTHORIZATION) {
             return Err("Нет прав".into());
@@ -518,7 +536,30 @@ impl Accounts {
         let mut r = self
             .request(h, &method, &format!("/api/{table}"), "local", &route)
             .await?;
+        r.user().ok_or("Нет прав")?;
+        if !restore {
+            r.require_visible(kind, id).await?;
+        }
         let before = r.watch(table, id).await?;
+        if kind == Kind::Deal
+            && !restore
+            && let Some(reason) = reason
+        {
+            let reason = reason.trim();
+            if reason.is_empty() || reason == "Без причины" || reason.encode_utf16().count() > 255
+            {
+                return Err("Укажите причину закрытия".into());
+            }
+            query("SELECT set_config('crm67.actor',$1,true)")
+                .bind(r.user().ok_or("Нет прав")?.id.to_string())
+                .execute(&mut *r.tx)
+                .await?;
+            query("UPDATE deals SET loss_reason=$1 WHERE id=$2")
+                .bind(reason)
+                .bind(id)
+                .execute(&mut *r.tx)
+                .await?;
+        }
         r.trash_record(kind, id, restore).await?;
         let undo = r
             .single_undo(

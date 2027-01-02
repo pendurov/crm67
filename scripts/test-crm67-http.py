@@ -346,7 +346,7 @@ with tempfile.TemporaryDirectory() as work:
         call(f"tasks/{task}/restore", {})
         assert call("tasks")[0]["id"] == task
         assert call("search?q=sale")["totals"]["deals"] == 1
-        call(f"deals/{deal}", method="DELETE")
+        call(f"deals/{deal}", dict(reason="Not a fit"), method="DELETE")
         assert not call("deals")
         assert call("trash/deals")[0]["id"] == deal
         call(f"deals/{deal}/restore", {})
@@ -1430,7 +1430,7 @@ with tempfile.TemporaryDirectory() as work:
         assert call(f"deals/{a}")["tags"]=="" and call(f"deals/{b}")["tags"]=="later"
         revert(batch,410)
         call("undo/invalid",{},status=400)
-        deleted=call(f"deals/{a}",method="DELETE")
+        deleted=call(f"deals/{a}",dict(reason="Not a fit"),method="DELETE")
         assert revert(deleted)["restored"]==1
         assert call(f"deals/{a}")["name"]=="Undo A"
         position=call(f"deals/{a}/position",dict(board_position=4.5),"PUT")

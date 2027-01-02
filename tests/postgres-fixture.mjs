@@ -37,7 +37,7 @@ export function postgresFixture(env) {
         .trim()
         .replace(/;$/, '')
         .replaceAll("datetime('now',?)", "to_char((now()+?::interval) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')")
-        .replaceAll("datetime('now','-1 hour')", "now()-interval '1 hour'")
+        .replaceAll(/datetime\('now','(-?\d+ (?:days?|hours?))'\)/g, "now()+interval '$1'")
         .replaceAll('SELECT 1+max(coalesce(', 'SELECT 1+greatest(coalesce(')
         .replaceAll('SELECT value FROM json_each(?)', 'SELECT jsonb_array_elements_text(?::jsonb)::bigint')
         .replaceAll('?', () => {

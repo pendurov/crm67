@@ -387,7 +387,12 @@ impl Request {
                     continue;
                 }
                 "filter[state]" if area == "unsorted" => continue,
-                "filter[entity]" if area == "events" && v == "lead" => continue,
+                "filter[entity]" if area == "events" => {
+                    if v != "lead" {
+                        conditions.push("false".to_owned());
+                    }
+                    continue;
+                }
                 "filter[type]" if area == "events" => "x.event_type",
                 "filter[entity_id]" if area == "events" => "x.entity_id",
                 "filter[pipeline_id]" if area == "events" => "x.pipeline_id",
@@ -465,7 +470,29 @@ impl Request {
                         }
                         _ => "x.name,x.email,x.phone,x.tags",
                     };
-                    conditions.push(format!("strpos(crm67_lower(concat_ws(' ',{columns})),crm67_lower($1::text::jsonb->>'query'))>0"));
+                    let digits = v.chars().filter(char::is_ascii_digit).collect::<String>();
+                    let mut condition = format!(
+                        "strpos(crm67_lower(concat_ws(' ',{columns})),crm67_lower($1::text::jsonb->>'query'))>0"
+                    );
+                    if matches!(area, "contacts" | "companies")
+                        && digits.len() >= 7
+                        && v.chars().all(|c| c.is_ascii_digit() || "+ ()-".contains(c))
+                    {
+                        let number = if digits.len() == 11 && digits.starts_with(['7', '8']) {
+                            &digits[1..]
+                        } else {
+                            &digits
+                        };
+                        let phones = if area == "contacts" {
+                            "x.phone,x.work_phone"
+                        } else {
+                            "x.phone"
+                        };
+                        condition = format!(
+                            "({condition} OR EXISTS(SELECT FROM unnest(ARRAY[{phones}]) ph WHERE strpos(regexp_replace(ph,'[^0-9]','','g'),'{number}')>0))"
+                        );
+                    }
+                    conditions.push(condition);
                     filters.insert("query".into(), vec![v.clone()]);
                     continue;
                 }

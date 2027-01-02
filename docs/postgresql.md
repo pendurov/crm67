@@ -230,7 +230,15 @@ tenant_compose start crm
 Для `GET /api/v4/today/communications` выберите сделку, контакт, заявку или период.
 Передавайте `_page.next_cursor` как `cursor` со старым фильтром и тем же ключом.
 Курсор действует час. В базе хранится его хеш. Включить последние 30 записей в карточку
-можно через `GET /api/v4/leads/{id}?with=communications`.
+можно через `GET /api/v4/leads/{id}?with=communications`. Поле `communications_next_before_id`
+в самой карточке указывает границу следующей страницы.
+
+`GET /api/v4/leads/{id}/notes` возвращает общую историю сделки по времени и номеру записи.
+Для отбора нескольких типов повторите параметр `filter[note_type][]`. Поддерживаются
+`common`, `attachment`, `call_in`, `call_out`, `email_in`, `email_out`, `message_in` и `message_out`.
+Для контактов и компаний доступны примечания и файлы. Номер записи в общей истории
+отличается от номера файла или сообщения. Метаданные связанных файлов находятся в
+`params.attachments`.
 
 При активных подписках новые события `lead.created`, `deal.created` и `deal.stage_changed`
 попадают в очередь в транзакции записи. Импорт снимка не создаёт таких событий.

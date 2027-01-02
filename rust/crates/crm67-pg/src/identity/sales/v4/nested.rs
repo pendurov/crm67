@@ -38,6 +38,7 @@ pub(super) fn lists(args: &[(String, String)]) -> Vec<(String, String)> {
                 | "filter[sources]"
                 | "filter[tags]"
                 | "filter[type]"
+                | "filter[note_type]"
                 | "filter[task_type]"
         ) {
             if key == base && value.contains(',') {

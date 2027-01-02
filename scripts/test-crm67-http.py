@@ -643,7 +643,15 @@ with tempfile.TemporaryDirectory() as work:
         call(f"v4/companies/{company}",status=404,**sync_headers)
         assert call(f"v4/companies/{twin}",**sync_headers)["id"]==twin
         assert call(f"v4/companies/{twin}/notes",**sync_headers)["_embedded"]["notes"]
-        assert call(f"v4/leads/{deal}/notes",**sync_headers)["_embedded"]["notes"]
+        notes4=call(f"v4/leads/{deal}/notes?filter[note_type][]=call_in&filter[note_type][]=common&filter[note_type][]=attachment",**sync_headers)["_embedded"]["notes"]
+        assert any(n["note_type"]=="common" and "is_pinned" in n for n in notes4)
+        assert any(n["note_type"]=="call_in" and n["params"]["text"]=="More" and n["id"]>1000000000 and not n["is_important"] for n in notes4)
+        assert all(n["note_type"] in ("common","call_in","attachment") and n["entity_id"]==deal for n in notes4)
+        attachment4=next(n for n in notes4 if n["id"]==2000000000+fid)
+        assert attachment4["params"]["file_size"]==len(b"attachment")
+        files4=next(n for n in notes4 if n["id"]==1000000000+cid)["params"]["attachments"]
+        assert files4[0]["id"]==fid and "stored_name" not in files4[0]
+        assert [n["created_at"] for n in notes4]==sorted(n["created_at"] for n in notes4)
         assert call("v4/tasks?with=checklist",**sync_headers)["_embedded"]["tasks"]
         assert call("v4/leads/unsorted?filter[state]=all",**sync_headers)["_total_items"]>=1
         assert call("v4/today/report?pipeline_id=1&with=deals&"+period,**sync_headers)["total"]["revenue"]==450

@@ -9,7 +9,6 @@ const TASKS:&str="SELECT t.*,coalesce(deal_id,contact_id,company_id) entity_id,
  CASE WHEN deal_id IS NOT NULL THEN 'leads' WHEN contact_id IS NOT NULL THEN 'contacts' WHEN company_id IS NOT NULL THEN 'companies' END entity_type,
  (SELECT count(DISTINCT task_type) FROM tasks WHERE deleted_at IS NULL AND task_type<=t.task_type) type_id FROM tasks t";
 const INBOX: &str = "SELECT * FROM inbox_leads";
-const NOTES: &str = "SELECT id,deal_id entity_id,user_id created_by,body,created_at FROM notes WHERE EXISTS (SELECT FROM deals WHERE id=notes.deal_id AND deleted_at IS NULL)";
 const FIELDS:&str="(SELECT jsonb_agg(jsonb_build_object('field_id',f.id,'field_name',f.name,'field_type',f.field_type,'field_code',NULL,'values',jsonb_build_array(jsonb_build_object('value',v.value))) ORDER BY f.sort_order,f.id)
  FROM custom_field_values v JOIN custom_fields f ON f.id=v.field_id WHERE f.entity_type=$5 AND v.entity_id=x.id AND v.value<>'') custom_values";
 
@@ -163,7 +162,27 @@ fn present(area: &str, r: &Value, with: &[&str]) -> Value {
             v
         }
         "notes" => {
-            json!({"id":r["id"],"entity_id":r["entity_id"],"created_by":r["created_by"],"updated_by":r["created_by"],"created_at":r["created"],"updated_at":r["modified"],"account_id":1,"note_type":"common","params":{"text":r["body"]}})
+            let author = r["created_by"].as_i64().unwrap_or_default();
+            let mut item = json!({"id":r["id"],"entity_id":r["entity_id"],"created_by":author,"updated_by":author,"responsible_user_id":author,"group_id":0,"created_at":r["created"],"updated_at":r["modified"],"account_id":1,"note_type":r["note_type"],"params":{"text":r["body"]}});
+            if r["note_type"] == "attachment" {
+                item["params"] =
+                    json!({"text":"","original_name":r["body"],"file_size":r["file_size"]});
+            } else {
+                if let Some(flag) = r["flag"].as_i64() {
+                    item[if r["note_type"] == "common" {
+                        "is_pinned"
+                    } else {
+                        "is_important"
+                    }] = json!(flag != 0);
+                }
+                if !nonempty(&r["subject"]).is_null() {
+                    item["params"]["subject"] = r["subject"].clone();
+                }
+                if r["files"].is_array() {
+                    item["params"]["attachments"] = r["files"].clone();
+                }
+            }
+            item
         }
         "unsorted" => {
             json!({"id":r["id"],"uid":r["id"].to_string(),"source_uid":null,"source_name":nonempty(&r["source"]),"category":"forms","pipeline_id":r["pipeline_id"],"status":r["status"],"suspicious":nonempty(&r["suspicious"]),"repeats":r["repeats"],"created_at":r["created"],"created_by":r["created_by"],"resolved_at":r["resolved"],"resolved_by":r["resolved_by"],
@@ -246,10 +265,7 @@ impl Request {
             "companies" => "SELECT * FROM companies",
             "tasks" => TASKS,
             "unsorted" => INBOX,
-            "notes" if entity == "deal" => NOTES,
-            "notes" => {
-                "SELECT id,entity_id,user_id created_by,body,created_at FROM entity_notes n WHERE entity_type=$5 AND ((entity_type='contact' AND EXISTS(SELECT FROM contacts WHERE id=n.entity_id AND deleted_at IS NULL)) OR (entity_type='company' AND EXISTS(SELECT FROM companies WHERE id=n.entity_id AND deleted_at IS NULL)))"
-            }
+            "notes" => include_str!("notes.sql"),
             _ => return Err(MISSING.into()),
         };
         let created = if matches!(area, "tasks" | "unsorted") {
@@ -263,6 +279,11 @@ impl Request {
             _ => created,
         };
         let mut extra = format!("{} created,{} modified", epoch(created), epoch(modified));
+        if area == "notes" {
+            extra.push_str(",(SELECT jsonb_agg(jsonb_build_object('id',a.id,'original_name',a.filename,'file_size',a.byte_size,'mime_type',a.mime_type) ORDER BY f.pos)
+               FROM jsonb_array_elements_text(x.attachments_json) WITH ORDINALITY AS f(value,pos)
+               JOIN attachments a ON a.id=f.value::bigint AND a.entity_type=$5 AND a.entity_id=x.entity_id) files");
+        }
         if cards {
             extra.push(',');
             extra.push_str(FIELDS)
@@ -313,6 +334,8 @@ impl Request {
         let mut filters = std::collections::BTreeMap::<String, Vec<String>>::new();
         let mut order = if area == "events" {
             "x.created_at DESC,x.event_id DESC"
+        } else if area == "notes" {
+            "x.created_at,x.id"
         } else if area == "history" {
             "x.created_at DESC,x.entity_type,x.id DESC"
         } else {
@@ -430,7 +453,7 @@ impl Request {
                 "filter[sources]" if area == "leads" => "x.source",
                 "filter[source]" if matches!(area, "leads" | "unsorted") => "x.source",
                 "filter[tags]" if cards => "tag",
-                "filter[note_type]" if area == "notes" => "'common'::text",
+                "filter[note_type]" if area == "notes" => "x.note_type",
                 "query" => {
                     let columns = match area {
                         "tasks" => "x.title",

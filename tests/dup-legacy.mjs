@@ -19,6 +19,15 @@ export function dropDuplicateChecks(db) {
 
 // запись внутри write не видит прежних ключей (ни триггер, ни проверка маршрута): ключи прячутся и потом возвращаются
 export async function legacyDuplicates(db, write) {
+  if (db.plans) {
+    // Fixture statements use separate psql sessions, all confined to the same disposable database.
+    db.exec('BEGIN; CREATE TABLE legacy_keys AS TABLE entity_keys; DELETE FROM entity_keys; COMMIT');
+    try {
+      return await write();
+    } finally {
+      db.exec('BEGIN; INSERT INTO entity_keys SELECT * FROM legacy_keys; DROP TABLE legacy_keys; COMMIT');
+    }
+  }
   const checks = db
     .prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name IN (SELECT value FROM json_each(?))")
     .pluck()

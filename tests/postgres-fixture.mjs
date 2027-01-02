@@ -42,9 +42,14 @@ export function postgresFixture(env) {
           'PRAGMA table_info(users)',
           "SELECT column_name AS name FROM information_schema.columns WHERE table_schema='public' AND table_name='users'",
         )
+        .replaceAll("json_extract(payload_json,'$.id')", "(payload_json->>'id')::bigint")
+        .replaceAll(
+          "json_insert(rights_json,'$[#]','contacts.delete')",
+          "rights_json || jsonb_build_array('contacts.delete')",
+        )
         .replaceAll("datetime('now')", 'now()')
         .replaceAll("datetime('now',?)", "to_char((now()+?::interval) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')")
-        .replaceAll(/datetime\('now','(-?\d+ (?:days?|hours?))'\)/g, "now()+interval '$1'")
+        .replaceAll(/datetime\('now','(-?\d+ (?:days?|hours?|seconds?))'\)/g, "now()+interval '$1'")
         .replaceAll('SELECT 1+max(coalesce(', 'SELECT 1+greatest(coalesce(')
         .replaceAll('SELECT value FROM json_each(?)', 'SELECT jsonb_array_elements_text(?::jsonb)::bigint')
         .replaceAll('?', () => {
@@ -54,6 +59,10 @@ export function postgresFixture(env) {
           return `:'v${i}'`;
         });
       if (i !== values.length) throw Error('Parameter mismatch: ' + sql);
+      if (/^SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'/i.test(statement)) {
+        const sessions = statement.includes("name!='sessions'") ? " AND tablename!='sessions'" : '';
+        statement = "SELECT tablename AS name FROM pg_tables WHERE schemaname='public'" + sessions;
+      }
       if (/^INSERT (OR IGNORE )?INTO deal_contacts\b/i.test(statement)) {
         // The PostgreSQL trigger already links the deal's primary contact.
         statement = statement.replace('OR IGNORE ', '') + ' ON CONFLICT DO NOTHING';
@@ -64,7 +73,7 @@ export function postgresFixture(env) {
         /^(INSERT INTO api_keys\s*\((?![^)]*\bkind\b)[^)]*)\)\s*VALUES\s*\((.*)\)$/is,
         "$1,kind) VALUES ($2,'integration')",
       );
-      const explicitRole = /^insert into roles\s*\(id,/i.test(statement);
+      const identity = /^insert into (roles|companies|contacts|deals)\s*\(id,/i.exec(statement)?.[1];
       const insert = /^insert into (\w+)/i.exec(statement);
       if (insert && !/ returning /i.test(statement)) statement += ' RETURNING to_jsonb(' + insert[1] + ")->'id' AS id";
       if (!write || insert)
@@ -74,7 +83,15 @@ export function postgresFixture(env) {
         input: statement + ';',
         encoding: 'utf8',
       });
-      if (explicitRole) prepare("SELECT setval(pg_get_serial_sequence('roles','id'),max(id)) FROM roles").get();
+      if (identity)
+        prepare(
+          "SELECT setval(pg_get_serial_sequence('" +
+            identity +
+            "','id'),greatest(max(id),coalesce(pg_sequence_last_value(pg_get_serial_sequence('" +
+            identity +
+            "','id')::regclass),1))) FROM " +
+            identity,
+        ).get();
       if (write) return { lastInsertRowid: insert ? JSON.parse(output)[0]?.id : undefined };
       const rows = JSON.parse(output);
       return scalar ? rows.map(r => Object.values(r)[0]) : rows;

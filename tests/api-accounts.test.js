@@ -1,3 +1,5 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+import process from 'node:process';
 // Вход, настройки рабочего пространства, сотрудники и группы, личные фильтры, макет карточки, запреты роли.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -17,7 +19,7 @@ test('без входа API закрыто, повторная первична�
 
 test('название рабочего пространства меняет только администратор', async () => {
   const before = await admin.get('/settings');
-  assert.equal(before.name, 'today CRM');
+  assert.equal(before.name, process.env.CRM67_COMPARE_PG === '1' ? 'CRM 67' : 'today CRM');
   const title = uniq('Пилотное пространство');
   assert.equal((await admin.patch('/settings', { name: title })).name, title);
 

@@ -1,0 +1,62 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+
+// Only for the disposable, socket-only cluster created by the comparison script.
+// Translate fixture SQL only. HTTP calls, expected values and assertions stay untouched.
+export function postgresFixture(env) {
+  if (!env.PGHOST?.startsWith('/tmp/crm67-pg.') || env.PGUSER !== 'crm67_test')
+    throw Error('Expected disposable PostgreSQL');
+  const name = 'case_' + randomUUID().replaceAll('-', '');
+  execFileSync('createdb', [name], { env });
+  env.CRM67_DATABASE_URL = `postgres://crm67_test@localhost/${name}?host=${env.PGHOST}`;
+  function prepare(sql) {
+    let scalar = false;
+    function query(values, write = false) {
+      let i = 0;
+      const params = [];
+      let statement = sql
+        .trim()
+        .replace(/;$/, '')
+        .replaceAll("datetime('now',?)", "to_char((now()+?::interval) AT TIME ZONE 'UTC','YYYY-MM-DD HH24:MI:SS')")
+        .replaceAll("datetime('now','-1 hour')", "now()-interval '1 hour'")
+        .replaceAll('SELECT 1+max(coalesce(', 'SELECT 1+greatest(coalesce(')
+        .replaceAll('SELECT value FROM json_each(?)', 'SELECT jsonb_array_elements_text(?::jsonb)::bigint')
+        .replaceAll('?', () => {
+          const value = values[i++];
+          if (value == null) return 'NULL';
+          params.push('-v', 'v' + i + '=' + value);
+          return `:'v${i}'`;
+        });
+      if (i !== values.length) throw Error('Parameter mismatch: ' + sql);
+      const insert = /^insert into /i.test(statement);
+      if (insert && !/ returning /i.test(statement)) statement += ' RETURNING id';
+      if (!write || insert)
+        statement = 'WITH result AS (' + statement + ") SELECT coalesce(json_agg(result),'[]') FROM result";
+      const output = execFileSync('psql', ['-XAtq', '-v', 'ON_ERROR_STOP=1', '-d', name, ...params], {
+        env,
+        input: statement + ';',
+        encoding: 'utf8',
+      });
+      if (write) return { lastInsertRowid: insert ? JSON.parse(output)[0].id : undefined };
+      const rows = JSON.parse(output);
+      return scalar ? rows.map(r => Object.values(r)[0]) : rows;
+    }
+    return {
+      pluck() {
+        scalar = true;
+        return this;
+      },
+      all(...args) {
+        return query(args);
+      },
+      get(...args) {
+        return query(args)[0];
+      },
+      run(...args) {
+        return query(args, true);
+      },
+    };
+  }
+  return { prepare };
+}

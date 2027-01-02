@@ -1,3 +1,4 @@
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 /* global process, fetch, AbortController, setTimeout, clearTimeout */
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -84,6 +85,10 @@ export async function openProcess(dir, command, timeoutMs = 15000) {
     const port = await freePort();
     const base = `http://${host}:${port}/api`;
     const env = { ...process.env, HOST: host, PORT: String(port) };
+    if (env.CRM67_COMPARE_PG === '1') {
+      const { postgresFixture } = await import('./postgres-fixture.mjs');
+      db = postgresFixture(env);
+    }
     child = spawn(WATCHER + command, { env, shell: true, detached: true, stdio: ['ignore', 'pipe', 'pipe', 'pipe'] });
     process.once('exit', cleanup);
     child.stdout.setEncoding('utf8').on('data', capture);
@@ -92,8 +97,10 @@ export async function openProcess(dir, command, timeoutMs = 15000) {
     exited = new Promise(resolve => child.once('close', resolve));
     await waitReady(base, child, timeoutMs);
     // Схему и WAL готовит сам сервер. Если файл не появился, нельзя подменять его пустой базой.
-    db = new Database(env.DATABASE_PATH, { fileMustExist: true });
-    registerFunctions(db);
+    if (!db) {
+      db = new Database(env.DATABASE_PATH, { fileMustExist: true });
+      registerFunctions(db);
+    }
     const close = () =>
       (closing ??= (async () => {
         const crashed = child.exitCode !== null || child.signalCode !== null;

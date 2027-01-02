@@ -45,9 +45,11 @@ elif (( ! $# )); then
 fi
 run() {
   echo "=== $2 (${#cases[@]} files) ==="
-  TODAY_CRM_SERVER="$reference" CRM67_COMPARE_PG=$1 TODAY_CRM_TEST_SERVER="$2" node --test --test-timeout=90000 --test-concurrency=3 --test-reporter=tap "${cases[@]}"
+  TODAY_CRM_SERVER="$reference" CRM67_COMPARE_PG=$1 TODAY_CRM_TEST_SERVER="$2" node --test --test-timeout=90000 --test-concurrency=3 --test-reporter=tap --test-reporter-destination=stdout \
+    --test-reporter=./tests/compare-reporter.mjs --test-reporter-destination="$tmp/$1.jsonl" "${cases[@]}"
 }
 status=0
 run 0 "$reference" || status=1
 run 1 "$target/today-crm-server" || status=1
+node scripts/check-crm67-comparison.mjs "$tmp/0.jsonl" "$tmp/1.jsonl" "${cases[@]}" || status=1
 exit "$status"

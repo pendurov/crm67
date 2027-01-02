@@ -437,7 +437,8 @@ with tempfile.TemporaryDirectory() as work:
         lead = call(public,payload,status=201)["id"]
         assert call(public,payload,status=201)["id"] == lead
         cookie = owner
-        row = call("inbox")[0]
+        assert not any(item["id"] == lead for item in call("inbox"))
+        row = call("inbox?state=suspicious")[0]
         assert row["id"] == lead and row["repeats"] == 1 and "2 секунд" in row["suspicious"]
         assert any(n["id"]=="suspicious" for n in call("notifications"))
         call(f"inbox/{lead}/not-spam",{})

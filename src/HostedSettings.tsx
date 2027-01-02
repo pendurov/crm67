@@ -153,6 +153,7 @@ type Hosted = {
   provider: 'mail67' | 'helpteo';
   name: string;
   channels: Channel[];
+  owners?: { id: number; name: string; pipeline_ids: number[] | null }[];
   state: null | {
     active: boolean;
     pipeline_id: number;
@@ -226,8 +227,8 @@ function HostedForm({
               {t('Ответственный')}
               <Select className="field" value={owner} onChange={e => setOwner(e.target.value)}>
                 <option value="">{t('Без ответственного')}</option>
-                {users
-                  .filter(u => !u.pipeline_ids || u.pipeline_ids.includes(Number(pipeline)))
+                {service.owners
+                  ?.filter(u => u.pipeline_ids === null || u.pipeline_ids.includes(Number(pipeline)))
                   .map(u => (
                     <option key={u.id} value={String(u.id)}>
                       {u.name}

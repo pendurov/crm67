@@ -1368,6 +1368,9 @@ with tempfile.TemporaryDirectory() as work:
         with open(os.path.join(work,"connections.json"),"w") as f:
             json.dump([ht,mail67],f)
         available=call(hosted)
+        assert next(u for u in available[0]["owners"] if u["id"]==1)["pipeline_ids"] is None
+        assert "owners" not in available[1]
+        assert all(set(u)=={"id","name","pipeline_ids"} for u in available[0]["owners"])
         assert len(available)==2 and "secret" not in str(available) and "url" not in str(available)
         setup=dict(active=True,pipeline_id=1,personal=False,inbox_unknown=True,url="https://ignored.invalid")
         for provider in [ht,ht,mail67]:

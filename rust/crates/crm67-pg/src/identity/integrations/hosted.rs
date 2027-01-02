@@ -29,7 +29,24 @@ pub(super) async fn handle(
     if !list && (m != Method::POST || parts.len() != 1) {
         return Err(MISSING.into());
     }
-    apply(db, m, parts, b, &manifest()?).await
+    let mut result = apply(db, m, parts, b, &manifest()?).await?;
+    if list
+        && let Some(items) = result.as_array_mut()
+        && items.iter().any(|s| s["provider"] == "helpteo")
+    {
+        // The general staff directory can omit access data. null = all pipelines, [] = none.
+        let raw:String=query_scalar("SELECT coalesce(jsonb_agg(jsonb_build_object(
+            'id',u.id,'name',u.name,'pipeline_ids',CASE WHEN r.pipeline_scope='assigned' THEN
+            ARRAY(SELECT pipeline_id FROM user_pipelines WHERE user_id=u.id ORDER BY pipeline_id) END)
+            ORDER BY u.name,u.id),'[]')::text
+            FROM users u JOIN roles r ON r.id=u.role_id WHERE r.kind<>'guest' AND u.disabled_at IS NULL
+            AND (u.access_until IS NULL OR u.access_until>extract(epoch FROM now()))").fetch_one(&mut *db).await?;
+        let owners: Value = serde_json::from_str(&raw)?;
+        for service in items.iter_mut().filter(|s| s["provider"] == "helpteo") {
+            service["owners"] = owners.clone();
+        }
+    }
+    Ok(result)
 }
 
 fn manifest() -> Result<Vec<Value>> {

@@ -150,7 +150,7 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
     }
     if req.method() == Method::GET && req.uri().path().trim_end_matches('/') == "/api/comms/wait" {
         if req.headers().contains_key(header::AUTHORIZATION) {
-            return error(401, "Войдите в CRM");
+            return error(401, "Нужен вход в систему");
         }
         return respond(live::wait(&app, req.headers(), req.uri().query().unwrap_or("")).await);
     }
@@ -360,18 +360,17 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
             let msg = e.to_string();
             match msg.as_str() {
                 "Нужен вход" | "Нужен вход в систему" => {
-                    error(401, "Войдите в CRM")
+                    error(401, "Нужен вход в систему")
                 }
                 "Можно назначать только себе"
                 | "Можно назначать только сотрудникам своего отдела" => {
                     error(403, &msg)
                 }
                 "Нет прав"
-                | "Нужен хотя бы один действующий владелец"
                 | "Недостаточно прав"
                 | "Изменить срок может исполнитель или владелец"
                 | "Нельзя назначить ответственного" => {
-                    error(403, "Нет прав")
+                    error(403, "Нет прав на это действие")
                 }
                 "Подтвердите удаление навсегда" | "Шаг пинга — от 1 до 30 рабочих дней" => {
                     error(400, &msg)
@@ -411,10 +410,12 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 | "Причина уже стоит в сделках"
                 | "Контакт уже связан со сделкой"
                 | "Email уже используется" => error(409, &msg),
+                "Не найдено" => error(404, &msg),
                 "Запись не найдена" | "Задача не найдена" => {
                     error(404, "Запись не найдена")
                 }
-                "Нельзя удалить эту роль"
+                "Нужен хотя бы один действующий владелец"
+                | "Встроенную роль нельзя удалить"
                 | "Не больше пяти действующих ключей"
                 | "После объединения записи изменились"
                 | "Название уже занято"
@@ -443,12 +444,18 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                         | "Гостя нельзя перевести в сотрудники и обратно"
                         | "Выберите воронки гостя"
                         | "Срок доступа задаётся только гостю"
+                        | "Роль для копии не найдена"
+                        | "Роль с таким названием уже есть"
+                        | "Гостя приглашают по ссылке"
+                        | "У встроенной роли вид не меняется"
+                        | "Права задаёт роль"
                         | "Недопустимая роль"
                         | "Добавьте адрес контакту или компании сделки"
                         | "Недопустимое назначение роли"
                         | "Нельзя назначить эту роль"
                         | "Некорректные данные сотрудника"
                 ) || msg == "Ответственный недоступен"
+                    || msg.starts_with("Неизвестное право: ")
                     || msg.starts_with("Проверьте ")
                     || msg.starts_with("Укажите ") =>
                 {
@@ -501,7 +508,7 @@ async fn dispatch(
                     .await?;
             }
             let Some(token) = db.login(email, field("password").into()).await? else {
-                return Ok(error(401, "Вход отклонён"));
+                return Ok(error(401, "Неверный email или пароль"));
             };
             token
         };
@@ -523,8 +530,11 @@ async fn dispatch(
         return Ok(cookie(ok(json!({"ok":true})), ""));
     }
     let mut req = db.request(h, &Method::GET, path, "local", &read).await?;
+    if let Err(e) = &req.authentication().outcome {
+        return Ok(reply(e.status, serde_json::from_str(&e.body)?));
+    }
     if req.user().is_none() || (h.contains_key(header::AUTHORIZATION) && !req.personal_key()) {
-        return Ok(error(401, "Войдите в CRM"));
+        return Ok(error(401, "Нужен вход в систему"));
     }
     if resource == "me/keys" {
         if m == Method::GET {
@@ -1183,7 +1193,7 @@ async fn dispatch(
                 }
             })
         {
-            return Ok(error(403, "Нет прав"));
+            return Ok(error(403, "Нет прав на это действие"));
         }
         if m != Method::GET {
             drop(req);
@@ -1197,10 +1207,13 @@ async fn dispatch(
         }
         if resource == "access-history" {
             let target = q.get("type").map_or("", String::as_str);
+            if !matches!(target, "user" | "role") {
+                return Err("Проверьте вид записи".into());
+            }
             let id = q
                 .get("id")
                 .and_then(|v| v.parse().ok())
-                .ok_or("Проверьте номер")?;
+                .ok_or("Не найдено")?;
             drop(req);
             return Ok(ok(json!(db.access_history(h, target, id).await?)));
         }
@@ -1550,6 +1563,7 @@ async fn admin(
             Ok(ok(json!({"ok":true})))
         }
         (&Method::POST, ["users"]) | (&Method::PATCH, ["users", _]) => {
+            crm67_pg::identity::StaffProfile::validate_fields(b)?;
             if m == Method::POST && b.get("access_until").is_some() {
                 return Err("Проверьте срок доступа".into());
             }
@@ -1575,17 +1589,16 @@ async fn admin(
                 .transpose()?;
             let id = if let Some(raw) = parts.get(1) {
                 let id = number(raw)?;
-                if b.get("permissions").is_some()
-                    || ![
-                        "name",
-                        "email",
-                        "role_id",
-                        "pipeline_ids",
-                        "group_id",
-                        "access_until",
-                    ]
-                    .iter()
-                    .any(|key| b.get(*key).is_some())
+                if ![
+                    "name",
+                    "email",
+                    "role_id",
+                    "pipeline_ids",
+                    "group_id",
+                    "access_until",
+                ]
+                .iter()
+                .any(|key| b.get(*key).is_some())
                 {
                     return Err("Проверьте данные сотрудника".into());
                 }

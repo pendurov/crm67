@@ -42,9 +42,17 @@ impl Request {
             && user.pipeline_ids.is_none()
             && user.deal_scope == "all";
         let entities = unrestricted && can(user, SECTION_BASE);
-        let access = unrestricted && can(user, SETTINGS_USERS);
+        let access = unrestricted && (can(user, SETTINGS_USERS) || can(user, SETTINGS_ROLES));
         let (from, to) = (get("from"), get("to"));
-        self.check_period(from, to).await?;
+        if !from.is_empty() || !to.is_empty() {
+            self.check_period(
+                if from.is_empty() { to } else { from },
+                if to.is_empty() { from } else { to },
+            )
+            .await?;
+        }
+        let from = if from.is_empty() { "0001-01-02" } else { from };
+        let to = if to.is_empty() { "9999-12-30" } else { to };
         let people = self.people().await?;
         let pipes = self.report_pipes(get("pipeline_ids")).await?;
         let ids = if get("user_ids").is_empty() {

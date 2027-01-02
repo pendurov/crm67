@@ -468,6 +468,11 @@ impl Request {
         }
         if creating || row["owner_id"] != old["owner_id"] {
             self.check_owner(kind, row["owner_id"].as_i64()).await?;
+        } else if let Some(id) = body.get("owner_id").and_then(Value::as_i64) {
+            let guest:bool=query_scalar("SELECT EXISTS(SELECT FROM users u JOIN roles r ON r.id=u.role_id WHERE u.id=$1 AND r.kind='guest')").bind(id).fetch_one(&mut *self.tx).await?;
+            if guest {
+                return Err("Ответственный недоступен".into());
+            }
         }
         for (key, target) in [("company_id", Kind::Company), ("contact_id", Kind::Contact)] {
             if row[key] != old[key]

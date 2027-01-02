@@ -568,7 +568,7 @@ with tempfile.TemporaryDirectory() as work:
         call(f"roles/{role}", method="DELETE", status=409)
         builtin = next(r["id"] for r in call("roles") if r["kind"] == "owner")
         call(f"roles/{builtin}", changes | {"name": "Blocked"}, "PATCH", status=403)
-        call(f"roles/{builtin}", method="DELETE", status=409)
+        call(f"roles/{builtin}", method="DELETE", status=403)
         replacement = call("roles", changes | {"kind":"staff", "name":"New"})["id"]
         assert call(f"roles/{role}?move_to={replacement}", method="DELETE")["moved"] == 1
         assert len(call(f"access-history?type=role&id={role}")) >= 3
@@ -591,7 +591,7 @@ with tempfile.TemporaryDirectory() as work:
         cookie = staff
         call("me", status=401)
         cookie = owner
-        call("users/1/disable", {}, status=403)
+        call("users/1/disable", {}, status=409)
         api_keys = "integrations/keys"
         call(f"deals/{deal}/communications", dict(kind="call",direction="incoming",body="More"))
         sync = call(api_keys,dict(name="V4",scopes=["crm:read","fields:write"]),status=201)

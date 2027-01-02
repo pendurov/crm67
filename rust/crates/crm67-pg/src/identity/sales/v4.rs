@@ -59,6 +59,17 @@ impl Accounts {
         let key = match &r.authentication.outcome {
             Ok(Principal::Integration { key_id }) => *key_id,
             Ok(Principal::Employee {
+                via: Some(Via::Api | Via::Mcp),
+                ..
+            }) if !write
+                && path == "/api/v4/account"
+                && !q
+                    .iter()
+                    .any(|(key, value)| key == "with" && !value.is_empty()) =>
+            {
+                return r.v4_read(&["account"], q).await;
+            }
+            Ok(Principal::Employee {
                 via: Some(Via::Api),
                 key_id: Some(_),
                 ..

@@ -22,6 +22,25 @@ pub struct StaffProfile<'a> {
     pub pipelines: Option<&'a [i64]>,
 }
 
+impl StaffProfile<'_> {
+    pub fn validate_fields(body: &serde_json::Value) -> Result<()> {
+        if [
+            "role",
+            "deal_access",
+            "task_access",
+            "contact_access",
+            "company_access",
+            "permissions",
+        ]
+        .iter()
+        .any(|key| body.get(*key).is_some())
+        {
+            return Err("Права задаёт роль".into());
+        }
+        Ok(())
+    }
+}
+
 struct Edit {
     tx: Transaction<'static, Postgres>,
     actor: i64,
@@ -103,6 +122,15 @@ impl Edit {
             row.try_get("deal_scope")?,
             row.try_get("pipeline_scope")?,
         ))
+    }
+    async fn assignment_role(&mut self, id: i64) -> Result<Role> {
+        self.role(id).await.map_err(|e| {
+            if e.to_string() == "Запись не найдена" {
+                "Проверьте роль".into()
+            } else {
+                e
+            }
+        })
     }
     async fn protect_owner(&mut self, id: i64) -> Result<()> {
         let other:bool=query_scalar("SELECT EXISTS(SELECT FROM users u JOIN roles r ON r.id=u.role_id
@@ -197,9 +225,34 @@ impl Accounts {
             let raw:String=query_scalar("SELECT jsonb_build_object('name',name,'rights',rights_json,'kind',kind,'deal_scope',deal_scope,'pipeline_scope',pipeline_scope)::text FROM roles WHERE id=$1 FOR UPDATE").bind(id).fetch_one(&mut *edit.tx).await?;
             let current: serde_json::Value = serde_json::from_str(&raw)?;
             if body.get("kind").is_some_and(|k| k != &current["kind"]) {
-                return Err("Гостя нельзя перевести в сотрудники и обратно".into());
+                let builtin: bool =
+                    query_scalar("SELECT builtin IS NOT NULL FROM roles WHERE id=$1")
+                        .bind(id)
+                        .fetch_one(&mut *edit.tx)
+                        .await?;
+                if builtin {
+                    return Err("У встроенной роли вид не меняется".into());
+                }
+                let held:bool=query_scalar("SELECT EXISTS(SELECT FROM users WHERE role_id=$1) OR EXISTS(SELECT FROM invites WHERE role_id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>$2)").bind(id).bind(now()/1000).fetch_one(&mut *edit.tx).await?;
+                if held {
+                    return Err("Гостя нельзя перевести в сотрудники и обратно".into());
+                }
             }
             current
+        } else if let Some(copy) = body.get("copy_of") {
+            let from = copy.as_i64().ok_or("Роль для копии не найдена")?;
+            let role = edit.role(from).await.map_err(|e| {
+                if e.to_string() == "Запись не найдена" {
+                    "Роль для копии не найдена".into()
+                } else {
+                    e
+                }
+            })?;
+            let source: String = query_scalar("SELECT name FROM roles WHERE id=$1")
+                .bind(from)
+                .fetch_one(&mut *edit.tx)
+                .await?;
+            serde_json::json!({"name":format!("{source} (копия)"),"kind":if role.guest(){"guest"}else{"staff"},"deal_scope":role.deals,"pipeline_scope":if role.all_pipelines{"all"}else{"assigned"},"rights":role.rights()})
         } else {
             serde_json::json!({"kind":"staff","deal_scope":"own","pipeline_scope":"all","rights":[]})
         };
@@ -219,7 +272,10 @@ impl Accounts {
             .as_array()
             .ok_or("Проверьте права")?
             .iter()
-            .map(|s| Right::parse(s.as_str().unwrap_or_default()).map_err(|_| "Проверьте права"))
+            .map(|s| {
+                let code = s.as_str().ok_or("Проверьте права роли")?;
+                Right::parse(code).map_err(|_| format!("Неизвестное право: {code}"))
+            })
             .collect::<std::result::Result<Vec<_>, _>>()?;
         let deals = serde_json::from_value(data["deal_scope"].clone())
             .map_err(|_| "Проверьте видимость")?;
@@ -238,27 +294,26 @@ impl Accounts {
         let kind = if guest { "guest" } else { "staff" };
         let raw = serde_json::to_string(&rights)?;
         let role = Role::from_row(0, kind, &raw, scope, pipes);
-        if name.is_empty()
-            || name.encode_utf16().count() > 120
-            || role.scope_conflict()
-            || rights.iter().any(|r| !role.rights().contains(r))
-        {
+        if name.is_empty() || name.encode_utf16().count() > 80 {
+            return Err("Укажите название роли до 80 знаков".into());
+        }
+        if role.scope_conflict() || rights.iter().any(|r| !role.rights().contains(r)) {
             return Err("Недопустимая роль".into());
         }
         edit.assignment(&role, edit.group, &[])?;
         let codes = serde_json::to_string(role.rights())?;
         if query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT FROM roles WHERE name=$1 AND id IS DISTINCT FROM $2)",
+            "SELECT EXISTS(SELECT FROM roles WHERE crm67_lower(name)=crm67_lower($1) AND id IS DISTINCT FROM $2)",
         )
         .bind(name)
         .bind(id)
         .fetch_one(&mut *edit.tx)
         .await?
         {
-            return Err("Название роли занято".into());
+            return Err("Роль с таким названием уже есть".into());
         }
         let (id, event) = if let Some(id) = id {
-            query("UPDATE roles SET name=$1,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6 AND kind=$7")
+            query("UPDATE roles SET name=$1,kind=$7,rights_json=$2::jsonb,deal_scope=$3,pipeline_scope=$4,updated_at=$5 WHERE id=$6")
                 .bind(name).bind(&codes).bind(scope).bind(pipes).bind(now()).bind(id).bind(kind).execute(&mut *edit.tx).await?;
             (
                 id,
@@ -284,8 +339,11 @@ impl Accounts {
                 .fetch_optional(&mut *edit.tx)
                 .await?
                 .ok_or("Запись не найдена")?;
-        if builtin.is_some() || kind == "owner" {
-            return Err("Нельзя удалить эту роль".into());
+        if kind == "owner" {
+            return Err("Нет прав".into());
+        }
+        if builtin.is_some() {
+            return Err("Встроенную роль нельзя удалить".into());
         }
         if query_scalar::<_,bool>("SELECT EXISTS(SELECT FROM invites WHERE role_id=$1 AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>$2)")
             .bind(id).bind(now()/1000).fetch_one(&mut *edit.tx).await?{
@@ -296,12 +354,12 @@ impl Accounts {
             .fetch_one(&mut *edit.tx)
             .await?;
         if let Some(to) = target {
-            let dest = edit.role(to).await?;
+            let dest = edit.assignment_role(to).await?;
             edit.assignment(&dest, edit.group, &[])?;
             if dest.guest() != (kind == "guest") {
                 return Err("Гостя нельзя перевести в сотрудники и обратно".into());
             }
-            if to == id || dest.owner() || !dest.may_replace(&edit.role(id).await?) {
+            if to == id || !dest.may_replace(&edit.role(id).await?) {
                 return Err("Проверьте роль для перевода".into());
             }
             query("INSERT INTO access_activity(target_type,target_id,target_name,user_id,event) SELECT 'user',id,name,$1,$2 FROM users WHERE role_id=$3")
@@ -352,8 +410,11 @@ impl Accounts {
         let digest =
             tokio::task::spawn_blocking(move || auth::encode_password(&staff.password)).await??;
         let mut edit = self.administrator(h, SETTINGS_USERS).await?;
-        let role = edit.role(staff.role_id).await?;
+        let role = edit.assignment_role(staff.role_id).await?;
         edit.assignment(&role, staff.group_id, staff.pipelines)?;
+        if role.guest() {
+            return Err("Гостя приглашают по ссылке".into());
+        }
         if !role.assignable() {
             return Err("Нельзя назначить эту роль".into());
         }
@@ -393,13 +454,13 @@ impl Accounts {
         let kind: String = row.try_get("kind")?;
         let previous: i64 = row.try_get("role_id")?;
         let role_id = profile.role_id.unwrap_or(previous);
-        if id == edit.actor && previous != role_id {
+        if id == edit.actor && previous != role_id && !edit.authority.owner() {
             return Err("Нельзя менять собственную роль".into());
         }
         let current: Vec<i64> = row.try_get("pipes")?;
         let pipes = profile.pipelines.unwrap_or(&current);
         let group = profile.group_id.unwrap_or(row.try_get("group_id")?);
-        let target = edit.role(role_id).await?;
+        let target = edit.assignment_role(role_id).await?;
         edit.assignment(&target, group, pipes)?;
         if let Some(g) = group
             && !query_scalar::<_, bool>("SELECT EXISTS(SELECT FROM user_groups WHERE id=$1)")
@@ -580,8 +641,9 @@ impl Accounts {
             query_scalar("UPDATE users SET disabled_at=$1 WHERE id=$2 RETURNING name")
                 .bind((!enabled).then(|| now() / 1000))
                 .bind(id)
-                .fetch_one(&mut *edit.tx)
-                .await?;
+                .fetch_optional(&mut *edit.tx)
+                .await?
+                .ok_or("Запись не найдена")?;
         if !enabled {
             query("DELETE FROM sessions WHERE user_id=$1")
                 .bind(id)

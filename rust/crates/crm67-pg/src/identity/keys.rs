@@ -69,7 +69,7 @@ impl Request {
         matches!(
             self.authentication.outcome,
             Ok(Principal::Employee {
-                via: Some(Via::Api),
+                via: Some(Via::Api | Via::Mcp),
                 ..
             })
         )

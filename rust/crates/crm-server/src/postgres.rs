@@ -252,7 +252,14 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         let Ok(Ok(bytes)) =
             tokio::time::timeout(Duration::from_secs(15), to_bytes(body, 1024 * 1024)).await
         else {
-            return error(413, "Ошибка чтения запроса");
+            return error(
+                413,
+                if parts.uri.path().starts_with("/api/import/") {
+                    "Файл больше 900 КБ, разбейте таблицу на части"
+                } else {
+                    "Ошибка чтения запроса"
+                },
+            );
         };
         if bytes.is_empty() {
             json!({})
@@ -310,6 +317,9 @@ async fn answer(State(app): State<Arc<App>>, req: Request) -> Response {
         .into_owned()
         .collect();
     if path.starts_with("/api/v1/") {
+        if !h.contains_key(header::AUTHORIZATION) {
+            return error(401, "Нужен ключ API");
+        }
         let ip = parts
             .extensions
             .get::<std::net::SocketAddr>()
@@ -417,6 +427,10 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 _ if matches!(
                     msg.as_str(),
                     "Файл пустой"
+                        | "Ожидается строка"
+                        | "Поле недоступно"
+                        | "Заполните хотя бы одно поле контакта"
+                        | "В CSV нужна колонка name или название записи"
                         | "Введите число"
                         | "Введите дату"
                         | "Нужен адрес с http:// или https://"
@@ -586,6 +600,12 @@ async fn dispatch(
             ],
         ) => {
             drop(req);
+            if b["csv"]
+                .as_str()
+                .is_some_and(|s| s.encode_utf16().count() > 900000)
+            {
+                return Ok(error(413, "Файл больше 900 КБ, разбейте таблицу на части"));
+            }
             return Ok(ok(db.import_csv(h, file, b).await?));
         }
         (&Method::GET, ["pipelines", raw, "copy-preview"])
@@ -1083,7 +1103,7 @@ async fn dispatch(
                 b,
             )
             .await?;
-            return Ok(ok(json!({"ok":true})));
+            return Ok(ok(json!({"ok":true,"pinned":b["pinned"]})));
         }
         (
             &Method::POST,
@@ -1446,6 +1466,11 @@ async fn dispatch(
             db.save_task_action(h, id, &input).await?
         };
         let mut response = json!({"id":saved});
+        if kind.is_some()
+            && let Some(name) = b["name"].as_str()
+        {
+            response["name"] = json!(name.trim());
+        }
         if !undo.is_null() {
             response["undo"] = undo;
         }

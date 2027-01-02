@@ -45,7 +45,7 @@ impl Accounts {
             .iter()
             .any(|(key, _)| matches!(*key, "name" | "first_name"))
         {
-            return Err("Проверьте колонку названия CSV".into());
+            return Err("В CSV нужна колонка name или название записи".into());
         }
         let mut stages: Vec<(i64, String)> = vec![];
         if kind == Kind::Deal {
@@ -73,7 +73,10 @@ impl Accounts {
                 skipped += 1;
                 continue;
             }
-            let owner = if let Some(name) = data["owner"].as_str() {
+            let owner = if kind != Kind::Deal && !can(r.user().ok_or("Нет прав")?, SECTION_BASE)
+            {
+                me
+            } else if let Some(name) = data["owner"].as_str() {
                 query_scalar("SELECT id FROM users WHERE disabled_at IS NULL AND crm67_lower(name)=crm67_lower($1) ORDER BY id LIMIT 1").bind(name).fetch_optional(&mut *r.tx).await?.unwrap_or(me)
             } else {
                 me

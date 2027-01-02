@@ -1,20 +1,9 @@
 use super::*;
-use regex::Regex;
-use std::sync::LazyLock;
+
+
 
 // placedPhone: городской номер по маске — в «Рабочий», прочий — в «Мобильный».
-pub(in crate::records) fn placed_phone(raw: &Value) -> (String, String) {
-    static LANDLINE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\+7 \([348][0-9]{2}\) [0-9]{3}-[0-9]{2}-[0-9]{2}( доб\. [0-9]{1,6})?$")
-            .unwrap()
-    });
-    let formatted = values::phone(raw);
-    if LANDLINE.is_match(&formatted) {
-        (String::new(), formatted)
-    } else {
-        (formatted, String::new())
-    }
-}
+pub(in crate::records) use super::values::placed_phone;
 
 fn created(body: Value) -> JsonResponse {
     JsonResponse::new(201, stringify(body))

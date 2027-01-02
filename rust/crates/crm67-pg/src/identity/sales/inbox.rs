@@ -124,13 +124,18 @@ impl Request {
                     json!({"name":lead["contact_name"],"phone":lead["phone"],"email":lead["email"],"company_id":company,"owner_id":creator}),
                 )
             };
-            let ids: Vec<i64> = query_scalar(
+            let mut ids: Vec<i64> = query_scalar(
                 "SELECT DISTINCT entity_id FROM entity_keys WHERE kind=$1 AND key=ANY($2) LIMIT 2",
             )
             .bind(kind.names().1)
             .bind(keys)
             .fetch_all(&mut *self.tx)
             .await?;
+            if ids.is_empty() && kind == Kind::Company {
+                let name = field(lead, "company_name", 255)?;
+                let base = can(self.user().ok_or("Нет прав")?, SECTION_BASE);
+                ids=query_scalar("SELECT id FROM companies WHERE deleted_at IS NULL AND crm67_lower(name)=crm67_lower($1) AND ($2 OR owner_id=$3) ORDER BY id LIMIT 2").bind(name).bind(base).bind(creator).fetch_all(&mut *self.tx).await?;
+            }
             let n = match ids.as_slice() {
                 [one] if !self.sales_rows(kind, 0, 1, Some(*one)).await?.is_empty() => *one,
                 [] if creates => self.save(kind, None, &body).await?,
@@ -153,6 +158,7 @@ impl Request {
         state: &str,
         search: &str,
     ) -> Result<Vec<Value>> {
+        let owners = self.people().await?;
         let u = self.user().ok_or("Нет прав")?;
         if !can(u, SECTION_INBOX) {
             return Err("Нет прав".into());
@@ -163,11 +169,11 @@ impl Request {
         }
         let pipes = u.pipeline_ids.clone();
         let raw:Vec<String>=query_scalar(
-            "SELECT (to_jsonb(l)-'peer_key'-'contact_id'-'deal_id')::text FROM inbox_leads l
+            "SELECT (to_jsonb(l)-'peer_key'-'contact_id'-'deal_id'||jsonb_build_object('deal_id',CASE WHEN EXISTS(SELECT FROM deals d JOIN stages ds ON ds.id=d.stage_id WHERE d.id=l.deal_id AND d.deleted_at IS NULL AND ($1 IS NULL OR ds.pipeline_id=ANY($1)) AND ($5::bigint[] IS NULL OR d.owner_id=ANY($5))) THEN l.deal_id END))::text FROM inbox_leads l
              WHERE ($1::bigint[] IS NULL OR pipeline_id=ANY($1)) AND ($2::bigint IS NULL OR pipeline_id=$2)
-             AND ($3='all' OR status=$3) AND ($4='' OR strpos(crm67_lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),crm67_lower($4))>0)
+             AND ($3='all' OR status=$3 OR ($3='suspicious' AND status='pending' AND suspicious<>'')) AND ($4='' OR strpos(crm67_lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),crm67_lower($4))>0)
              ORDER BY id DESC LIMIT 200")
-            .bind(pipes).bind(pipeline).bind(state).bind(search).fetch_all(&mut *self.tx).await?;
+            .bind(pipes).bind(pipeline).bind(state).bind(search).bind(owners).fetch_all(&mut *self.tx).await?;
         let mut out = Vec::new();
         for r in raw {
             let mut item: Value = serde_json::from_str(&r)?;

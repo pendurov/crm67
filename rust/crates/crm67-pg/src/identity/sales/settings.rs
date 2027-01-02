@@ -326,7 +326,7 @@ impl Accounts {
                     HAVING count(*) FILTER(WHERE crm67_lower(name)=crm67_lower($1))=0 RETURNING id")
                     .bind(name).bind(kind).bind(ty).bind(serde_json::to_string(&options)?).bind(i64::from(b["api_only"]==true))
                     .fetch_optional(&mut *db).await?.ok_or("Проверьте название поля")?;
-                json!({"id":n})
+                json!({"id":n,"name":name,"entity_type":kind,"field_type":ty,"options_json":serde_json::to_string(&options)?})
             }
             _ => return Err("Проверьте настройку".into()),
         };

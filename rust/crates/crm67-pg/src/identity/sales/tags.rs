@@ -26,6 +26,9 @@ impl Accounts {
         let mut r = self
             .request(h, &Method::POST, "/api/deal-tags", "local", &route)
             .await?;
+        if r.user().is_none() {
+            return Err("Нет прав".into());
+        }
         let people = r.people().await?;
         let u = r.user().ok_or("Нет прав")?;
         if !can(u, SEE_CONTACT_DETAILS) {

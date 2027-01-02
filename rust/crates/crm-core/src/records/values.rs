@@ -42,6 +42,19 @@ fn collapse(s: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+pub fn placed_phone(raw: &Value) -> (String, String) {
+    static LANDLINE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^\+7 \([348][0-9]{2}\) [0-9]{3}-[0-9]{2}-[0-9]{2}( доб\. [0-9]{1,6})?$")
+            .unwrap()
+    });
+    let formatted = phone(raw);
+    if LANDLINE.is_match(&formatted) {
+        (String::new(), formatted)
+    } else {
+        (formatted, String::new())
+    }
+}
+
 pub fn phone(v: &Value) -> String {
     format_phone(&value(v, 80))
 }

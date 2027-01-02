@@ -51,7 +51,7 @@ pub mod sales_values {
         enter::trigger_task,
         fields::validate,
         schedule::{Schedule, now_iso},
-        values::{mail, person, phone},
+        values::{mail, person, phone, placed_phone},
     };
     pub use crate::shared::{fields::field_options, pipelines::NEW_STAGES};
     pub use crate::sql::duplicates::{company, dup_keys, inn, inn_field, person as person_key};

@@ -59,6 +59,7 @@ async fn lock(db: &mut PgConnection, tables: &[Table]) -> Result<bool> {
 pub async fn init(pool: &PgPool) -> Result<()> {
     let mut tx = pool.begin().await?;
     if !lock(&mut tx, PIPES).await? {
+        query("INSERT INTO loss_reasons(name,position) SELECT name,pos FROM unnest($1::text[]) WITH ORDINALITY t(name,pos) WHERE NOT EXISTS(SELECT FROM loss_reasons)").bind(["Не устроили условия","Дорого","Выбрали других","Долго не отвечает"].as_slice()).execute(&mut *tx).await?;
         query(include_str!("../migrations/seed.sql"))
             .execute(&mut *tx)
             .await?;

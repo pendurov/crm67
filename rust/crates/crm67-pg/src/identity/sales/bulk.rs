@@ -285,7 +285,7 @@ impl Accounts {
                 changes.push(change)
             }
         }
-        let mut result = json!({"ok":true,"count":ids.len(),"changed":ids.len(),"copied":copies.len(),"first_id":copies.first(),"ids":copies});
+        let mut result = json!({"ok":true,"count":ids.len(),"changed":ids.len(),"updated":ids.len(),"copied":copies.len(),"first_id":copies.first(),"ids":copies});
         if action == "task" {
             let rows:Vec<(i64,String)>=query_as("SELECT id,to_jsonb(t)::text FROM tasks t WHERE xmin::text::bigint=mod(txid_current(),4294967296)").fetch_all(&mut *r.tx).await?;
             for (id, raw) in rows {

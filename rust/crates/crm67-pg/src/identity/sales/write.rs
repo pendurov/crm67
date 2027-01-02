@@ -145,12 +145,13 @@ impl Request {
         let company = take("company_name", 255)?;
         let address = take("company_address", 500)?;
         let name = take("contact_name", 255)?;
-        let phone = take("contact_phone", 80)?;
+        let (phone, work) = values::placed_phone(&json!(take("contact_phone", 80)?));
         let email = take("contact_email", 254)?;
         if company.is_empty() && !address.is_empty() {
             return Err("Укажите компанию".into());
         }
-        let make_contact = !name.is_empty() || !phone.is_empty() || !email.is_empty();
+        let make_contact =
+            !name.is_empty() || !phone.is_empty() || !work.is_empty() || !email.is_empty();
         if !company.is_empty() || make_contact {
             let u = self.user().ok_or("Нет прав")?;
             if !can(u, CONTACTS_CREATE) {
@@ -179,7 +180,7 @@ impl Request {
                     .save(
                         Kind::Contact,
                         None,
-                        &json!({"name":name,"phone":phone,"email":email,
+                        &json!({"name":name,"phone":phone,"work_phone":work,"email":email,
                     "company_id":data["company_id"],"owner_id":owner}),
                     )
                     .await?;
@@ -426,7 +427,12 @@ impl Request {
             }
         }
         if kind != Kind::Deal && row["name"] == "" {
-            return Err("Укажите название или имя".into());
+            return Err(if kind == Kind::Contact {
+                "Заполните хотя бы одно поле контакта"
+            } else {
+                "Укажите название или имя"
+            }
+            .into());
         }
         if creating && row["owner_id"].is_null() {
             row["owner_id"] = u.id.into()
@@ -487,7 +493,7 @@ impl Request {
             row["loss_reason"] = "".into()
         }
         if old.get("id").is_some() && row["name"] == "" {
-            return Err("Укажите название сделки".into());
+            row["name"] = json!(format!("#{}", old["id"]));
         }
         Ok(())
     }

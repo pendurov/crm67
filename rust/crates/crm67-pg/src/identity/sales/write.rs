@@ -147,17 +147,17 @@ impl Request {
         let name = take("contact_name", 255)?;
         let phone = take("contact_phone", 80)?;
         let email = take("contact_email", 254)?;
+        if company.is_empty() && !address.is_empty() {
+            return Err("Укажите компанию".into());
+        }
         let make_contact = !name.is_empty() || !phone.is_empty() || !email.is_empty();
         if !company.is_empty() || make_contact {
             let u = self.user().ok_or("Нет прав")?;
             if !can(u, CONTACTS_CREATE) {
                 return Err("Нет прав".into());
             }
-            let owner = if can(u, SECTION_BASE) {
-                data["owner_id"].as_i64().unwrap_or(u.id)
-            } else {
-                u.id
-            };
+            let owner = data["owner_id"].as_i64().unwrap_or(u.id);
+            self.check_owner(Kind::Contact, Some(owner)).await?;
             if !company.is_empty() {
                 if !data["company_id"].is_null() {
                     return Err("Проверьте компанию".into());
@@ -429,7 +429,9 @@ impl Request {
             if row[key] != old[key]
                 && let Some(n) = row[key].as_i64()
             {
-                self.require_visible(target, n).await?;
+                if self.sales_rows(target, 0, 1, Some(n)).await?.is_empty() {
+                    return Err("Проверьте связь".into());
+                }
             }
         }
         Ok(row)

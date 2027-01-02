@@ -323,7 +323,7 @@ impl Request {
                             .await?
                             .is_empty()
                     {
-                        return Err("Запись не найдена".into());
+                        return Err("Проверьте связь".into());
                     }
                 }
             }

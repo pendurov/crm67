@@ -84,6 +84,13 @@ impl Request {
             .map_or(Some(50), |s| s.parse::<i64>().ok())
             .filter(|n| matches!(n, 25 | 50 | 100))
             .ok_or("Проверьте размер страницы")?;
+        let owner = arg("owner_id");
+        if !matches!(owner, "" | "unassigned") && !owner.parse::<i64>().is_ok_and(|v| v > 0) {
+            return Err("Проверьте ответственного".into());
+        }
+        if !arg("created_to").is_empty() && arg("created_from") > arg("created_to") {
+            return Err("Проверьте период".into());
+        }
         if !matches!(arg("kind"), "contact" | "company" | "all")
             || !matches!(arg("preset"), "" | "overdue" | "no_tasks" | "no_deals")
         {

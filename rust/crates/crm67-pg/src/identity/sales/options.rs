@@ -53,6 +53,13 @@ impl Request {
                 }
             }
         }
+        if let Some(b) = body
+            && b["columns"]
+                .as_array()
+                .is_none_or(|a| a.len() != columns.len())
+        {
+            return Err("Проверьте столбцы".into());
+        }
         if !columns.contains(&"name") {
             if body.is_some() {
                 return Err("Укажите колонку названия".into());

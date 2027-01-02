@@ -1226,7 +1226,10 @@ async fn dispatch(
             }
             ["deals", "quick"] => {
                 drop(req);
-                return Ok(ok(json!({"id":db.save_sales(h,Kind::Deal,None,b).await?})));
+                return Ok(reply(
+                    201,
+                    json!({"id":db.save_sales(h,Kind::Deal,None,b).await?}),
+                ));
             }
             ["me", "password"] => {
                 drop(req);

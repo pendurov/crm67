@@ -226,6 +226,21 @@ impl Accounts {
                         && a.iter().all(|v| v.as_str().is_some_and(|s| s.len() <= 120))
                 })
                 .ok_or("Проверьте столбцы")?;
+            let mut allowed:std::collections::BTreeSet<String>=query_scalar("SELECT 'field:'||id FROM custom_fields WHERE entity_type=$1 AND (api_only=0 OR $2)").bind(kind).bind(req.user().is_some_and(|u|u.role_kind=="owner")).fetch_all(&mut *req.tx).await?.into_iter().collect();
+            allowed.extend(
+                [
+                    "name", "company", "position", "owner", "phone", "email", "website", "tags",
+                    "created",
+                ]
+                .map(String::from),
+            );
+            if !columns
+                .iter()
+                .all(|v| v.as_str().is_some_and(|s| allowed.remove(s)))
+                || allowed.contains("name")
+            {
+                return Err("Проверьте столбцы".into());
+            }
             query("INSERT INTO entity_list_columns(user_id,kind,columns_json) VALUES($1,$2,$3::jsonb) ON CONFLICT(user_id,kind) DO UPDATE SET columns_json=excluded.columns_json")
                 .bind(me).bind(kind).bind(serde_json::to_string(columns)?).execute(&mut *req.tx).await?;
             json!({"columns":columns})

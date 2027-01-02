@@ -222,6 +222,21 @@ impl Request {
                 }
             }
         }
+        if let Some(main) = contacts.iter().find(|c| c["id"] == item["contact_id"]) {
+            item["contact_name"] = main["name"].clone();
+            item["contact_phone"] = main["phone"].clone();
+            item["contact_email"] = main["email"].clone();
+        }
+        if let Some(company) = item["company_id"].as_i64()
+            && let Some(co) = self
+                .sales_rows(Kind::Company, 0, 1, Some(company))
+                .await?
+                .pop()
+        {
+            item["company_name"] = co["name"].clone();
+            item["company_phone"] = co["phone"].clone();
+            item["company_email"] = co["email"].clone();
+        }
         item["contacts"] = json!(contacts);
         let args = std::collections::HashMap::from([("deal_id".to_string(), id.to_string())]);
         item["tasks"] = json!(self.task_page(0, 200, &args).await?.0);

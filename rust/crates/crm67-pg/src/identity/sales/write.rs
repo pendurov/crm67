@@ -490,7 +490,15 @@ impl Request {
             can(u, SECTION_BASE) || owner == Some(u.id)
         };
         if !allowed {
-            return Err("Нельзя назначить ответственного".into());
+            let u = self.user().ok_or("Нет прав")?;
+            return Err(
+                if kind == Kind::Deal && u.deal_scope == "group" && u.group_id.is_some() {
+                    "Можно назначать только сотрудникам своего отдела"
+                } else {
+                    "Можно назначать только себе"
+                }
+                .into(),
+            );
         }
         if let Some(n) = owner {
             let active:bool=query_scalar("SELECT EXISTS(SELECT FROM users u JOIN roles r ON r.id=u.role_id

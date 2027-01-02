@@ -73,7 +73,14 @@ impl Request {
 
     pub(super) async fn dialog_scope(&mut self, area: &str, id: i64) -> Result<&'static str> {
         let u = self.user().ok_or("Нет прав")?;
-        if !can(u, SECTION_INBOX) || !can(u, SEE_NOTES) {
+        if !can(u, SEE_NOTES) {
+            return Err("Нет прав".into());
+        }
+        self.visible_dialog(area, id).await
+    }
+    async fn visible_dialog(&mut self, area: &str, id: i64) -> Result<&'static str> {
+        let u = self.user().ok_or("Нет прав")?;
+        if !can(u, SECTION_INBOX) {
             return Err("Нет прав".into());
         }
         let (table, col) = match area {
@@ -81,7 +88,26 @@ impl Request {
             "inbox" => ("inbox_leads", "inbox_lead_id"),
             _ => return Err("Запись не найдена".into()),
         };
-        if !query_scalar::<_,bool>(&format!("SELECT EXISTS(SELECT FROM {table} t JOIN pipelines p ON p.id=t.pipeline_id WHERE t.id=$1 AND p.archived_at IS NULL AND ($2::bigint[] IS NULL OR p.id=ANY($2)))")).bind(id).bind(u.pipeline_ids.clone()).fetch_one(&mut *self.tx).await?{return Err("Запись не найдена".into())}
+        let pipes = u.pipeline_ids.clone();
+        let mut sql = format!(
+            "SELECT EXISTS(SELECT FROM {table} t JOIN pipelines p ON p.id=t.pipeline_id WHERE t.id=$1 AND p.archived_at IS NULL AND ($2::bigint[] IS NULL OR p.id=ANY($2))"
+        );
+        let owners = if area == "inbox" {
+            self.people().await?
+        } else {
+            None
+        };
+        if owners.is_some() {
+            sql.push_str(" AND (t.status='pending' OR t.resolved_by=ANY($3))");
+        }
+        sql.push(')');
+        let mut check = query_scalar::<_, bool>(&sql).bind(id).bind(pipes);
+        if let Some(ids) = owners {
+            check = check.bind(ids);
+        }
+        if !check.fetch_one(&mut *self.tx).await? {
+            return Err("Запись не найдена".into());
+        }
         Ok(col)
     }
     pub async fn dialog_page(
@@ -91,7 +117,7 @@ impl Request {
         offset: i64,
         limit: i64,
     ) -> Result<(Vec<Value>, i64)> {
-        let col = self.dialog_scope(area, id).await?;
+        let col = self.visible_dialog(area, id).await?;
         let details = can(self.user().ok_or("Нет прав")?, SEE_CONTACT_DETAILS);
         let total = query_scalar(&format!(
             "SELECT count(*) FROM deal_communications WHERE {col}=$1"
@@ -99,6 +125,9 @@ impl Request {
         .bind(id)
         .fetch_one(&mut *self.tx)
         .await?;
+        if !self.user().is_some_and(|u| can(u, SEE_NOTES)) {
+            return Ok((Vec::new(), total));
+        }
         let external = details && self.user().is_some_and(|u| can(u, SEE_FILES));
         let raw:Vec<String>=query_scalar(&format!("SELECT to_jsonb(x)::text FROM (SELECT c.id,c.deal_id,c.chat_id,c.inbox_lead_id,c.user_id,c.kind,c.direction,c.subject,c.meta_json,c.body,c.created_at,c.important,c.source,c.integration_id,c.channel,c.contact_id,c.status,c.error_text,c.duration_sec,c.external_files_json,coalesce(c.recording_url,'')<>'' AS has_recording,c.reply_to_id,c.seen_at,c.conv_key AS thread,c.peer,u.name AS author,l.name AS link_name,c.peer ~ '^tg@.*[.][gs][0-9]' telegram_group
         FROM deal_communications c LEFT JOIN users u ON u.id=c.user_id LEFT JOIN integration_links l ON l.id=c.integration_id WHERE c.{col}=$1 ORDER BY c.id LIMIT $2 OFFSET $3) x ORDER BY x.id"))

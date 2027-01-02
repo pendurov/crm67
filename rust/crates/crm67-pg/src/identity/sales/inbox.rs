@@ -43,13 +43,15 @@ impl Accounts {
                 .bind(pipe).bind(title).bind(field(b,"contact_name",255)?).bind(field(b,"company_name",255)?)
                 .bind(field(b,"phone",80)?).bind(field(b,"email",254)?).bind(field(b,"website",255)?)
                 .bind(field(b,"source",255)?).bind(field(b,"message",10000)?).bind(me).bind(pipes)
-                .fetch_optional(&mut *req.tx).await?.ok_or("Проверьте воронку")?;
+                .fetch_optional(&mut *req.tx).await?.ok_or("Проверьте данные заявки")?;
             req.tx.commit().await?;
             return Ok(json!({"id":saved}));
         };
+        let owners = req.people().await?;
         let raw:String=query_scalar("SELECT to_jsonb(l)::text FROM inbox_leads l JOIN pipelines p ON p.id=l.pipeline_id
-            WHERE l.id=$1 AND p.archived_at IS NULL AND ($2::bigint[] IS NULL OR p.id=ANY($2)) FOR UPDATE OF l")
-            .bind(id).bind(pipes).fetch_optional(&mut *req.tx).await?.ok_or("Запись не найдена")?;
+            WHERE l.id=$1 AND p.archived_at IS NULL AND ($2::bigint[] IS NULL OR p.id=ANY($2))
+            AND (l.status='pending' OR $3::bigint[] IS NULL OR l.resolved_by=ANY($3)) FOR UPDATE OF l")
+            .bind(id).bind(pipes).bind(owners).fetch_optional(&mut *req.tx).await?.ok_or("Запись не найдена")?;
         let lead: Value = serde_json::from_str(&raw)?;
         let current = lead["status"].as_str().unwrap_or_default();
         let mut deal = None;
@@ -168,10 +170,22 @@ impl Request {
             return Err("Нет прав".into());
         }
         let pipes = u.pipeline_ids.clone();
+        if let Some(id) = pipeline
+            && (pipes.as_ref().is_some_and(|p| !p.contains(&id))
+                || !query_scalar::<_, bool>(
+                    "SELECT EXISTS(SELECT FROM pipelines WHERE id=$1 AND archived_at IS NULL)",
+                )
+                .bind(id)
+                .fetch_one(&mut *self.tx)
+                .await?)
+        {
+            return Err("Укажите воронку".into());
+        }
         let raw:Vec<String>=query_scalar(
             "SELECT (to_jsonb(l)-'peer_key'-'contact_id'-'deal_id'||jsonb_build_object('deal_id',CASE WHEN EXISTS(SELECT FROM deals d JOIN stages ds ON ds.id=d.stage_id WHERE d.id=l.deal_id AND d.deleted_at IS NULL AND ($1 IS NULL OR ds.pipeline_id=ANY($1)) AND ($5::bigint[] IS NULL OR d.owner_id=ANY($5))) THEN l.deal_id END))::text FROM inbox_leads l
              WHERE ($1::bigint[] IS NULL OR pipeline_id=ANY($1)) AND ($2::bigint IS NULL OR pipeline_id=$2)
-             AND ($3='all' OR status=$3 OR ($3='suspicious' AND status='pending' AND suspicious<>'')) AND ($4='' OR strpos(crm67_lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),crm67_lower($4))>0)
+             AND (l.status='pending' OR $5 IS NULL OR l.resolved_by=ANY($5))
+             AND ($3='all' OR (status=$3 AND ($3<>'pending' OR suspicious='')) OR ($3='suspicious' AND status='pending' AND suspicious<>'')) AND ($4='' OR strpos(crm67_lower(concat_ws(' ',title,contact_name,company_name,phone,email,message)),crm67_lower($4))>0)
              ORDER BY id DESC LIMIT 200")
             .bind(pipes).bind(pipeline).bind(state).bind(search).bind(owners).fetch_all(&mut *self.tx).await?;
         let mut out = Vec::new();

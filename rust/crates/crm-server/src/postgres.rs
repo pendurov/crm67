@@ -355,6 +355,7 @@ pub(crate) fn respond(result: Result<Response>) -> Response {
                 "Нет прав"
                 | "Нужен хотя бы один действующий владелец"
                 | "Недостаточно прав"
+                | "Изменить срок может исполнитель или владелец"
                 | "Нельзя назначить ответственного" => {
                     error(403, "Нет прав")
                 }
@@ -1331,9 +1332,7 @@ async fn dispatch(
                 return page(items, total, number("offset"));
             }
             "search" => {
-                return Ok(ok(req
-                    .search(q.get("q").map_or("", String::as_str), limit)
-                    .await?));
+                return Ok(ok(req.search(q).await?));
             }
             "trash/tasks" => {
                 let mut args = q.clone();

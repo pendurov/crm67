@@ -24,6 +24,7 @@ fn can(user: &User, right: Right) -> bool {
     user.rights.iter().any(|r| r == right.code())
 }
 
+mod search;
 #[derive(Default)]
 struct Selection<'a> {
     exact: Option<i64>,
@@ -33,6 +34,7 @@ struct Selection<'a> {
     pipeline: Option<i64>,
     stage: Option<i64>,
     search: &'a str,
+    global: Option<&'a search::Search>,
     deleted: bool,
     count: bool,
     params: Option<&'a filters::Params>,
@@ -93,27 +95,6 @@ impl Request {
         .await
     }
 
-    pub async fn search(&mut self, text: &str, limit: u16) -> Result<Value> {
-        let mut result = json!({"totals":{}});
-        for kind in [Kind::Deal, Kind::Contact, Kind::Company] {
-            let (rows, total) = self
-                .select_sales(
-                    kind,
-                    Selection {
-                        search: text.trim(),
-                        limit: limit.clamp(1, 50),
-                        count: true,
-                        ..Default::default()
-                    },
-                )
-                .await?;
-            let key = kind.names().0;
-            result[key] = Value::Array(rows);
-            result["totals"][key] = json!(total);
-        }
-        Ok(result)
-    }
-
     async fn select_sales(
         &mut self,
         kind: Kind,
@@ -127,6 +108,7 @@ impl Request {
             pipeline,
             stage,
             search,
+            global,
             deleted,
             count,
             params,
@@ -160,7 +142,7 @@ impl Request {
         } else {
             "NOT MATERIALIZED"
         };
-        let projection = if short_list {
+        let projection = if short_list && global.is_none() {
             "d.id,d.contact_id,d.company_id"
         } else {
             "d.*"
@@ -243,6 +225,9 @@ impl Request {
                 " AND ($7 IS NULL OR st.pipeline_id=$7) AND ($8 IS NULL OR e.stage_id=$8)",
             );
         }
+        if let Some(filter) = global {
+            filter.apply(kind, &mut constraints, &mut doc);
+        }
         if !search.is_empty() && !(kind == Kind::Deal && params.is_some()) {
             // Hidden phones and email addresses must not become searchable through result counts.
             if !details {
@@ -251,15 +236,23 @@ impl Request {
             let expression = match kind {
                 Kind::Deal => "concat_ws(' ',e.name,e.tags,e.source)",
                 Kind::Company => {
-                    "concat_ws(' ',e.name,e.phone,e.email,e.email2,e.email3,e.website)"
+                    "concat_ws(' ',e.name,e.phone,e.email,e.email2,e.email3,e.website,e.tags)"
+                }
+                Kind::Contact if can(user, SECTION_BASE) => {
+                    "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3,e.tags,(SELECT name FROM companies WHERE id=e.company_id AND deleted_at IS NULL))"
                 }
                 Kind::Contact => {
-                    "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3)"
+                    "concat_ws(' ',e.name,e.phone,e.work_phone,e.email,e.email2,e.email3,e.tags)"
                 }
             };
-            constraints.push_str(&format!(
-                " AND strpos(crm67_lower({expression}),crm67_lower($9))>0"
-            ));
+            let expression = if can(user, SECTION_BASE) && kind != Kind::Deal {
+                format!(
+                    "concat_ws(' ',{expression},(SELECT string_agg(cv.value,' ') FROM custom_field_values cv JOIN custom_fields cf ON cf.id=cv.field_id WHERE cv.entity_id=e.id AND cf.entity_type='{name}'))"
+                )
+            } else {
+                expression.to_owned()
+            };
+            constraints.push_str(&format!(" AND NOT EXISTS(SELECT FROM regexp_split_to_table(crm67_lower($9),'[[:space:]]+') w WHERE strpos(crm67_lower({expression}),w)=0 AND strpos(translate(crm67_lower({expression}),'.-@',''),translate(w,'.-@',''))=0)"));
         }
         let order = if let Some(ref sort) = sorted {
             sort.as_str()

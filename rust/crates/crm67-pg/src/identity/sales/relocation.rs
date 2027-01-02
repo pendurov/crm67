@@ -5,6 +5,7 @@ use crm_core::migration_csv as amo;
 use std::collections::{BTreeMap, BTreeSet};
 mod apply;
 mod media;
+mod staff;
 const BAD: &str = "Проверьте параметры переноса";
 const CONFLICT: &str = "Состояние переезда изменилось";
 const STALE: &str = "База изменилась после плана";
@@ -199,6 +200,7 @@ impl Accounts {
         b: &Value,
         snapshot: Option<(Value, Vec<u8>)>,
     ) -> Result<Value> {
+        let (expected, hashes) = self.staff_passwords(h, path).await?;
         let mut r = self.relocation_request(h, m, path).await?;
         let actor = r.user().ok_or("Нет прав")?.id;
         let (id,state,cfg,progress,url):(i64,String,String,String,String)=query_as("SELECT j.id,status,settings_json::text,progress_json::text,account_url FROM migration_jobs j JOIN crm67_csv_source f ON f.job_id=j.id WHERE (j.owner_id=$1 OR $2) AND status IN ('connected','planned') FOR UPDATE OF j")
@@ -206,6 +208,9 @@ impl Accounts {
         let mut progress: Value = serde_json::from_str(&progress)?;
         let mut cfg: Value = serde_json::from_str(&cfg)?;
         let remote = url.starts_with("https://");
+        if path.ends_with("/start") && expected != remote.then_some(id) {
+            return Err(STALE.into());
+        }
         if let Some((before, raw)) = snapshot {
             if !remote || !path.ends_with("/plan") || before != r.migration_view(&[]).await? {
                 return Err(CONFLICT.into());
@@ -227,6 +232,7 @@ impl Accounts {
             "/api/migration/cancel" => "cancelled",
             "/api/migration/settings" => {
                 let next = r.csv_settings(b, &progress["overview"], actor).await?;
+                r.new_staff(&next, &progress["overview"]).await?;
                 let selection = |v: &Value| {
                     v["pipelines"]
                         .as_array()
@@ -282,7 +288,9 @@ impl Accounts {
                 {
                     return Err(CONFLICT.into());
                 }
-                let plan = r.csv_plan(&model, &cfg).await?;
+                let mut plan = r.csv_plan(&model, &cfg).await?;
+                let staff = r.new_staff(&cfg, &progress["overview"]).await?;
+                staff::include(&mut plan, &staff)?;
                 if path.ends_with("plan") {
                     progress["plan"] = plan;
                     "planned"
@@ -290,6 +298,7 @@ impl Accounts {
                     if plan != progress["plan"] {
                         return Err(STALE.into());
                     }
+                    r.insert_staff(actor, &mut cfg, staff, hashes).await?;
                     saved = media::prepare(&model, &plan).await?;
                     report = r.csv_apply(id, actor, &model, &cfg, &plan, &saved).await?;
                     progress =
@@ -363,10 +372,40 @@ impl Request {
         }
         let mut users = json!({});
         let mut checked = BTreeSet::new();
-        for u in ov["users"].as_array().ok_or(BAD)? {
+        let people = ov["users"].as_array().ok_or(BAD)?;
+        let emails = people
+            .iter()
+            .filter(|u| b["users"][u["id"].as_str().unwrap_or_default()]["mode"] == "create")
+            .filter_map(|u| u["email"].as_str())
+            .map(|e| e.trim().to_lowercase())
+            .collect::<Vec<_>>();
+        let mut existing = BTreeMap::new();
+        if !emails.is_empty() && ov["direct"] == true {
+            existing = query_as::<_, (String, i64)>(
+                "SELECT lower(email),id FROM users WHERE lower(email)=ANY($1)",
+            )
+            .bind(emails)
+            .fetch_all(&mut *self.tx)
+            .await?
+            .into_iter()
+            .collect();
+        }
+        for u in people {
             let key = u["id"].as_str().ok_or(BAD)?;
             let choice = &b["users"][key];
             let id = match choice["mode"].as_str() {
+                Some("create") if ov["direct"] == true => {
+                    let email = u["email"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_lowercase();
+                    let Some(&id) = existing.get(&email) else {
+                        users[key] = json!({"mode":"create","roleId":choice["roleId"]});
+                        continue;
+                    };
+                    id
+                }
                 Some("user") => choice["userId"].as_i64().ok_or(BAD)?,
                 Some("me") | None => me,
                 _ => return Err(BAD.into()),
@@ -374,7 +413,7 @@ impl Request {
             if checked.insert(id) {
                 self.check_owner(Kind::Deal, Some(id)).await?
             }
-            users[key] = if choice["mode"] != "user" {
+            users[key] = if choice["mode"] != "user" && choice["mode"] != "create" {
                 json!({"mode":"me"})
             } else {
                 json!({"mode":"user","userId":id})

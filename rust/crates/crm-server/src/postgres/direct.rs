@@ -578,15 +578,40 @@ async fn direct_postgres() -> Result<()> {
         )
         .await?;
     let portal = "https://crm67.amocrm.ru";
-    let overview = json!({"direct":true,"account":{"name":"Demo"},"pipelines":[{"id":73,"name":"Remote sales"}],"users":[{"id":"52","name":"Admin"}]});
+    let overview = json!({"direct":true,"account":{"name":"Demo"},"pipelines":[{"id":73,"name":"Remote sales"}],"users":[{"id":"52","name":"Admin"},{"id":"53","name":"New Agent","email":"NEW-AGENT@test.example"},{"id":"54","name":"Taken","email":"owner@test.example"}]});
     let settings = json!({"pipelines":[{"id":73}],"users":{"52":{"mode":"user","userId":manager}},"files":"none","loose":false});
     for n in [1, 0] {
         db.remote_source(&h, portal, overview.clone()).await?;
         let plan = "/api/migration/plan";
         let cfg = "/api/migration/settings";
+        let mut settings = settings.clone();
+        settings["users"]["54"] = json!({"mode":"create"});
+        for (key, choice) in [("52", json!({"mode":"create"}))] {
+            let mut invalid = settings.clone();
+            invalid["users"][key] = choice;
+            assert!(
+                db.relocation(&h, &Method::PUT, cfg, &invalid, None)
+                    .await
+                    .is_err()
+            );
+        }
+        if n == 1 {
+            settings["users"]["53"] = json!({"mode":"create","roleId":999999});
+            assert!(
+                db.relocation(&h, &Method::PUT, cfg, &settings, None)
+                    .await
+                    .is_err()
+            );
+        }
+        settings["users"]["53"] = json!({"mode":"create"});
         db.relocation(&h, &Method::PUT, cfg, &settings, None)
             .await?;
         let before = db.remote_job(&h, &Method::POST, plan).await?.unwrap();
+        assert_eq!(before["settings"]["users"]["54"]["mode"], "user");
+        assert_eq!(
+            before["settings"]["users"]["53"]["mode"],
+            if n == 1 { "create" } else { "user" }
+        );
         let data = [
             json!({}),
             json!({"_embedded":{"users":[]}}),
@@ -598,7 +623,7 @@ async fn direct_postgres() -> Result<()> {
             json!({"_embedded":{"contacts":[{"id":81,"name":"Remote customer"},{"id":82,"name":"Additional customer"}]}}),
             json!({"_embedded":{"notes":[{"id":777,"entity_id":901,"params":{"text":"Remote note"}}]}}),
             json!({"_embedded":{"notes":[]}}),
-            json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","complete_till":1767261600}]}}),
+            json!({"_embedded":{"tasks":[{"id":912,"entity_type":"leads","entity_id":901,"text":"Call back","responsible_user_id":53,"complete_till":1767261600}]}}),
             json!({"_embedded":{"tasks":[]}}),
             json!({"_embedded":{"events":[
               {"type":"lead_status_changed","entity_id":901,"created_at":1700000009,"value_before":[{"lead_status":{"id":142,"pipeline_id":73}}],"value_after":[{"lead_status":{"id":100,"pipeline_id":73}}]},
@@ -634,6 +659,10 @@ async fn direct_postgres() -> Result<()> {
         let view = db
             .relocation(&h, &Method::POST, plan, &Value::Null, Some((current, raw)))
             .await?;
+        assert_eq!(
+            view["plan"]["counts"]["users"].as_u64().unwrap_or_default(),
+            n as u64
+        );
         for k in ["deals", "contacts", "notes", "tasks"] {
             assert_eq!(
                 view["plan"]["counts"][k],

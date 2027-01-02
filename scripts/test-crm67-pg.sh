@@ -45,6 +45,8 @@ test_runtime() {
     imported=$(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT stored_name FROM attachments a JOIN contacts c ON a.entity_type='contact' AND c.id=a.entity_id WHERE c.name='Directory customer' AND a.filename='invoice.txt' AND a.byte_size=12")
     [[ "$imported" =~ ^[0-9a-f]{48}$ && $(cat "$tmp/direct-uploads/$imported") == invoice-body ]]
     [[ $(find "$tmp/direct-uploads" -type f | wc -l) -eq 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM users u JOIN roles r ON r.id=u.role_id JOIN tasks t ON t.owner_id=u.id WHERE t.title='Call back' AND u.email='new-agent@test.example' AND r.builtin='manager' AND u.password_hash<>''") == 1 ]]
+    [[ $(psql -XAtq -d direct_test -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM access_activity WHERE target_name='New Agent' AND event LIKE '%добавлен в CRM%'") == 1 ]]
     createdb signal_test
     CRM67_TEST_SERVER_URL="postgres://$PGUSER@localhost/signal_test?host=$tmp" cargo test --locked -p crm-server --test server -- --include-ignored
     createdb http_test

@@ -24,8 +24,16 @@ with socket.socket() as sock:
 cookie = ""
 
 
-def call(path, body=None, method=None, status=200, **headers):
+def call(path, body=None, method=None, status=None, **headers):
     global cookie
+    if status is None:
+        create = body is not None and method in (None, "POST") and (path in {
+            "deals","tasks","contacts","companies","pipelines","stages","custom-fields",
+            "pipeline-groups","roles","users","user-groups","inbox","entities/bulk-task"}
+            or path.startswith("entity-notes/")
+            or (path.startswith("tasks/") and path.endswith("/checklist"))
+            or (path.startswith("deals/") and path.endswith(("/notes", "/communications"))))
+        status = 201 if create else 200
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     conn.request(method or ("GET" if body is None else "POST"), "/api/" + path,
                  None if body is None else json.dumps(body),

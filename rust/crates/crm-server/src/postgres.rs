@@ -1,4 +1,4 @@
-// CRM 67 — изменённая версия today CRM, 2027-01-01.
+// CRM 67 — изменённая версия today CRM, 2027-01-02.
 //! Isolated PostgreSQL runtime. Never delegate an unsupported route to SQLite.
 use axum::{
     Router,
@@ -661,7 +661,10 @@ async fn dispatch(
             } else {
                 None
             };
-            return Ok(ok(db.bulk(h, parts[0], parts[1], b, params).await?));
+            return Ok(reply(
+                if parts[1] == "bulk-task" { 201 } else { 200 },
+                db.bulk(h, parts[0], parts[1], b, params).await?,
+            ));
         }
         (&Method::GET, ["tasks", raw]) if raw.parse::<i64>().is_ok() => {
             return Ok(ok(req.task_detail(raw.parse()?).await?));
@@ -1053,7 +1056,7 @@ async fn dispatch(
             let id = db
                 .entity_note(h, kind, raw.parse().map_err(|_| "Проверьте номер")?, b)
                 .await?;
-            return Ok(ok(json!({"id":id})));
+            return Ok(reply(201, json!({"id":id})));
         }
         (&Method::PATCH, ["deals", raw, "notes", note]) => {
             drop(req);
@@ -1071,7 +1074,7 @@ async fn dispatch(
             [area @ ("pipelines" | "stages" | "custom-fields" | "pipeline-groups")],
         ) => {
             drop(req);
-            return Ok(ok(db.configure(h, area, None, b).await?));
+            return Ok(reply(201, db.configure(h, area, None, b).await?));
         }
         (&Method::DELETE, ["stages", raw]) => {
             let id = raw.parse().map_err(|_| "Проверьте этап")?;
@@ -1163,7 +1166,10 @@ async fn dispatch(
             .map(|s| s.parse())
             .transpose()
             .map_err(|_| "Проверьте номер")?;
-        return Ok(ok(db.checklist(h, id, item, m, b).await?));
+        return Ok(reply(
+            if *m == Method::POST { 201 } else { 200 },
+            db.checklist(h, id, item, m, b).await?,
+        ));
     }
     let number = |key: &str| q.get(key).and_then(|s| s.parse::<i64>().ok());
     let pipeline = number("pipeline_id");
@@ -1186,7 +1192,7 @@ async fn dispatch(
                         b,
                     )
                     .await?;
-                return Ok(ok(json!({"id":n})));
+                return Ok(reply(201, json!({"id":n})));
             }
             [
                 name @ ("tasks" | "deals" | "companies" | "contacts"),
@@ -1226,7 +1232,7 @@ async fn dispatch(
             }
             ["inbox"] => {
                 drop(req);
-                return Ok(ok(db.lead(h, None, "create", b).await?));
+                return Ok(reply(201, db.lead(h, None, "create", b).await?));
             }
             [
                 "inbox",
@@ -1421,7 +1427,7 @@ async fn dispatch(
         if !undo.is_null() {
             response["undo"] = undo;
         }
-        return Ok(ok(response));
+        return Ok(reply(if id.is_none() { 201 } else { 200 }, response));
     }
     if m == Method::DELETE
         && let (Some(k), Some(n)) = (kind, id)
@@ -1457,7 +1463,10 @@ async fn admin(
         (&Method::POST, ["user-groups"]) | (&Method::PATCH, ["user-groups", _]) => {
             let id = parts.get(1).map(|v| number(v)).transpose()?;
             let saved = db.save_group(h, id, name).await?;
-            Ok(ok(json!({"id":saved,"name":name.trim()})))
+            Ok(reply(
+                if id.is_none() { 201 } else { 200 },
+                json!({"id":saved,"name":name.trim()}),
+            ))
         }
         (&Method::POST, ["users", id, "password"]) => {
             db.reset_password(h, number(id)?, field("password").to_owned())
@@ -1514,7 +1523,10 @@ async fn admin(
                 )
                 .await?
             };
-            Ok(ok(json!({"id":id})))
+            Ok(reply(
+                if *m == Method::POST { 201 } else { 200 },
+                json!({"id":id}),
+            ))
         }
         (&Method::DELETE, ["roles", id]) => {
             let to = q.get("move_to").map(|v| number(v)).transpose()?;
@@ -1540,9 +1552,11 @@ async fn admin(
                 _ => return Err("Проверьте воронки".into()),
             };
             let id = parts.get(1).map(|v| number(v)).transpose()?;
-            Ok(ok(db
-                .save_staff_role(h, id, name, &rights, scope, assigned)
-                .await?))
+            Ok(reply(
+                if id.is_none() { 201 } else { 200 },
+                db.save_staff_role(h, id, name, &rights, scope, assigned)
+                    .await?,
+            ))
         }
         _ => Ok(error(
             501,

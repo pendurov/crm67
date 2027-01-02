@@ -149,7 +149,7 @@ export function draftOf(job: MigrationJob, crmUsers: StaffMember[] = []): Draft 
     ),
     // у файла выгрузки контактов без сделок и файлов нет: сервер хранит loose: false, files: 'none'
     loose: csv ? false : fresh ? !overview?.direct : saved.loose,
-    files: csv || overview?.direct ? 'none' : (saved.files ?? 'open'),
+    files: csv || (fresh && overview?.direct) ? 'none' : (saved.files ?? 'open'),
     users: Object.fromEntries(
       (overview?.users ?? []).map(u => [u.id, userPick(saved.users?.[u.id], u, crmUsers, csv)]),
     ),
@@ -368,7 +368,7 @@ function ConnectStep({ ctl }: { ctl: Controller }) {
       {!csv && (
         <p className="migration-hint">
           {t(
-            'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения не переносятся. Подключение действует один час.',
+            'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи. Вложения можно выбрать отдельно. Подключение действует один час.',
           )}
         </p>
       )}
@@ -518,7 +518,7 @@ function PipelinesStep({ ctl }: { ctl: Editing }) {
           </li>
         )}
       </ul>
-      {!csv && !job.overview.direct && (
+      {!csv && (
         <div className="migration-row">
           <span>{t('Файлы')}</span>
           <Select
@@ -688,7 +688,7 @@ function PlanStep({ ctl }: { ctl: Editing }) {
   return (
     <Step n={4} title={t('План')}>
       <p>
-        {isCsv(job) || job.overview.direct
+        {isCsv(job)
           ? t('Сделок {0}, контактов {1}, компаний {2}, примечаний {3}', {
               0: num(p.counts.deals),
               1: num(p.counts.contacts),

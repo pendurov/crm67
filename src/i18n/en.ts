@@ -1,6 +1,8 @@
 // CRM 67 — изменённая версия today CRM, 2027-01-01.
 // today CRM: английский интерфейс. Ключ — русская строка, значение — перевод (src/i18n.ts)
 const en: Record<string, string> = {
+  'Не удалось получить вложения. Повторите попытку или выберите перенос без файлов':
+    'Could not retrieve attachments. Retry or choose to import without files',
   'Будут загружены все остальные контакты и компании, в том числе из невыбранных воронок.':
     'All remaining contacts and companies will be imported, including those from unselected pipelines.',
   'Ответственные за новые сделки получат доступ ко всей воронке в пределах своей роли. Проверьте назначения перед переносом.':
@@ -8,8 +10,8 @@ const en: Record<string, string> = {
   'Проверьте тип и значения пользовательских полей': 'Check the types and values of your custom fields',
   'Перенесите сделки вместе с контактами и компаниями. Перед записью проверьте план и совпадения.':
     'Import deals with their contacts and companies. Review the plan and matches before importing.',
-  'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи сделок. Вложения не переносятся. Подключение действует один час.':
-    'Includes deals, linked contacts, companies, text notes and deal tasks. Attachments are excluded. The connection lasts one hour.',
+  'Переносятся сделки, связанные контакты, компании, текстовые примечания и задачи. Вложения можно выбрать отдельно. Подключение действует один час.':
+    'Includes deals, linked contacts, companies, text notes and tasks. Attachments are optional. The connection lasts one hour.',
   'Проверьте адрес и данные подключения': 'Check the address and credentials',
   'Проверьте права доступа и данные подключения': 'Check access rights and credentials',
   'Проверьте объём выгрузки. Выберите меньше воронок': 'The export is too large. Select fewer pipelines',

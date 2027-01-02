@@ -41,7 +41,10 @@ WITH params AS (
  count(*) FILTER(WHERE m.from_stage_id IS NOT NULL AND m.created_at>=lo AND m.created_at<hi) moves
  FROM moves m JOIN selected d ON d.id=m.deal_id CROSS JOIN bounds GROUP BY m.deal_id
 ), messages AS (
- SELECT c.deal_id,max(crm67_due(c.created_at)) last_message,min(crm67_due(c.created_at)) FILTER(WHERE direction='outgoing' AND c.user_id IS NOT NULL
+ SELECT c.deal_id,max(crm67_due(c.created_at)) last_message,
+ min(crm67_due(c.created_at)) FILTER(WHERE direction='incoming') first_in,
+ max(crm67_due(c.created_at)) FILTER(WHERE direction='incoming') last_in,
+ min(crm67_due(c.created_at)) FILTER(WHERE direction='outgoing' AND c.user_id IS NOT NULL
  AND c.user_id NOT IN (SELECT id FROM service) AND crm67_due(c.created_at)>=d.created_at) first_out,
  count(*) FILTER(WHERE direction='outgoing' AND crm67_due(c.created_at)>=lo AND crm67_due(c.created_at)<hi) sent
  FROM deal_communications c JOIN selected d ON d.id=c.deal_id CROSS JOIN bounds GROUP BY c.deal_id
@@ -61,7 +64,7 @@ WITH params AS (
  min(n.created_at) FILTER(WHERE n.user_id NOT IN (SELECT id FROM service) AND n.created_at>=d.created_at) first_note
  FROM notes n JOIN selected d ON d.id=n.deal_id WHERE n.user_id IS NOT NULL GROUP BY n.deal_id
 ), base AS (
- SELECT d.*,h.entered,h.proposal_at,h.meeting_at,least(h.touched,m.first_out,t.first_completed,n.first_note) first_touch,h.replied_at stage_reply,
+ SELECT d.*,h.entered,h.proposal_at,h.meeting_at,least(h.touched,m.first_out,t.first_completed,n.first_note) first_touch,h.replied_at stage_reply,m.first_in,m.last_in,
  coalesce(m.sent,0) sent,coalesce(h.moves,0) moves,coalesce(t.done,0) done,
  coalesce(t.due_closed,0) due_closed,coalesce(t.timely,0) timely,coalesce(t.has_task,false) has_task,
  coalesce(t.overdue_count,0) overdue_count,t.overdue_due,t.overdue_type,
@@ -80,8 +83,10 @@ attempts AS (
  UNION ALL SELECT c.deal_id,c.user_id,crm67_due(c.created_at),2,c.id FROM deal_communications c
  JOIN selected d ON d.id=c.deal_id WHERE c.direction='outgoing' AND c.user_id IS NOT NULL AND c.user_id NOT IN (SELECT id FROM service)
 ), interactions AS (
- SELECT base.*,(SELECT min(crm67_due(c.created_at)) FROM deal_communications c
- WHERE c.deal_id=base.id AND c.direction='incoming' AND crm67_due(c.created_at)>base.first_touch) customer_reply
+ -- Only conversations spanning the first touch need another indexed lookup.
+ SELECT base.*,CASE WHEN first_in>first_touch THEN first_in
+ WHEN last_in>first_touch THEN (SELECT min(crm67_due(c.created_at)) FROM deal_communications c
+ WHERE c.deal_id=base.id AND c.direction='incoming' AND crm67_due(c.created_at)>base.first_touch) END customer_reply
  FROM base
 ), followups AS (
  SELECT DISTINCT ON (a.deal_id,(at_time AT TIME ZONE 'Europe/Moscow')::date) a.deal_id,a.user_id,at_time

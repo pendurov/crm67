@@ -695,7 +695,8 @@ with tempfile.TemporaryDirectory() as work:
         assert by_stage[won]["entered_in_period"]==1 and by_stage[won]["passed_through"]==0
         # Two incoming messages before the same answer represent one wait.
         sql(f"""INSERT INTO deal_communications(deal_id,user_id,kind,direction,body,created_at)
-          VALUES ({sample},1,'email','outgoing','Reminder','2023-11-14 22:13:23'),
+          VALUES ({sample},1,'email','incoming','Before first touch','2023-11-14 22:13:19'),
+                 ({sample},1,'email','outgoing','Reminder','2023-11-14 22:13:23'),
                  ({sample},1,'email','outgoing','Reminder again','2023-11-14 22:13:25'),
                  ({sample},1,'email','incoming','One','2023-11-14 22:13:30'),
                  ({sample},1,'email','incoming','Two','2023-11-14 22:13:45'),
